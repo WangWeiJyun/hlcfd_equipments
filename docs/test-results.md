@@ -15,4 +15,6 @@
 
 2026-11-28 在開發分支重新驗證跨裝置設定指引。以可寫的暫存 npm 快取完成乾淨安裝，靜態檢查、12 項測試及 Chromium 桌機與手機流程均通過。對照 clasp 3.4.1 的終端機提示確認手動貼回網址的流程。該次驗證未使用真實 Google 帳號授權。
 
+2026-11-28 在臨時 Git 儲存庫重現缺少 Git LFS 時，切換到目前分支仍觸發 `post-checkout` 並回傳 1。恢復 Git LFS 後，保留相同鉤子，成功切換分支及以 `git pull --ff-only` 更新。Dev Container CLI 從容器設定解析到 Git LFS 功能套件 1.2.6。乾淨安裝、靜態檢查、12 項測試及桌機與手機瀏覽器流程通過。既有私人 Codespace 的安裝結果待使用者端確認。
+
 GitHub Actions 固定使用 Ubuntu 24.04 執行環境及其內建的 Chrome。首次執行時，Playwright 1.59.1 無法在預設的 Ubuntu 26.04 安裝瀏覽器，已改用上述設定。最新結果可由 [GitHub Actions](https://github.com/WangWeiJyun/hlcfd_equipments/actions/workflows/check.yml) 查閱。

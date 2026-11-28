@@ -82,4 +82,12 @@ Google 試算表及 Drive 資料夾存取限維護人員，操作人員透過 We
 
 ## 開發工具與測試
 
+此開發分支的 Codespaces 容器會安裝 Git LFS。如果既有 Codespace 在切換分支時顯示 `'git-lfs' was not found on your path`，請在該 Codespace 的終端機執行：
+
+```sh
+sudo apt-get update && sudo apt-get install -y git-lfs && git lfs version
+```
+
+若目前已在 `feat/fire-equipment-mvp`，接著執行 `git pull --ff-only origin feat/fire-equipment-mvp`，再繼續安裝專案依賴和設定 DEV。
+
 最低需求為 Node.js 22、npm 與 Git，依賴鎖定在 `package-lock.json`，包括 clasp 3.4.1 與 Playwright Core。雲端或本機可直接安裝相依套件。Chromium 可使用環境既有的執行檔，或由 Playwright 安裝。詳見 [測試紀錄](test-results.md)。
