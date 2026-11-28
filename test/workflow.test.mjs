@@ -18,7 +18,7 @@ test('教官團與管理員維護清冊及建議量，管理員維護組織及�
   const group = act('saveCatalog', catalog, role.INSTRUCTOR);
   const product = act('saveCatalog', { table: 'Equipment', groupId: group.id, name: '模擬拋繩包',
     brand: '模擬甲牌', model: 'T-200', price: 2500, active: true }, role.INSTRUCTOR);
-  assert.throws(() => act('saveCatalog', { ...product, table: 'Equipment', groupId }, role.INSTRUCTOR), /功能群組固定/);
+  assert.equal(act('saveCatalog', { ...product, table: 'Equipment', groupId }, role.INSTRUCTOR).groupId, groupId);
   assert.throws(() => act('saveCatalog', { table: 'Units', name: '模擬救助隊', active: true }, role.INSTRUCTOR), /無權/);
   const unit = act('saveCatalog', { table: 'Units', name: '模擬救助隊', active: true });
   assert.equal(act('saveUser', { email: 'coach@example.invalid', active: true, role: 'INSTRUCTOR' }).role, 'INSTRUCTOR');
@@ -76,6 +76,43 @@ test('介面可刪除未使用的清冊與建議量，已使用的資料須先�
   assert.equal(board.groups.some(entry => entry.id === spare.id), false);
   assert.equal(board.audit[0].action, 'DELETE_GROUPS');
   assert.throws(() => act('deleteCatalog', { table: 'Users', id: 'x' }), /類型有誤/);
+});
+
+test('功能群組可加標籤；器材可先不分組，之後再移入群組', () => {
+  const { act } = fresh();
+  const rope = act('saveCatalog', { table: 'Groups', name: '主繩', measure: '條', active: true, tag: '繩索救援' }, role.INSTRUCTOR);
+  assert.equal(rope.tag, '繩索救援');
+  assert.equal(act('saveCatalog', { table: 'Groups', name: '模擬無標籤', measure: '個', active: true }).tag, '');
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬長標籤', measure: '個', active: true, tag: '長'.repeat(61) }), /標籤/);
+  const loose = act('saveCatalog', { table: 'Equipment', name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8000, active: true }, role.INSTRUCTOR);
+  assert.equal(loose.groupId, '');
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8000, active: true }), /未分組器材已有相同/);
+  const plan = act('savePlan', { year, name: '模擬分組採購', budget: 100000 }, role.PROCUREMENT);
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: loose.id, quantity: 1, unitPrice: 8000 }), /歸入功能群組/);
+  assert.throws(() => act('moveEquipment', { id: loose.id, groupId: rope.id }, role.PROCUREMENT), /無權/);
+  const idle = act('saveCatalog', { table: 'Groups', name: '模擬停用群組', measure: '條', active: false });
+  assert.throws(() => act('moveEquipment', { id: loose.id, groupId: idle.id }), /請先啟用/);
+  assert.equal(act('moveEquipment', { id: loose.id, groupId: rope.id }, role.INSTRUCTOR).groupId, rope.id);
+  assert.equal(act('dashboard').audit[0].action, 'MOVE_EQUIPMENT');
+  assert.equal(act('moveEquipment', { id: loose.id, groupId: '' }).groupId, '');
+  act('moveEquipment', { id: loose.id, groupId: rope.id });
+  const picked = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: loose.id, quantity: 1, unitPrice: 8000 });
+  assert.equal(picked.status, 'DRAFT');
+  assert.throws(() => act('moveEquipment', { id: loose.id, groupId: '' }), /已用於採購選品/);
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', id: loose.id, name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8000, active: true, groupId: '' }), /已用於採購選品/);
+  assert.equal(act('saveCatalog', { table: 'Equipment', id: loose.id, name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8500, active: true, groupId: rope.id }).price, 8500);
+  act('saveCatalog', { table: 'Equipment', name: '模擬備用繩', brand: '模擬戊牌', model: 'K-22', price: 100, active: true });
+  const { content } = act('exportBackup');
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content });
+  const restored = target.act('dashboard');
+  assert.equal(restored.groups.find(group => group.id === rope.id).tag, '繩索救援');
+  assert.equal(restored.equipment.find(item => item.model === 'K-22').groupId, '');
+  const legacy = JSON.parse(content);
+  for (const group of legacy.data.Groups) delete group.tag;
+  const older = memoryEnvironment({ admin: 'olderadmin@example.invalid' });
+  older.act('restoreBackup', { content: JSON.stringify(legacy) });
+  assert.equal(older.act('dashboard').groups.find(group => group.id === rope.id).tag, '');
 });
 
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {

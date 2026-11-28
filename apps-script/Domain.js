@@ -2,7 +2,7 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy'],
     Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy'],
@@ -13,6 +13,8 @@ const FEM = (() => {
     Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy'],
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
+  // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
+  const addedColumns = { Groups: ['tag'] };
   const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
   const staff = ['ADMIN', 'PROCUREMENT'];
   const report = ['ADMIN', 'PROCUREMENT', 'VIEWER'];
@@ -97,16 +99,38 @@ const FEM = (() => {
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const old = input.id ? row(data[table], input.id, fields[table]) : null;
     const entry = { id: old ? old.id : context.id(), name: label(input.name, fields[table] + '名稱'), active: active(input.active) };
-    if (table === 'Groups') entry.measure = label(input.measure, '計量單位', 20);
+    if (table === 'Groups') {
+      entry.measure = label(input.measure, '計量單位', 20);
+      entry.tag = input.tag ? label(input.tag, '標籤', 60) : '';
+    }
     if (table === 'Equipment') {
-      const group = row(data.Groups, input.groupId, '功能群組');
-      ensure(!old || old.groupId === group.id, '既有器材的功能群組固定，請另建器材。');
-      ensure(!entry.active || group.active, '請先啟用對應功能群組。');
-      Object.assign(entry, { groupId: group.id, brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount) });
-      ensure(!data.Equipment.some(item => item.id !== entry.id && item.groupId === entry.groupId && item.brand === entry.brand && item.model === entry.model), '該功能群組已有相同品牌及型號。');
+      Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount) });
+      placeEquipment(data, entry, input.groupId);
     }
     update(data[table], entry);
     audit(data, context, 'SAVE_' + table.toUpperCase(), entry.id);
+    return entry;
+  }
+
+  // 器材可先不設功能群組，之後再歸入群組；已用於採購選品的器材群組固定，以保留採購紀錄。
+  function placeEquipment(data, entry, groupId) {
+    const group = groupId ? row(data.Groups, groupId, '功能群組') : null;
+    const target = group ? group.id : '';
+    if (entry.groupId !== target) {
+      ensure(!data.PlanItems.some(item => item.equipmentId === entry.id), '器材已用於採購選品，無法變更功能群組，請另建器材。');
+    }
+    ensure(!entry.active || !group || group.active, '請先啟用對應功能群組，或將器材停用。');
+    ensure(!data.Equipment.some(item => item.id !== entry.id && item.groupId === target && item.brand === entry.brand && item.model === entry.model),
+      target ? '該功能群組已有相同品牌及型號。' : '未分組器材已有相同品牌及型號。');
+    entry.groupId = target;
+    return entry;
+  }
+
+  function moveEquipment(data, context, input) {
+    const entry = row(data.Equipment, input.id, '器材');
+    const from = entry.groupId;
+    placeEquipment(data, entry, input.groupId);
+    if (entry.groupId !== from) audit(data, context, 'MOVE_EQUIPMENT', entry.id);
     return entry;
   }
 
@@ -241,6 +265,7 @@ const FEM = (() => {
     const plan = draft(data, input);
     const quantity = integer(input.quantity, '採購數量', 0, 100000);
     const equipment = row(data.Equipment, input.equipmentId, '器材');
+    ensure(equipment.groupId, '請先將器材歸入功能群組，再加入採購。');
     const group = row(data.Groups, equipment.groupId, '功能群組');
     const existing = data.PlanItems.find(item => item.planId === plan.id && item.groupId === group.id);
     const otherTotal = planTotal(data, plan.id) - (existing ? existing.quantity * existing.unitPrice : 0);
@@ -363,11 +388,11 @@ const FEM = (() => {
       { email: 'procurement@example.invalid', role: 'PROCUREMENT', unitId: '', active: true },
       { email: 'unit@example.invalid', role: 'UNIT', unitId: 'unit-east', active: true },
       { email: 'viewer@example.invalid', role: 'VIEWER', unitId: '', active: true });
-    data.Groups.push({ id: 'group-light', name: '個人照明', measure: '支', active: true },
-      { id: 'group-fan', name: '排煙通風', measure: '台', active: true });
-    data.Groups.push({ id: 'group-rope', name: '繩索救援繩', measure: '條', active: true },
-      { id: 'group-carabiner', name: '繩索救援鉤環', measure: '個', active: true },
-      { id: 'group-pulley', name: '繩索救援滑輪', measure: '個', active: true });
+    data.Groups.push({ id: 'group-light', name: '個人照明', measure: '支', active: true, tag: '照明' },
+      { id: 'group-fan', name: '排煙通風', measure: '台', active: true, tag: '火場排煙' });
+    data.Groups.push({ id: 'group-rope', name: '繩索救援繩', measure: '條', active: true, tag: '繩索救援' },
+      { id: 'group-carabiner', name: '繩索救援鉤環', measure: '個', active: true, tag: '繩索救援' },
+      { id: 'group-pulley', name: '繩索救援滑輪', measure: '個', active: true, tag: '繩索救援' });
     data.Equipment.push({ id: 'equipment-light-a', groupId: 'group-light', name: '頭燈', brand: '模擬甲牌', model: 'L-100', price: 1800, active: true },
       { id: 'equipment-light-b', groupId: 'group-light', name: '頭燈', brand: '模擬乙牌', model: 'L-200', price: 2100, active: true },
       { id: 'equipment-fan', groupId: 'group-fan', name: '排煙機', brand: '模擬丙牌', model: 'F-100', price: 42000, active: true },
@@ -382,7 +407,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, saveCatalog, deleteCatalog, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+  return { schema, addedColumns, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+    authorize, saveCatalog, moveEquipment, deleteCatalog, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();
