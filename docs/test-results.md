@@ -1,0 +1,14 @@
+# 測試紀錄
+
+執行日期為 2026-11-28（台灣）。使用 Codex Cloud Linux、Git 2.56.1、Node.js 24.22.3、npm 11.19.1、clasp 3.4.1 與系統 Chromium。工作區已有 Git，clasp 安裝於專案相依套件。
+
+| 測試 | 結果 | 驗證範圍 |
+| --- | --- | --- |
+| `npm ci` | 通過 | 依鎖定檔乾淨安裝。 |
+| `npm run check` | 通過 | Apps Script 及網頁 JavaScript 語法、manifest、Sheets 進階服務宣告、台灣時區與欄位。 |
+| `npm test` | 8 項通過 | 初始化及環境綁定、Sheets 資料型別、角色權限、單位隔離、建議量快照與超量理由、拆分需求彙整、同功能擇一、預算、CSV、採購鎖定、配發歷史、PDF 多對多及刪除重試、備份與失敗復原。 |
+| `npm run test:browser` | 通過 | 桌機與 390px 手機尺寸流程。涵蓋教官團設定建議量、分隊帶入及填超量原因、採購超額拒絕、換品牌、CSV 下載、確認及配發、PDF 上傳、編輯、下載、刪除，以及跨預覽實例還原。 |
+| `npm run clasp -- status` | 通過 | 用假 ID 檢查 7 個 Apps Script 檔案，忽略 clasp 專案設定檔。 |
+| 實際 Google 帳號、Sheets 與 Drive | 待 DEV 端對端驗證 | 本次使用模擬資料、記憶體與 Apps Script 介接測試替身。實際的 Workspace 身分、Sheets API 配額、Drive 權限、Web App 下載及跨 Google 帳號搬遷待以獨立 DEV 專案驗證。 |
+
+未執行 Google Apps Script 推送或部署。所有器材、分隊、PDF 與角色測試均使用模擬資料。

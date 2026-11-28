@@ -1,0 +1,8 @@
+{
+  "name": "FireEquipmentManagement",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "postCreateCommand": "npm ci",
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "器材需求管理（模擬資料）", "onAutoForward": "notify" } },
+  "containerEnv": { "FEM_HOST": "0.0.0.0" }
+}
