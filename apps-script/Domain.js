@@ -2,11 +2,11 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active', 'tag'],
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active'],
-    Kits: ['id', 'name', 'active', 'tag'],
-    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople'],
-    KitOptions: ['id', 'partId', 'name', 'active'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note'],
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note'],
+    Kits: ['id', 'name', 'active', 'tag', 'note'],
+    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
+    KitOptions: ['id', 'partId', 'name', 'active', 'note'],
     KitOptionItems: ['optionId', 'groupId', 'quantity'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId'],
     Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy', 'kitId', 'choices'],
@@ -19,8 +19,8 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'],
-    KitParts: ['length', 'colorCoded', 'basis', 'perPeople'], PlanKits: ['unitId'] };
+  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note'], Equipment: ['note'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'],
+    Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId'] };
   // 依人數配發的基準：編制人數或實際人數。
   const bases = { QUOTA: 'staffQuota', ACTUAL: 'staffActual' };
   // 架構版 1 之後新增的資料表；舊試算表缺少時視為空表，第一次寫入時建立工作表。
@@ -115,6 +115,9 @@ const FEM = (() => {
     return tags.join('、');
   }
 
+  // 各層級（系統、組合、選項、功能群組、品項）的選填備註。
+  const noteOf = (input, old) => { const value = input.note ?? old?.note ?? ''; return value === '' ? '' : label(value, '備註', 500); };
+
   const headcount = value => value === '' || value === null || value === undefined ? '' : integer(value, '人數', 0, 100000);
 
   function saveCatalog(data, context, input) {
@@ -127,13 +130,15 @@ const FEM = (() => {
     if (table === 'Groups') {
       entry.measure = label(input.measure, '計量單位', 20);
       entry.tag = tagValue(input.tags ?? input.tag);
+      entry.note = noteOf(input, old);
     }
     if (table === 'Units') {
       entry.staffQuota = headcount(input.staffQuota ?? old?.staffQuota);
       entry.staffActual = headcount(input.staffActual ?? old?.staffActual);
     }
     if (table === 'Equipment') {
-      Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount) });
+      Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount),
+        note: noteOf(input, old) });
       placeEquipment(data, entry, input.groupId);
     }
     update(data[table], entry);
@@ -198,7 +203,7 @@ const FEM = (() => {
   function saveKit(data, context, input) {
     const old = input.id ? row(data.Kits, input.id, '系統') : null;
     const entry = { id: old ? old.id : context.id(), name: label(input.name, '系統名稱'), active: active(input.active),
-      tag: tagValue(input.tags ?? input.tag) };
+      tag: tagValue(input.tags ?? input.tag), note: noteOf(input, old) };
     ensure(!data.Kits.some(item => item.id !== entry.id && item.name === entry.name), '已有相同名稱的系統。');
     update(data.Kits, entry);
     audit(data, context, 'SAVE_KIT', entry.id);
@@ -210,7 +215,7 @@ const FEM = (() => {
     ensure(!old || !kitId || old.kitId === kitId, '系統內容不屬於這個系統，請重新載入。');
     const kit = row(data.Kits, old ? old.kitId : kitId || input.kitId, '系統');
     const choice = old ? !old.groupId : !input.groupId;
-    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false };
+    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false, note: noteOf(input, old) };
     if (choice) {
       entry.name = label(input.name ?? old?.name, '組合名稱');
       ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && !item.groupId && item.name === entry.name), '這個系統已有相同名稱的組合。');
@@ -258,7 +263,7 @@ const FEM = (() => {
     const old = input.id ? row(data.KitOptions, input.id, '組合選項') : null;
     const part = row(data.KitParts, old ? old.partId : input.partId, '組合');
     ensure(!part.groupId, '只有組合可以加入選項。');
-    const entry = { id: old ? old.id : context.id(), partId: part.id, name: label(input.name, '選項名稱'), active: active(input.active) };
+    const entry = { id: old ? old.id : context.id(), partId: part.id, name: label(input.name, '選項名稱'), active: active(input.active), note: noteOf(input, old) };
     ensure(!data.KitOptions.some(item => item.id !== entry.id && item.partId === part.id && item.name === entry.name), '這個組合已有相同名稱的選項。');
     ensure(Array.isArray(input.items) && input.items.length >= 1 && input.items.length <= 30, '每個選項須包含 1 至 30 項器材。');
     const items = input.items.map(item => {

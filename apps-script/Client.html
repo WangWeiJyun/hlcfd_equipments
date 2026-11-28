@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, optionEditor: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -277,6 +277,8 @@
       (part?.length ? '<small class="piece-note">' + text(part.basis ? '每條 ' + amt(part.length) + ' ' + measure : pieceText(part, count, measure)) + '</small>' : '') +
       (part?.colorCoded && !part.basis ? codeChips(count) : '');
   }
+  const noteField = part => '<label>備註<input name="note" maxlength="500" value="' + text(part?.note || '') + '" placeholder="選填"></label>';
+  const noteText = part => part?.note ? '<small class="row-note">備註：' + text(part.note) + '</small>' : '';
   const rowHandle = canEdit => canEdit ? '<button type="button" class="handle row-handle" data-row-drag aria-label="拖曳或用上下鍵調整順序" title="按住拖曳調整順序">⠿</button>' : '';
   function groupRow(part, groupId, canEdit) {
     const id = part?.groupId || groupId;
@@ -285,13 +287,13 @@
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + (part?.length ? '條數' : '數量') + '">'
       : '<span class="num">' + amt(part['q' + level]) + (part.length ? ' 條' : '') + '</span>') +
       '<div class="level-detail">' + levelDetail(part, level, measure) + '</div></td>').join('');
-    const shown = Boolean(part?.length || part?.colorCoded || part?.basis);
-    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（每條長度、顏色代號、依人數）</button>') +
+    const shown = Boolean(part?.length || part?.colorCoded || part?.basis || part?.note);
+    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（每條長度、顏色代號、依人數、備註）</button>') +
       '<div class="row-spec"' + (shown ? '' : ' hidden') + '><label>每條長度<span class="spec-input"><input name="length" type="number" min="1" max="100000" step="1" value="' +
       text(part?.length || '') + '" placeholder="不分條">' + text(measure) + '</span></label>' +
-      '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>' + basisFields(part) + '</div>'
+      '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>' + basisFields(part) + noteField(part) + '</div>'
       : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '') +
-        (part.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '');
+        (part.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '') + noteText(part);
     const drop = canEdit ? '<span class="row-tools">' + (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') + '</span>' : '';
     return '<tr data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(canEdit) + text(label(state.data.groups, id)) +
       ' <small class="muted">' + text(measure) + '</small>' + spec + drop + '</th>' + cells + '</tr>';
@@ -302,14 +304,15 @@
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + '組數">'
       : '<span class="num">' + amt(part['q' + level]) + ' 組</span>') + '<div class="level-detail">' + basisNote(part, level, '組') + '</div></td>').join('');
     const drop = canEdit ? (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') : '';
-    const spec = canEdit ? (part?.basis ? '' : '<button type="button" class="link-button" data-spec-open>＋ 依人數配發</button>') +
-      '<div class="row-spec"' + (part?.basis ? '' : ' hidden') + '>' + basisFields(part) + '</div>' :
-      (part?.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '');
+    const opened = Boolean(part?.basis || part?.note);
+    const spec = canEdit ? (opened ? '' : '<button type="button" class="link-button" data-spec-open>＋ 依人數配發、備註</button>') +
+      '<div class="row-spec"' + (opened ? '' : ' hidden') + '>' + basisFields(part) + noteField(part) + '</div>' :
+      (part?.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '') + noteText(part);
     const head = '<tr class="choice-row" data-row data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(canEdit) + name + spec +
       '<span class="row-tools">' + tag('組合：每組擇一') + drop + '</span></th>' + cells + '</tr>';
     if (!part) return head;
     const options = optionsOf(part.id).map(opt => '<tr class="option-row" data-choice="' + text(part.id) + '" data-option="' + text(opt.id) + '"><th scope="row">↳ ' + text(opt.name) +
-      (opt.active ? '' : ' ' + tag('停用', true)) + '<small class="muted">每組：' + text(optionParts(opt.id)) + '</small>' +
+      (opt.active ? '' : ' ' + tag('停用', true)) + '<small class="muted">每組：' + text(optionParts(opt.id)) + '</small>' + noteText(opt) +
       (canEdit ? '<span class="buttons">' + action('編輯選項', 'editKitOption', opt.id) + remove('deleteKitOption', opt.id) + '</span>' : '') + '</th>' +
       [1, 2, 3].map(level => '<td class="option-cell" data-level="' + level + '">' + text(optionAtLevel(opt.id, part['q' + level])) + '</td>').join('') + '</tr>').join('');
     const add = canEdit ? '<tr class="option-row"><th scope="row" colspan="4">' + action('＋ 新增「' + part.name + '」的選項', 'newOption', part.id) + '</th></tr>' : '';
@@ -323,8 +326,8 @@
       input('name', '選項名稱（例如電動上升器組）', current?.name, 'text', 'required maxlength="120"') +
       '<fieldset><legend>每組包含的器材</legend><div class="parts" id="option-items">' +
       (items.length ? items.map(item => itemRow(item.groupId, item.quantity)).join('') : itemRow()) + '</div>' +
-      '<button type="button" class="btn small" id="add-part">新增器材</button></fieldset>' + enabled(current?.active ?? true) +
-      '<div class="buttons">' + btn('儲存選項', 'primary') + action('取消', 'cancelOption', '') + '</div>') + '</div>';
+      '<button type="button" class="btn small" id="add-part">新增器材</button></fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
+      enabled(current?.active ?? true) + '<div class="buttons">' + btn('儲存選項', 'primary') + action('取消', 'cancelOption', '') + '</div>') + '</div>';
   }
   function kitGrid(kit, canEdit) {
     const parts = partsOf(kit.id);
@@ -335,7 +338,8 @@
       '<button type="button" class="btn" data-add-choice>＋ 加入組合（擇一）</button></div>' : '';
     const open = !closedKits().includes(kit.id);
     return '<details class="panel kit-grid-card" data-kit="' + text(kit.id) + '"' + (open ? ' open' : '') + '><summary><h2>' + text(kit.name) + ' ' +
-      tagChips(kit.tag) + (kit.active ? '' : tag('停用', true)) + '</h2><span class="muted">' + amt(parts.length) + ' 項內容</span></summary>' +
+      tagChips(kit.tag) + (kit.active ? '' : tag('停用', true)) + '</h2><span class="muted">' + amt(parts.length) + ' 項內容</span>' +
+      (kit.note ? '<span class="kit-note">備註：' + text(kit.note) + '</span>' : '') + '</summary>' +
       (canEdit ? '<div class="buttons kit-tools">' + action('改名稱', 'editKit', kit.id) + remove('deleteKit', kit.id) + '</div>' : '') +
       form('grid-' + kit.id, '<div class="table-wrap"><table class="grid-table"><thead><tr><th scope="col">配發內容</th><th scope="col">第一級</th><th scope="col">第二級</th><th scope="col">第三級</th>' +
         '</tr></thead><tbody>' + (rows || '<tr class="empty-row"><td colspan="4" class="muted">尚未加入內容，請用下方按鈕加入功能群組或組合。</td></tr>') +
@@ -471,6 +475,8 @@
             entry.length = length.value ? Number(length.value) : '';
             entry.colorCoded = row.querySelector('[name="colorCoded"]').checked;
           }
+          const note = row.querySelector('[name="note"]');
+          if (note) entry.note = note.value;
           const basis = row.querySelector('[name="basis"]');
           if (basis) {
             entry.basis = basis.value;
@@ -488,7 +494,7 @@
     const canEdit = isCataloger();
     const kit = state.kit;
     const adder = canEdit ? panel(kit ? '修改「' + kit.name + '」' : '新增系統', form('kit-form', input('name', '系統名稱（例如繩索救援系統）', kit?.name, 'text', 'required maxlength="120"') +
-      tagField('標籤（選填，可複選）', kit?.tag) +
+      tagField('標籤（選填，可複選）', kit?.tag) + input('note', '備註（選填）', kit?.note, 'text', 'maxlength="500"') +
       enabled(kit?.active ?? true) + '<div class="buttons">' + btn(kit ? '儲存' : '新增系統', 'primary') + (kit ? action('取消', 'newKit', '') : '') + '</div>')) : '';
     const guide = help(canEdit ? '每套系統是一張大清冊：每一列是一項配發內容，第一、二、三級並排填數量，按「儲存大清冊」一次存好；點系統名稱可收合或展開。' +
       '功能群組是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標 A、B、C…；依人數配發的器材可選「依編制人數」或「依實際人數」，各級改填每 N 人配幾個。' +
@@ -507,11 +513,12 @@
   const tagOptions = () => [...new Set([...state.data.groups, ...state.data.kits].flatMap(entry => tagList(entry.tag)))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
   const tagMatch = value => !state.tagFilter.length || tagList(value).some(item => state.tagFilter.includes(item));
   const targetTags = entry => entry.kitId ? kitOf(entry.kitId)?.tag : state.data.groups.find(group => group.id === entry.groupId)?.tag;
-  function tagField(caption, value) {
+  function tagField(caption, value, formId = '') {
     const chosen = tagList(value);
+    const owner = formId ? ' form="' + formId + '"' : '';
     return '<fieldset class="tag-picker"><legend>' + text(caption) + '</legend><div class="tag-options">' +
-      tagOptions().map(entry => '<label class="tag-option"><input type="checkbox" name="tags" value="' + text(entry) + '"' + (chosen.includes(entry) ? ' checked' : '') + '>' + text(entry) + '</label>').join('') +
-      '</div><label>新增標籤（多個以「、」分隔）<input name="tagNew" maxlength="200" placeholder="例如繩索救援、高處救援"></label></fieldset>';
+      tagOptions().map(entry => '<label class="tag-option"><input type="checkbox" name="tags" value="' + text(entry) + '"' + owner + (chosen.includes(entry) ? ' checked' : '') + '>' + text(entry) + '</label>').join('') +
+      '</div><label>新增標籤（多個以「、」分隔）<input name="tagNew" maxlength="200" placeholder="例如繩索救援、高處救援"' + owner + '></label></fieldset>';
   }
   const readTags = f => [...new Set([...f.getAll('tags'), ...String(f.get('tagNew') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean)])];
   function tagFilterBar() {
@@ -552,14 +559,32 @@
       (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
         input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
         whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000)) : '') +
-      enabled(entry?.active ?? true) + '<div class="buttons">' + btn('儲存', 'primary') + action('新增資料', 'newCatalog', type) + '</div>')) : '';
-    const equipment = panel('器材型號', table(['器材', '功能群組', '標籤', '參考單價', '狀態', ...(canEdit ? ['操作'] : [])], itemList.map(item =>
+      input('note', '備註（選填）', entry?.note, 'text', 'maxlength="500"') +
+      enabled(entry?.active ?? true) + '<div class="buttons">' + btn(entry ? '儲存' : '新增', 'primary') + (entry ? action('取消', 'newCatalog', type) : '') + '</div>')) : '';
+    // 表格內直接編輯：按「編輯」後該列就地變成輸入欄位，欄位以 form 屬性連到表格外的 row-edit 表單。
+    const inline = state.inline;
+    const cell = (name, value, attrs = '') => '<input class="cell-input" form="row-edit" name="' + name + '" value="' + text(value ?? '') + '" ' + attrs + '>';
+    const activeCell = value => '<label class="inline"><input type="checkbox" form="row-edit" name="active"' + (value ? ' checked' : '') + '>啟用</label>';
+    const rowButtons = actions('<button class="btn small primary" form="row-edit">儲存</button>' + action('取消', 'cancelInline', ''));
+    const editingItem = id => canEdit && inline?.table === 'Equipment' && inline.id === id;
+    const editingGroup = id => canEdit && inline?.table === 'Groups' && inline.id === id;
+    const equipment = panel('器材型號', table(['器材', '功能群組', '標籤', '參考單價', '備註', '狀態', ...(canEdit ? ['操作'] : [])], itemList.map(item => editingItem(item.id) ? [
+      '<div class="cell-stack">' + cell('name', item.name, 'required maxlength="120" aria-label="名稱" placeholder="名稱"') + cell('brand', item.brand, 'required maxlength="120" aria-label="品牌" placeholder="品牌"') +
+        cell('model', item.model, 'required maxlength="120" aria-label="型號" placeholder="型號"') + rowButtons + '</div>',
+      '<select class="cell-input" form="row-edit" name="groupId" aria-label="功能群組">' + option('未分組', '', item.groupId) +
+        activeOptions(data.groups, item.groupId).map(([value, title]) => option(title, value, item.groupId)).join('') + '</select>',
+      groupTag(item) ? tagChips(groupTag(item)) : '—',
+      cell('price', item.price, 'type="number" min="0" max="1000000000" step="1" required aria-label="參考單價"'),
+      cell('note', item.note, 'maxlength="500" aria-label="備註" placeholder="備註"'), activeCell(item.active), ''] :
       [text(equipmentLabel(item)), item.groupId ? text(label(data.groups, item.groupId)) : tag('未分組', true), groupTag(item) ? tagChips(groupTag(item)) : '—', money(item.price),
-        equipmentActive(item) ? tag('啟用') : tag('停用', true),
+        item.note ? text(item.note) : '—', equipmentActive(item) ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])])));
-    const groups = panel('功能群組', table(['群組', '標籤', '計量單位', '狀態', ...(canEdit ? ['操作'] : [])], groupList.map(item =>
-      [text(item.name), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.active ? tag('啟用') : tag('停用', true),
-        ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])])));
+    const groups = panel('功能群組', table(['群組', '標籤', '計量單位', '備註', '狀態', ...(canEdit ? ['操作'] : [])], groupList.map(item => editingGroup(item.id) ? [
+      '<div class="cell-stack">' + cell('name', item.name, 'required maxlength="120" aria-label="群組名稱"') + rowButtons + '</div>', tagField('標籤', item.tag, 'row-edit'),
+      cell('measure', item.measure, 'required maxlength="20" aria-label="計量單位"'), cell('note', item.note, 'maxlength="500" aria-label="備註" placeholder="備註"'),
+      activeCell(item.active), ''] :
+      [text(item.name), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? text(item.note) : '—', item.active ? tag('啟用') : tag('停用', true),
+        ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])])) + '<form id="row-edit"></form>');
     const filter = tagFilterBar();
     const board = canEdit ? panel('拖拉設定功能群組', stack(help('按住器材左側的 ⠿ 拖到功能群組，放開即儲存。也可以按「編輯」改功能群組。已加入採購選品的器材不能再換群組。') +
       groupBoard(groupList, itemList))) : '';
@@ -904,7 +929,7 @@
 
   function bindScreen() {
     bindBoard();
-    bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tags: readTags(f), active: f.has('active') },
+    bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tags: readTags(f), note: f.get('note'), active: f.has('active') },
       '系統已儲存。', () => { state.kit = null; }));
     bindKitGrids();
     $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
@@ -916,13 +941,20 @@
       const quantities = f.getAll('partQty');
       const items = f.getAll('partGroup').map((groupId, index) => ({ groupId, quantity: Number(quantities[index]) }));
       const editor = state.optionEditor;
-      return save('saveKitOption', { id: editor.id, partId: editor.id ? '' : editor.partId, name: f.get('name'), active: f.has('active'), items },
+      return save('saveKitOption', { id: editor.id, partId: editor.id ? '' : editor.partId, name: f.get('name'), note: f.get('note'), active: f.has('active'), items },
         '組合選項已儲存。', () => { state.optionEditor = null; });
+    });
+    bind('row-edit', f => {
+      const { table, id } = state.inline;
+      const payload = table === 'Groups'
+        ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active') }
+        : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), groupId: f.get('groupId'), price: Number(f.get('price')), note: f.get('note'), active: f.has('active') };
+      return save('saveCatalog', payload, '清冊已儲存。', () => { state.inline = null; });
     });
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tags: readTags(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
+      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tags: readTags(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')), note: f.get('note') },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });
@@ -1056,8 +1088,9 @@
 
   const buttons = {
     newCatalog: id => { state.catalog = { type: id }; render(); },
-    editEquipment: id => editCatalog('Equipment', 'equipment', id),
-    editGroups: id => editCatalog('Groups', 'groups', id),
+    editEquipment: id => editInline('Equipment', id),
+    editGroups: id => editInline('Groups', id),
+    cancelInline: () => { state.inline = null; render(); },
     editUnit: id => { state.unit = state.data.units.find(entry => entry.id === id); render(); $('#unit-form input')?.focus(); },
     newUnit: () => { state.unit = null; render(); },
     newKit: () => { state.kit = null; render(); },
@@ -1179,10 +1212,10 @@
     return save('deleteCatalog', { table, id }, name + '已刪除。', () => { state.catalog = null; state.unit = null; state.kit = null; state.optionEditor = null; });
   }
 
-  function editCatalog(type, tableName, id) {
-    state.catalog = { type, entry: state.data[tableName].find(entry => entry.id === id) };
+  function editInline(table, id) {
+    state.inline = { table, id };
     render();
-    $('#catalog-form [name="name"]')?.focus();
+    document.querySelector('[form="row-edit"][name="name"]')?.focus();
   }
 
   $('#navigation').addEventListener('click', event => {

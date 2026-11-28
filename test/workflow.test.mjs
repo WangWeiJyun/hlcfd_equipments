@@ -308,6 +308,26 @@ test('標籤可複選；系統內容可依編制或實際人數配發，採購�
   assert.equal(restored.planKits.filter(line => line.unitId).length, 2);
 });
 
+test('系統、組合、選項、功能群組與品項都有選填備註', () => {
+  const { act } = fresh();
+  const group = act('saveCatalog', { table: 'Groups', name: '模擬主繩', measure: '公尺', active: true, note: '靜力繩' }, role.INSTRUCTOR);
+  assert.equal(group.note, '靜力繩');
+  assert.equal(act('saveCatalog', { table: 'Groups', id: group.id, name: '模擬主繩', measure: '公尺', active: true }).note, '靜力繩');
+  assert.equal(act('saveCatalog', { table: 'Groups', id: group.id, name: '模擬主繩', measure: '公尺', active: true, note: '' }).note, '');
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: group.id, name: '模擬主繩', measure: '公尺', active: true, note: '長'.repeat(501) }), /備註/);
+  const item = act('saveCatalog', { table: 'Equipment', groupId: group.id, name: '主繩', brand: '模擬甲牌', model: 'S-11', price: 100, active: true, note: '11 mm' });
+  assert.equal(item.note, '11 mm');
+  const kit = act('saveKit', { name: '模擬備註系統', active: true, note: '常年訓練用' });
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: group.id, q1: 1, q2: 1, q3: 1, note: '主確保分開' }, { name: '提拉組合', q1: 0, q2: 1, q3: 1, note: '擇一' }] });
+  const lift = act('dashboard').kitParts.find(part => part.name === '提拉組合');
+  const option = act('saveKitOption', { partId: lift.id, name: '選項一', active: true, note: '需充電', items: [{ groupId: 'group-fan', quantity: 1 }] });
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard');
+  assert.deepEqual([restored.kits.find(entry => entry.id === kit.id).note, restored.kitParts.map(part => part.note).join('／'),
+    restored.kitOptions.find(entry => entry.id === option.id).note, restored.equipment.find(entry => entry.id === item.id).note], ['常年訓練用', '主確保分開／擇一', '需充電', '11 mm']);
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);
