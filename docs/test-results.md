@@ -197,3 +197,5 @@ GitHub Actions 的瀏覽器流程在 `999bad5` 失敗：新增備註欄後器材
 | `npm test` | 35 項通過 | 新增：私人部署拒絕外部請求；信箱登入部署把動作、輸入與登入憑證交給既有 `api`；空白、非 JSON、陣列與錯誤型別的請求被拒；發布的原始碼含 `doPost`。 |
 | `npm run test:browser` | 通過 | 新增：以模擬的 Pages 網址開啟，未帶 `#api=` 或帶非 Google 部署網址時只顯示「請使用完整連結開啟」；帶部署 ID 後完成信箱驗證碼登入、網址列移除 `#api=`、重新開啟不帶參數仍可使用並登出；瀏覽器已有 Google Cookie，所有對部署網址的請求都沒有送出 Cookie。 |
 | 實機 | 待擁有者確認 | 需在 GitHub 開啟 Pages 並設定 `FEM_PAGES`，合併後以同時登入多個帳號的 Chrome 開啟完整連結確認。 |
+
+同日讓外部網頁入口適用手機：網址保留 `#api=部署ID`（書籤、分享與 iPhone 主畫面捷徑都能開啟），加入手機主畫面相關的頁首設定；已開著的分頁貼上完整連結時自動重新載入。瀏覽器流程以桌機 Chrome、iPhone Safari（390×844）與 Android Chrome（412×915）的模擬環境各跑一次：拒絕未帶或非 Google 部署網址、信箱驗證碼登入、網址保留部署 ID、重新開啟仍可使用並登出、手機導覽列在畫面內且無左右捲動、所有請求都未送出 Google Cookie。`npm test` 35 項與 `npm run test:browser` 通過。實際 iPhone、Android 裝置待擁有者確認。

@@ -15,7 +15,8 @@ const bootstrap = `<script>
 (() => {
   window.FEM_STATIC = true;
   const pattern = ${apiPattern};
-  const given = new URLSearchParams(location.hash.slice(1)).get('api') || '';
+  const read = () => new URLSearchParams(location.hash.slice(1)).get('api') || '';
+  const given = read();
   const url = /^[\\w-]{20,}$/.test(given) ? 'https://script.google.com/macros/s/' + given + '/exec' : given;
   let api = '';
   try {
@@ -24,16 +25,22 @@ const bootstrap = `<script>
   } catch {
     api = url;
   }
-  if (pattern.test(api)) window.FEM_API = api;
-  if (given) history.replaceState(null, '', location.pathname + location.search);
-  // 已開著的分頁貼上新的完整連結時，重新載入以套用。
-  window.addEventListener('hashchange', () => { if (new URLSearchParams(location.hash.slice(1)).get('api')) location.reload(); });
+  const id = pattern.test(api) ? api.split('/')[5] : '';
+  // 已開著的分頁貼上其他完整連結時，重新載入以套用。
+  window.addEventListener('hashchange', () => { if (read() && read() !== id) location.reload(); });
+  if (!id) return;
+  window.FEM_API = api;
+  // 網址保留 #api=部署ID：書籤、分享及手機「加入主畫面」（iPhone 主畫面捷徑不共用 Safari 的儲存）都能直接開啟。
+  if (given !== id) history.replaceState(null, '', location.pathname + location.search + '#api=' + id);
 })();
 </script>`;
 
+const mobileMeta = '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">' +
+  '<meta name="apple-mobile-web-app-title" content="器材系統"><meta name="theme-color" content="#112d2b"><meta name="format-detection" content="telephone=no">';
+
 export function webPage() {
   return read('Index.html')
-    .replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">')
+    .replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">' + mobileMeta)
     .replace('<base target="_top">', '')
     .replace('<?!= styles ?>', () => read('Styles.html'))
     .replace('<?!= client ?>', () => bootstrap + read('Client.html'));
