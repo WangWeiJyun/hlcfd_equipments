@@ -1,4 +1,4 @@
-function createFEMApp() {
+function createFEMApp_() {
   const readRoles = FEM.roles;
   const admin = ['ADMIN'];
   const actions = {

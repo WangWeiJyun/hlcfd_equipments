@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const load = name => readFileSync(new URL('../apps-script/' + name, import.meta.url), 'utf8');
-export const { FEM, FEMApp } = runInNewContext(load('Domain.js') + '\n' + load('Application.js') + '\n({ FEM, FEMApp: createFEMApp() });');
+export const { FEM, FEMApp } = runInNewContext(load('Domain.js') + '\n' + load('Application.js') + '\n({ FEM, FEMApp: createFEMApp_() });');
 export const demoAdmin = 'admin@example.invalid';
 export const demoRoles = {
   ADMIN: demoAdmin,

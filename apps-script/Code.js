@@ -9,7 +9,7 @@ function api(action, input) {
   try {
     const identity = Session.getActiveUser().getEmail();
     FEM.ensure(identity, '無法辨識登入身分，請使用已授權的 Google Workspace 帳號。');
-    return { ok: true, value: createFEMApp().dispatch(runtime_(config_(true)), identity, action, input) };
+    return { ok: true, value: createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input) };
   } catch (error) {
     if (error.name === 'BusinessError') return { ok: false, error: error.message };
     console.error(error);
