@@ -1,0 +1,35 @@
+name: Publish web entry
+# 把器材系統的畫面發布到 GitHub Pages，作為不經過 Google 帳號的外部網頁入口。
+# 網頁不含任何部署網址；使用者以「網頁網址#api=部署網址」開啟一次後由瀏覽器記住。
+# 須先在儲存庫 Settings → Pages 將來源設為 GitHub Actions，並新增儲存庫變數 FEM_PAGES=true，未設定時略過。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  publish:
+    if: vars.FEM_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node scripts/build-web.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist/web
+      - id: deployment
+        uses: actions/deploy-pages@v4

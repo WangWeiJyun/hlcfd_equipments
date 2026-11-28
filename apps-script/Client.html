@@ -161,7 +161,17 @@
 
   async function request(name, input) {
     let response;
-    if (window.google?.script?.run) {
+    if (window.FEM_API) {
+      // 外部網頁入口：不帶任何 Google 帳號 Cookie，Chrome 同時登入多個 Google 帳號也不受影響。
+      let reply;
+      try {
+        reply = await fetch(window.FEM_API, { method: 'POST', credentials: 'omit', redirect: 'follow', cache: 'no-store',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: name, input, token: sessionToken }) });
+        response = await reply.json();
+      } catch {
+        throw new Error('無法連線到器材系統，請確認網路後再試一次。');
+      }
+    } else if (window.google?.script?.run) {
       response = await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(name, JSON.parse(JSON.stringify(input)), sessionToken));
     } else {
       const reply = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: new URL(location.href).searchParams.get('role') }) });
@@ -1636,7 +1646,7 @@
     if (button) run(() => buttons[button.dataset.action](button.dataset.id), button);
   });
 
-  if (!window.google?.script?.run) {
+  if (!window.google?.script?.run && !window.FEM_STATIC) {
     const demo = $('#demo-switch');
     demo.innerHTML = select('demoRole', '預覽角色', Object.entries(roleLabels), '', '系統管理員');
     const role = demo.querySelector('select');
@@ -1649,6 +1659,12 @@
       location.href = next.href;
     });
     demo.hidden = false;
+  }
+
+  if (window.FEM_STATIC && !window.FEM_API) {
+    $('#screen').innerHTML = '<header class="header"><span class="module-mark" aria-hidden="true"></span><div><h1>請使用完整連結開啟</h1>' +
+      '<p>這個網址需要搭配管理員提供的完整連結（含 #api= 的部分）。開啟一次後，這台裝置會記住設定。</p></div></header>';
+    return;
   }
 
   load().catch(error => {
