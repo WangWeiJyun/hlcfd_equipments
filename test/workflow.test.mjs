@@ -10,10 +10,11 @@ const equipmentId = 'equipment-rope-a';
 const role = demoRoles;
 const fresh = () => memoryEnvironment({ seed: true, now: () => date + 'T06:30:00.000Z' });
 
-test('教官團獨立維護清冊及建議量，管理員維護組織及角色', () => {
+test('教官團與管理員維護清冊及建議量，管理員維護組織及角色', () => {
   const { act } = fresh();
   const catalog = { table: 'Groups', name: '模擬拋繩裝備', measure: '組', active: true };
-  assert.throws(() => act('saveCatalog', catalog), /無權/);
+  assert.throws(() => act('saveCatalog', catalog, role.PROCUREMENT), /無權/);
+  assert.equal(act('saveCatalog', { ...catalog, name: '模擬管理員群組' }).name, '模擬管理員群組');
   const group = act('saveCatalog', catalog, role.INSTRUCTOR);
   const product = act('saveCatalog', { table: 'Equipment', groupId: group.id, name: '模擬拋繩包',
     brand: '模擬甲牌', model: 'T-200', price: 2500, active: true }, role.INSTRUCTOR);
@@ -22,7 +23,7 @@ test('教官團獨立維護清冊及建議量，管理員維護組織及角色',
   const unit = act('saveCatalog', { table: 'Units', name: '模擬救助隊', active: true });
   assert.equal(act('saveUser', { email: 'coach@example.invalid', active: true, role: 'INSTRUCTOR' }).role, 'INSTRUCTOR');
   assert.throws(() => act('saveUser', { email: role.ADMIN, active: false, role: 'VIEWER' }), /管理員/);
-  assert.throws(() => act('saveRecommendation', { unitId, groupId, quantity: 2 }), /無權/);
+  assert.equal(act('saveRecommendation', { unitId, groupId, quantity: 3 }).quantity, 3);
   assert.throws(() => act('saveRecommendation', { unitId, groupId, quantity: 2 }, role.PROCUREMENT), /無權/);
   assert.equal(act('saveRecommendation', { unitId: unit.id, groupId: group.id, quantity: 2 }, role.INSTRUCTOR).quantity, 2);
   assert.throws(() => act('dashboard', {}, 'absent@example.invalid'), /無權/);
@@ -49,6 +50,59 @@ test('管理員可刪除示範帳號，歷史紀錄保留原帳號且備份仍�
   const to = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   to.act('restoreBackup', { content });
   assert.equal(to.act('dashboard').demands.length, 1);
+});
+
+test('介面可刪除未使用的清冊與建議量，已使用的資料須先移除或停用', () => {
+  const { act } = fresh();
+  const unit = act('saveCatalog', { table: 'Units', name: '模擬暫時單位', active: true });
+  const group = act('saveCatalog', { table: 'Groups', name: '模擬暫時群組', measure: '組', active: true }, role.INSTRUCTOR);
+  const product = act('saveCatalog', { table: 'Equipment', groupId: group.id, name: '模擬器材', brand: '模擬丁牌', model: 'X-1', price: 100, active: true });
+  const advice = act('saveRecommendation', { unitId: unit.id, groupId: group.id, quantity: 2 }, role.INSTRUCTOR);
+  assert.throws(() => act('deleteCatalog', { table: 'Units', id: unit.id }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }, role.PROCUREMENT), /無權/);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }), /器材型號、建議配發量，無法刪除/);
+  assert.throws(() => act('deleteRecommendation', { id: advice.id }, role.UNIT), /無權/);
+  const demand = act('saveDemand', { year, unitId: unit.id, groupId: group.id, quantity: 1 });
+  act('deleteRecommendation', { id: advice.id });
+  assert.equal(act('dashboard').recommendations.some(entry => entry.id === advice.id), false);
+  assert.equal(act('dashboard').demands.find(entry => entry.id === demand.id).recommendedQuantity, 2);
+  assert.throws(() => act('deleteCatalog', { table: 'Units', id: unit.id }), /需求填報/);
+  act('deleteCatalog', { table: 'Equipment', id: product.id }, role.INSTRUCTOR);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }), /需求填報/);
+  const spare = act('saveCatalog', { table: 'Groups', name: '模擬未用群組', measure: '個', active: true });
+  act('deleteCatalog', { table: 'Groups', id: spare.id });
+  const board = act('dashboard');
+  assert.equal(board.equipment.some(entry => entry.id === product.id), false);
+  assert.equal(board.groups.some(entry => entry.id === spare.id), false);
+  assert.equal(board.audit[0].action, 'DELETE_GROUPS');
+  assert.throws(() => act('deleteCatalog', { table: 'Users', id: 'x' }), /類型有誤/);
+});
+
+test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
+  const { act } = fresh();
+  const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);
+  const picked = act('selectItem', { planId: draft.id, version: draft.version, equipmentId, quantity: 1, unitPrice: 9500 });
+  assert.throws(() => act('deletePlan', { planId: draft.id, version: draft.version }), /已更新/);
+  assert.throws(() => act('deletePlan', { planId: draft.id, version: picked.version }, role.VIEWER), /無權/);
+  act('deletePlan', { planId: draft.id, version: picked.version });
+  assert.equal(act('dashboard').plans.length, 0);
+  assert.equal(act('dashboard').items.length, 0);
+  const plan = act('savePlan', { year, name: '模擬採購', budget: 30000 });
+  const next = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 2, unitPrice: 9500 });
+  const confirmed = act('confirmPlan', { planId: plan.id, version: next.version });
+  assert.throws(() => act('deletePlan', { planId: plan.id, version: confirmed.version }), /鎖定/);
+  const item = act('dashboard').items[0];
+  const issued = act('allocate', { operationId: 'allocation-delete-01', planItemId: item.id, unitId, quantity: 2, date });
+  assert.throws(() => act('reopenPlan', { planId: plan.id, version: confirmed.version }), /已有配發紀錄/);
+  assert.throws(() => act('deleteAllocation', { id: issued.id }, role.UNIT), /無權/);
+  act('deleteAllocation', { id: issued.id }, role.PROCUREMENT);
+  assert.equal(act('dashboard').history.length, 0);
+  assert.throws(() => act('reopenPlan', { planId: plan.id, version: next.version }), /已更新/);
+  const reopened = act('reopenPlan', { planId: plan.id, version: confirmed.version });
+  assert.equal(reopened.status, 'DRAFT');
+  assert.throws(() => act('reopenPlan', { planId: plan.id, version: reopened.version }), /仍為草稿/);
+  assert.equal(act('selectItem', { planId: plan.id, version: reopened.version, equipmentId, quantity: 3, unitPrice: 9500 }).status, 'DRAFT');
+  assert.equal(act('dashboard').audit.some(entry => entry.action === 'REOPEN_PLAN'), true);
 });
 
 test('單位隔離、建議量共用與超量理由會在伺服器端執行', () => {

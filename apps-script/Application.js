@@ -3,15 +3,20 @@ function createFEMApp_() {
   const admin = ['ADMIN'];
   const actions = {
     dashboard: readRoles,
-    saveCatalog: ['ADMIN', 'INSTRUCTOR'],
-    saveRecommendation: ['INSTRUCTOR'],
+    saveCatalog: FEM.catalogers,
+    deleteCatalog: FEM.catalogers,
+    saveRecommendation: FEM.catalogers,
+    deleteRecommendation: FEM.catalogers,
     saveUser: admin,
     deleteUser: admin,
     saveDemand: [...FEM.staff, 'UNIT'],
     savePlan: FEM.staff,
+    deletePlan: FEM.staff,
     selectItem: FEM.staff,
     confirmPlan: FEM.staff,
+    reopenPlan: FEM.staff,
     allocate: FEM.staff,
+    deleteAllocation: FEM.staff,
     exportPlan: FEM.report,
     uploadQuote: FEM.staff,
     linkQuote: FEM.staff,
@@ -20,8 +25,10 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser, saveRecommendation: FEM.saveRecommendation, saveDemand: FEM.saveDemand,
-    savePlan: FEM.savePlan, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, allocate: FEM.allocate };
+  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+    saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {

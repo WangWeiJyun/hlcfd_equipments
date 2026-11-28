@@ -6,6 +6,6 @@
 - 只使用模擬資料。勿提交公務資料、真實估價單、OAuth 憑證、Script Properties、試算表或資料夾 ID、正式部署設定或備份。
 - 開始使用 Google 帳號前，先告知用途，讓使用者選擇帳號。已選定的帳號可接續同一次 DEV 作業。切換帳號時重新確認。
 - 保持開發與正式 Apps Script 專案、試算表、Drive 資料夾及部署分離。正式環境部署或變更須有使用者明確授權。
-- 先查閱 [需求規格](docs/requirements.md) 與 [資料庫架構](docs/database.md)。資料權限在伺服器端執行。教官團維護器材型號、功能群組及單位建議配發量。管理員管理帳號與消防單位。
+- 先查閱 [需求規格](docs/requirements.md) 與 [資料庫架構](docs/database.md)。資料權限在伺服器端執行。教官團維護器材型號、功能群組及單位建議配發量，管理員也可維護這些資料。管理員管理帳號與消防單位。
 - 優先修改既有功能。涉及資料表欄位、鍵值或備份格式的變更，同步更新架構文件、驗證與搬遷方式。
 - 交付前執行 `npm ci`、`npm run check`、`npm test` 與 `npm run test:browser`，更新 [測試紀錄](docs/test-results.md)。GitHub Actions 只執行驗證。

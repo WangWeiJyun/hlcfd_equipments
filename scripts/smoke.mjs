@@ -117,7 +117,12 @@ try {
 
   await page.getByLabel('預覽角色').selectOption('ADMIN');
   await nav('器材主清冊');
-  assert.equal(await page.getByRole('heading', { name: '新增清冊資料' }).count(), 0);
+  await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
+  await page.getByRole('status').getByText(/已用於器材型號.*無法刪除/).waitFor();
+  await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).getByRole('button', { name: '刪除' }).click();
+  await status('功能群組已刪除。');
+  assert.equal(await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).count(), 0);
   await nav('帳號與備份');
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
@@ -127,6 +132,19 @@ try {
   await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).getByRole('button', { name: '刪除' }).click();
   await status('帳號已刪除。');
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).count(), 0);
+  await nav('配發紀錄');
+  await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).click();
+  await status('配發紀錄已刪除。');
+  assert.equal(await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).count(), 0);
+  await nav('採購選品');
+  const planChooser = page.locator('[name="planChooser"]');
+  await planChooser.selectOption(await planChooser.locator('option', { hasText: '模擬瀏覽器採購' }).getAttribute('value'));
+  await page.getByRole('button', { name: '退回草稿' }).click();
+  await status('採購案已退回草稿。');
+  await page.locator('#item-form').waitFor();
+  await page.locator('.title-row').getByRole('button', { name: '刪除' }).click();
+  await status('採購案已刪除。');
+  assert.equal(await planChooser.locator('option', { hasText: '模擬瀏覽器採購' }).count(), 0);
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
   const phone = await mobile.newPage();
   phone.on('pageerror', error => errors.push(error.message));

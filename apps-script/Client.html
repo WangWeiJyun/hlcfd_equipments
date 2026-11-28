@@ -42,6 +42,9 @@
   const isInstructor = () => state.data.user.role === 'INSTRUCTOR';
   const isUnit = () => state.data.user.role === 'UNIT';
   const isStaff = () => ['ADMIN', 'PROCUREMENT'].includes(state.data.user.role);
+  const isCataloger = () => isAdmin() || isInstructor();
+  const remove = (command, id) => action('刪除', command, id, 'small danger');
+  const actions = (...items) => '<div class="buttons">' + items.join('') + '</div>';
   const selectedPlan = () => state.data.plans.find(plan => plan.id === state.planId);
   const countIssued = id => state.data.history.filter(entry => entry.planItemId === id).reduce((sum, entry) => sum + entry.quantity, 0);
 
@@ -165,7 +168,7 @@
   function catalog() {
     const data = state.data;
     const { type = 'Equipment', entry } = state.catalog || {};
-    const canEdit = isInstructor();
+    const canEdit = isCataloger();
     const control = canEdit ? panel(entry ? '編輯' + catalogNames[type] : '新增清冊資料', form('catalog-form',
       select('table', '資料類型', Object.entries(catalogNames).filter(([key]) => key !== 'Units'), type) +
       (type === 'Equipment' ? select('groupId', '功能群組', activeOptions(data.groups, entry?.groupId), entry?.groupId, '選擇功能群組') : '') +
@@ -178,9 +181,9 @@
     const equipment = panel('器材型號', table(['器材', '功能群組', '參考單價', '狀態', ...(canEdit ? ['操作'] : [])], data.equipment.map(item =>
       [text(equipmentLabel(item)), text(label(data.groups, item.groupId)), money(item.price),
         item.active && data.groups.some(group => group.id === item.groupId && group.active) ? tag('啟用') : tag('停用', true),
-        ...(canEdit ? [action('編輯', 'editEquipment', item.id)] : [])])));
+        ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])])));
     const groups = panel('功能群組', table(['群組', '計量單位', '狀態', ...(canEdit ? ['操作'] : [])], data.groups.map(item =>
-      [text(item.name), text(item.measure), item.active ? tag('啟用') : tag('停用', true), ...(canEdit ? [action('編輯', 'editGroups', item.id)] : [])])));
+      [text(item.name), text(item.measure), item.active ? tag('啟用') : tag('停用', true), ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])])));
     return stack((canEdit ? grid(control + equipment) : equipment) + groups);
   }
 
@@ -189,13 +192,13 @@
     return table(['消防單位', '功能群組', '建議配發量', ...(canEdit ? ['操作'] : [])], rows.map(entry =>
       [text(label(data.units, entry.unitId)), text(label(data.groups, entry.groupId)),
         amt(entry.quantity) + ' ' + text(data.groups.find(group => group.id === entry.groupId)?.measure),
-        ...(canEdit ? [action('編輯', 'editRecommendation', entry.id)] : [])]), '尚無建議配發量。');
+        ...(canEdit ? [actions(action('編輯', 'editRecommendation', entry.id), remove('deleteRecommendation', entry.id))] : [])]), '尚無建議配發量。');
   }
 
   function recommendations() {
     const data = state.data;
     const entry = state.recommendation;
-    const canEdit = isInstructor();
+    const canEdit = isCataloger();
     const control = canEdit ? panel('設定單位建議配發量', form('recommendation-form', group(
       select('unitId', '消防單位', activeOptions(data.units), entry?.unitId || state.recommendationUnit, '選擇消防單位') +
       select('groupId', '功能群組', activeOptions(data.groups), entry?.groupId, '選擇功能群組') +
@@ -271,7 +274,8 @@
         whole('quantity', '配發數量', 1, 1, 100000) + input('date', '配發日期', today, 'date', 'required')) +
         '<div>' + btn('登錄配發', 'primary') + '</div>')) : '';
       detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + tag(plan.status === 'DRAFT' ? '草稿' : '已確認') + '</h2><div class="buttons">' +
-        action('匯出 CSV', 'exportPlan', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') : '') + '</div></div>' +
+        action('匯出 CSV', 'exportPlan', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
+        (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
         '</section>' + selector + allocation;
     }
@@ -300,13 +304,14 @@
     return stack(grid(control + listing) + cleanup);
   }
 
-  function historyTable(rows) {
-    return table(['配發日期', '消防單位', '採購案', '器材', '數量'], rows.map(entry =>
-      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure)]), '尚無配發紀錄。');
+  function historyTable(rows, editable = false) {
+    return table(['配發日期', '消防單位', '採購案', '器材', '數量', ...(editable ? ['操作'] : [])], rows.map(entry =>
+      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure),
+        ...(editable ? [remove('deleteAllocation', entry.id)] : [])]), '尚無配發紀錄。');
   }
 
   function history() {
-    return panel('配發明細', historyTable([...state.data.history].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))));
+    return panel('配發明細', historyTable([...state.data.history].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), isStaff()));
   }
 
   function settings() {
@@ -326,7 +331,7 @@
     const units = panel('消防單位', form('unit-form', input('name', '單位名稱', unit?.name, 'text', 'required maxlength="120"') +
       enabled(unit?.active ?? true) + '<div class="buttons">' + btn('儲存單位', 'primary') + action('新增單位', 'newUnit', '') + '</div>') +
       table(['單位', '狀態', '操作'], data.units.map(entry => [text(entry.name), entry.active ? tag('啟用') : tag('停用', true),
-        action('編輯', 'editUnit', entry.id)])));
+        actions(action('編輯', 'editUnit', entry.id), remove('deleteUnit', entry.id))])));
     const backup = panel('備份與搬遷', stack(help('備份包含試算表紀錄及 PDF 檔案。請將備份保存在有存取管控的位置。') +
       '<div>' + action('下載備份 JSON', 'exportBackup', '', 'primary') + '</div>' + form('backup-form',
         input('file', '備份 JSON（上限 10 MiB）', '', 'file', 'required accept=".json,application/json"') +
@@ -340,11 +345,11 @@
   const descriptions = {
     overview: '檢視年度需求、採購與近期配發。',
     catalog: '由功能群組管理可互相替代的器材。',
-    recommendations: '依消防單位及功能群組查閱建議配發量。',
+    recommendations: '依消防單位及功能群組設定或查閱建議配發量。',
     demands: '依年度與消防單位填報需求及查閱彙整。',
     procurement: '控管預算、確認品項並登錄配發。',
     quotes: '一份 PDF 可關聯多項器材，每項器材也可掛載多份估價單。',
-    history: '查詢已登錄的採購配發紀錄。',
+    history: '查詢已登錄的採購配發紀錄，登錄錯誤時可刪除。',
     settings: '指派帳號權限、管理備份並查閱異動。'
   };
 
@@ -500,6 +505,26 @@
     editGroups: id => editCatalog('Groups', 'groups', id),
     editUnit: id => { state.unit = state.data.units.find(entry => entry.id === id); render(); $('#unit-form input')?.focus(); },
     newUnit: () => { state.unit = null; render(); },
+    deleteEquipment: id => removeCatalog('Equipment', id, '器材'),
+    deleteGroups: id => removeCatalog('Groups', id, '功能群組'),
+    deleteUnit: id => removeCatalog('Units', id, '消防單位'),
+    deleteRecommendation: id => {
+      if (!confirm('確定刪除這筆建議配發量？刪除後視為未設定建議值，既有填報保留當時的建議量。')) return;
+      return save('deleteRecommendation', { id }, '建議配發量已刪除。', () => { state.recommendation = null; });
+    },
+    deletePlan: id => {
+      if (!confirm('確定刪除這個草稿採購案及其所有選品？')) return;
+      const plan = selectedPlan();
+      return save('deletePlan', { planId: id, version: plan.version }, '採購案已刪除。', () => { state.planId = ''; });
+    },
+    reopenPlan: id => {
+      if (!confirm('退回草稿後可重新調整預算與選品，需再次確認採購。確定繼續？')) return;
+      return save('reopenPlan', { planId: id, version: selectedPlan().version }, '採購案已退回草稿。');
+    },
+    deleteAllocation: id => {
+      if (!confirm('確定刪除這筆配發紀錄？數量會回到尚可配發。')) return;
+      return save('deleteAllocation', { id }, '配發紀錄已刪除。');
+    },
     editRecommendation: id => { state.recommendation = state.data.recommendations.find(entry => entry.id === id); render(); $('#recommendation-form input')?.focus(); },
     resetRecommendation: () => { state.recommendation = null; render(); },
     editDemand: id => { state.demand = state.data.demands.find(entry => entry.id === id); render(); $('#demand-form input')?.focus(); },
@@ -553,6 +578,11 @@
       download(filename, content, 'application/json;charset=utf-8');
     }
   };
+
+  function removeCatalog(table, id, name) {
+    if (!confirm('確定刪除這筆' + name + '？已被其他資料使用時無法刪除，請改為停用。')) return;
+    return save('deleteCatalog', { table, id }, name + '已刪除。', () => { state.catalog = null; state.unit = null; });
+  }
 
   function editCatalog(type, tableName, id) {
     state.catalog = { type, entry: state.data[tableName].find(entry => entry.id === id) };

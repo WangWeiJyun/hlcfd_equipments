@@ -18,6 +18,8 @@
 | `Allocations` | id, planItemId, unitId, quantity, date, unitName, createdAt, createdBy | `id` 同時為重試交易鍵，僅可參照已確認的選品。保留單位名稱。 |
 | `Audit` | id, action, entityId, by, at | `id`。保留主要資料異動時間、動作、資料識別碼及帳號。 |
 
+介面上的刪除直接移除對應的列，並寫入 `Audit`。清冊列被其他表參照時拒絕刪除；刪除採購案時一併移除其 `PlanItems`。
+
 `Domain.js` 定義資料欄位及規則，`Application.js` 執行角色範圍、PDF 寫入及備份格式驗證。`Code.js` 使用 `LockService` 將同一專案的操作序列化，並將每次業務操作變更的表格資料送入單次 Sheets API `batchUpdate`。資料以明確的 Sheets 數值類型寫入，使用者文字保持字面值。
 
 Drive 與 Sheets 分別提交。PDF 上傳或還原遇到提交錯誤時，應用程式會確認檔案是否已綁定，再嘗試回收未關聯的檔案。刪除先在 Sheets 標記，再嘗試移至 Drive 垃圾桶。讀取或刪除附件時會核對專用資料夾。請用應用程式管理資料，直接編輯後端試算表會繞過應用程式驗證。

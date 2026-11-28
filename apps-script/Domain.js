@@ -16,6 +16,7 @@ const FEM = (() => {
   const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
   const staff = ['ADMIN', 'PROCUREMENT'];
   const report = ['ADMIN', 'PROCUREMENT', 'VIEWER'];
+  const catalogers = ['ADMIN', 'INSTRUCTOR'];
   const maxAmount = 1000000000;
   const pdfLimit = 3 * 1024 * 1024;
   const backupLimit = 10 * 1024 * 1024;
@@ -93,7 +94,7 @@ const FEM = (() => {
     const fields = { Units: '單位', Groups: '功能群組', Equipment: '器材' };
     const table = input.table;
     ensure(Object.prototype.hasOwnProperty.call(fields, table), '清冊資料類型有誤。');
-    ensure(context.user.role === (table === 'Units' ? 'ADMIN' : 'INSTRUCTOR'), '此角色無權維護該類清冊。');
+    ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const old = input.id ? row(data[table], input.id, fields[table]) : null;
     const entry = { id: old ? old.id : context.id(), name: label(input.name, fields[table] + '名稱'), active: active(input.active) };
     if (table === 'Groups') entry.measure = label(input.measure, '計量單位', 20);
@@ -107,6 +108,25 @@ const FEM = (() => {
     update(data[table], entry);
     audit(data, context, 'SAVE_' + table.toUpperCase(), entry.id);
     return entry;
+  }
+
+  // 只刪除沒有被其他資料使用的清冊列；已有紀錄的資料請停用，以保留歷史。
+  function deleteCatalog(data, context, input) {
+    const fields = { Units: '單位', Groups: '功能群組', Equipment: '器材' };
+    const table = input.table;
+    ensure(Object.prototype.hasOwnProperty.call(fields, table), '清冊資料類型有誤。');
+    ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
+    const entry = row(data[table], input.id, fields[table]);
+    const references = {
+      Units: [['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId']],
+      Groups: [['器材型號', data.Equipment, 'groupId'], ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId']],
+      Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']]
+    }[table];
+    const used = references.filter(([, rows, column]) => rows.some(item => item[column] === entry.id)).map(([name]) => name);
+    ensure(!used.length, fields[table] + '已用於' + used.join('、') + '，無法刪除。請先移除相關資料，或改為停用。');
+    data[table] = data[table].filter(item => item.id !== entry.id);
+    audit(data, context, 'DELETE_' + table.toUpperCase(), entry.id);
+    return { id: entry.id };
   }
 
   function saveUser(data, context, input) {
@@ -145,6 +165,14 @@ const FEM = (() => {
     update(data.Recommendations, entry);
     audit(data, context, 'SAVE_RECOMMENDATION', entry.id);
     return entry;
+  }
+
+  // 刪除後回到「未設定建議值」；既有填報保留當時的建議量快照。
+  function deleteRecommendation(data, context, input) {
+    const entry = row(data.Recommendations, input.id, '建議配發量');
+    data.Recommendations = data.Recommendations.filter(item => item.id !== entry.id);
+    audit(data, context, 'DELETE_RECOMMENDATION', entry.id);
+    return { id: entry.id };
   }
 
   function saveDemand(data, context, input) {
@@ -246,6 +274,34 @@ const FEM = (() => {
     return plan;
   }
 
+  function deletePlan(data, context, input) {
+    const plan = draft(data, input);
+    data.PlanItems = data.PlanItems.filter(item => item.planId !== plan.id);
+    data.Plans = data.Plans.filter(item => item.id !== plan.id);
+    audit(data, context, 'DELETE_PLAN', plan.id);
+    return { id: plan.id };
+  }
+
+  // 已確認但尚未配發的採購案可退回草稿，重新調整預算與選品。
+  function reopenPlan(data, context, input) {
+    const plan = row(data.Plans, input.planId, '採購案');
+    ensure(plan.status === 'CONFIRMED', '採購案仍為草稿。');
+    ensure(plan.version === input.version, '採購案已更新，請重新載入後再操作。');
+    const items = new Set(data.PlanItems.filter(item => item.planId === plan.id).map(item => item.id));
+    ensure(!data.Allocations.some(entry => items.has(entry.planItemId)), '採購案已有配發紀錄，請先刪除配發後再退回草稿。');
+    plan.status = 'DRAFT';
+    touchPlan(plan, context);
+    audit(data, context, 'REOPEN_PLAN', plan.id);
+    return plan;
+  }
+
+  function deleteAllocation(data, context, input) {
+    const entry = row(data.Allocations, input.id, '配發紀錄');
+    data.Allocations = data.Allocations.filter(item => item.id !== entry.id);
+    audit(data, context, 'DELETE_ALLOCATION', entry.id);
+    return { id: entry.id };
+  }
+
   function allocate(data, context, input) {
     const id = label(input.operationId, '配發交易識別碼', 60);
     ensure(/^[a-zA-Z0-9_-]{12,60}$/.test(id), '配發交易識別碼格式有誤。');
@@ -326,6 +382,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, roles, staff, report, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, saveCatalog, saveUser, deleteUser, saveRecommendation, saveDemand, demandSummary, savePlan, selectItem, confirmPlan, allocate, planTotal, quoteLinks, quoteName, exportPlan, seed };
+  return { schema, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+    authorize, saveCatalog, deleteCatalog, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    savePlan, deletePlan, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();
