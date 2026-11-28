@@ -5,25 +5,27 @@
 | 工作表 | 欄位 | 主鍵、參照與約束 |
 | --- | --- | --- |
 | `_FEM` | version, binding | 隱藏環境資訊，記錄架構版及專案、試算表、附件資料夾綁定。 |
-| `Units` | id, name, active | `id`。停用以保留歷史。 |
+| `Units` | id, name, active, staffQuota, staffActual | `id`。停用以保留歷史。`staffQuota`、`staffActual` 為選填的編制與實際人數（0 至 100000），供依人數配發計算。 |
 | `Users` | email, role, unitId, active | `email` 不分大小寫。單位填報人須參照 `Units.id`。刪除帳號只移除此表的列，其他表的 `updatedBy`、`createdBy`、`by` 保留帳號文字，不參照 `Users`。 |
-| `Groups` | id, name, measure, active, tag | `id`。同功能多廠牌的替代關係及共用計量單位。`tag` 為選填的用途標籤，最多 60 字。 |
-| `Equipment` | id, groupId, name, brand, model, price, active | `id`。`groupId` 空白代表未分組，否則參照 `Groups`。同群組（或同為未分組）品牌與型號不可重複。已被 `PlanItems` 使用的器材不可變更 `groupId`。 |
-| `Kits` | id, name, active, tag | `id`。系統，例如繩索救援系統；名稱唯一，`tag` 為選填用途標籤。固定分三級。 |
-| `KitParts` | id, kitId, groupId, name, q1, q2, q3, length, colorCoded | `id`。系統內容，參照 `Kits`。`groupId` 有值時為固定功能群組（`name` 空白）；空白時為組合（`name` 為組合名稱，同系統不重複）。`q1`～`q3` 為第一至三級的數量（組合為組數，設 `length` 時為條數），0 至 10000，至少一級大於 0。`length` 為選填的每條長度（以功能群組計量單位計，1 至 100000），需要量為條數×長度；同系統同功能群組以長度區分不可重複。`colorCoded` 為布林值，表示各條以 A、B、C…顏色代號區分；組合列兩者皆不使用。 |
-| `KitOptions` | id, partId, name, active | `id`。組合的選項，參照 `KitParts` 中的組合列；同組合內名稱唯一。 |
+| `Groups` | id, name, measure, active, tag, note | `id`。同功能多廠牌的替代關係及共用計量單位。`tag` 為選填標籤，可複選，以「、」串接，每個最多 60 字、最多 10 個。 |
+| `Equipment` | id, groupId, name, brand, model, price, active, note | `id`。`groupId` 空白代表未分組，否則參照 `Groups`。同群組（或同為未分組）品牌與型號不可重複。已被 `PlanItems` 使用的器材不可變更 `groupId`。 |
+| `Kits` | id, name, active, tag, note | `id`。系統，例如繩索救援系統；名稱唯一，`tag` 為選填用途標籤。固定分三級。 |
+| `KitParts` | id, kitId, groupId, name, q1, q2, q3, length, colorCoded, basis, perPeople, note | `id`。系統內容，參照 `Kits`；工作表中的列順序即大清冊的顯示順序。`groupId` 有值時為固定功能群組（`name` 空白）；空白時為組合（`name` 為組合名稱，同系統不重複）。`q1`～`q3` 為第一至三級的數量（組合為組數，設 `length` 時為條數），0 至 10000，至少一級大於 0。`length` 為選填的每條長度（以功能群組計量單位計，1 至 100000），需要量為條數×長度；同系統同功能群組以長度區分不可重複。`colorCoded` 為布林值，表示各條以 A、B、C…顏色代號區分；組合列不使用長度與顏色。`basis` 為空白、`QUOTA`（編制人數）或 `ACTUAL`（實際人數），設定時各級數量為每 `perPeople` 人的數量，單位需要量無條件進位；功能群組與組合列皆可使用。 |
+| `KitOptions` | id, partId, name, active, note | `id`。組合的選項，參照 `KitParts` 中的組合列；同組合內名稱唯一。 |
 | `KitOptionItems` | optionId, groupId, quantity | 複合主鍵 `optionId`＋`groupId`，參照 `KitOptions`、`Groups`；`quantity` 為每組需要的數量。 |
 | `Recommendations` | id, unitId, groupId, quantity, updatedAt, updatedBy, kitId | `id`。參照 `Units`，`groupId` 與 `kitId` 二擇一；系統列的 `quantity` 為建議等級 1～3。單位與項目組合唯一。 |
 | `Demands` | id, year, unitId, groupId, quantity, recommendedQuantity, exceptionReason, note, updatedAt, updatedBy, kitId, choices | `id`。`groupId` 與 `kitId` 二擇一。系統列的 `quantity` 為申請等級 0～3（0 為取消），`recommendedQuantity` 為當時建議等級，`choices` 為 JSON 文字 `{"組合ID":"選項ID"}`，須剛好涵蓋該級數量大於 0 的組合；功能群組列的 `choices` 為空白。年度、單位與項目組合唯一。保留填報時的建議快照。每筆超量或高於建議等級的需求須有理由。 |
 | `Quotes` | id, name, driveId, size, sha256, createdAt, createdBy, deletedAt | `id`。Drive ID 僅供伺服器端使用。軟刪除後保留檔名和稽核資訊。 |
 | `QuoteEquipment` | quoteId, equipmentId | 複合主鍵，參照 `Quotes`、`Equipment`。 |
-| `PlanKits` | id, planId, kitId, level, choices, quantity | `id`。採購案選用的系統，參照 `Plans`、`Kits`；`level` 為 1～3，`choices` 格式同 `Demands`，`quantity` 為套數。同採購案的「系統＋等級＋選項」組合唯一。 |
+| `PlanKits` | id, planId, kitId, level, choices, quantity, unitId | `id`。採購案選用的系統，參照 `Plans`、`Kits`；`level` 為 1～3，`choices` 格式同 `Demands`，`quantity` 為套數，`unitId` 為選填的單位（含依人數配發內容時必填）。同採購案的「系統＋等級＋選項＋單位」組合唯一。 |
 | `Plans` | id, year, name, budget, status, version, updatedAt | `id`。草稿或已確認。版本號避免覆蓋他人的採購修改。 |
 | `PlanItems` | id, planId, groupId, equipmentId, quantity, unitPrice, itemLabel, measure | `id`。同案同群組唯一。保留採購品項名稱及計量單位。 |
 | `Allocations` | id, planItemId, unitId, quantity, date, unitName, createdAt, createdBy | `id` 同時為重試交易鍵，僅可參照已確認的選品。保留單位名稱。 |
 | `Audit` | id, action, entityId, by, at | `id`。保留主要資料異動時間、動作、資料識別碼及帳號。 |
 
-**欄位新增與搬遷**：架構版 1 之後新增的欄位一律加在表格最後，並列於 `Domain.js` 的 `addedColumns`。讀取舊試算表時，缺少的新增欄位視為空白；該表下次寫入時會自動補上欄名與欄位，不需手動搬遷。匯入舊備份時也會先補上空白欄位再驗證。目前新增的欄位為 `Groups.tag`、`KitParts.length`、`KitParts.colorCoded`、`Recommendations.kitId`、`Demands.kitId` 與 `Demands.choices`。後來新增的資料表 `Kits`、`KitParts`、`KitOptions`、`KitOptionItems`、`PlanKits` 列於 `addedTables`：舊試算表沒有這些工作表時視為空表，第一次寫入時自動建立；舊備份缺少時以空表匯入。
+`Groups`、`Equipment`、`Kits`、`KitParts`、`KitOptions` 的 `note` 為選填備註，最多 500 字。
+
+**欄位新增與搬遷**：架構版 1 之後新增的欄位一律加在表格最後，並列於 `Domain.js` 的 `addedColumns`。讀取舊試算表時，缺少的新增欄位視為空白；該表下次寫入時會自動補上欄名與欄位，不需手動搬遷。匯入舊備份時也會先補上空白欄位再驗證。目前新增的欄位為各層級的 `note`、`Units.staffQuota`、`Units.staffActual`、`Groups.tag`、`KitParts.basis`、`KitParts.perPeople`、`PlanKits.unitId`、`KitParts.length`、`KitParts.colorCoded`、`Recommendations.kitId`、`Demands.kitId` 與 `Demands.choices`。後來新增的資料表 `Kits`、`KitParts`、`KitOptions`、`KitOptionItems`、`PlanKits` 列於 `addedTables`：舊試算表沒有這些工作表時視為空表，第一次寫入時自動建立；舊備份缺少時以空表匯入。
 
 介面上的刪除直接移除對應的列，並寫入 `Audit`。清冊列被其他表參照時拒絕刪除；刪除採購案時一併移除其 `PlanItems`。
 

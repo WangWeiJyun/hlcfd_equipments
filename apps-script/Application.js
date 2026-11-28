@@ -18,6 +18,7 @@ function createFEMApp_() {
     savePlan: FEM.staff,
     deletePlan: FEM.staff,
     savePlanKit: FEM.staff,
+    importPlanKits: FEM.staff,
     selectItem: FEM.staff,
     confirmPlan: FEM.staff,
     reopenPlan: FEM.staff,
@@ -33,7 +34,7 @@ function createFEMApp_() {
   };
   const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
-    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
   const backupVersion = 1;
 
@@ -172,8 +173,8 @@ function createFEMApp_() {
   }
 
   function validateTables(data) {
-    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length'];
-    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded'];
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople'];
+    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -198,7 +199,7 @@ function createFEMApp_() {
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
     unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId]));
     unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId]));
-    unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices]));
+    unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId]));
     const targetOk = entry => entry.groupId ? entry.kitId === '' && maps.Groups.has(entry.groupId) : maps.Kits.has(entry.kitId);
     // 選項紀錄須剛好涵蓋該系統該等級需要選擇的組合。
     const choicesOk = (kitId, level, choices) => {
@@ -209,7 +210,8 @@ function createFEMApp_() {
     };
     for (const part of data.KitParts) {
       FEM.ensure(maps.Kits.has(part.kitId) && (part.groupId ? maps.Groups.has(part.groupId) && part.name === '' : part.name !== '' && part.length === '') &&
-        FEM.levels.every(level => part['q' + level] <= 10000), '備份系統內容有誤。');
+        FEM.levels.every(level => part['q' + level] <= 10000) &&
+        (part.basis === '' ? part.perPeople === '' : Object.prototype.hasOwnProperty.call(FEM.bases, part.basis) && part.perPeople >= 1), '備份系統內容有誤。');
       if (part.name) FEM.label(part.name, '組合名稱');
     }
     for (const option of data.KitOptions) FEM.ensure(maps.KitParts.get(option.partId)?.groupId === '', '備份組合選項關聯有誤。');
@@ -220,7 +222,8 @@ function createFEMApp_() {
     for (const line of data.PlanKits) {
       FEM.integer(line.level, '等級', 1, 3);
       FEM.integer(line.quantity, '套數', 1, 100000);
-      FEM.ensure(maps.Plans.has(line.planId) && maps.Kits.has(line.kitId) && choicesOk(line.kitId, line.level, line.choices), '備份採購系統有誤。');
+      FEM.ensure(maps.Plans.has(line.planId) && maps.Kits.has(line.kitId) && choicesOk(line.kitId, line.level, line.choices) &&
+        (line.unitId === '' || maps.Units.has(line.unitId)), '備份採購系統有誤。');
     }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
     unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId]));
