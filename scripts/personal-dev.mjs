@@ -44,6 +44,7 @@ function setup(email) {
 
   let identity = clasp(['--json', 'show-authorized-user'], true);
   if (!identity.loggedIn) {
+    console.log('請在 Google 授權頁選擇 ' + owner + '。授權後，即使瀏覽器顯示 localhost 拒絕連線，也請將該頁的完整網址貼回下方 clasp 提示。網址含一次性授權碼，僅貼回這個終端機。');
     clasp(['login', '--no-localhost']);
     identity = clasp(['--json', 'show-authorized-user'], true);
   }

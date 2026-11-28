@@ -4,6 +4,10 @@
 
 ## 在線上接續開發
 
+初版程式位於 [feat/fire-equipment-mvp 開發分支](https://github.com/WangWeiJyun/hlcfd_equipments/tree/feat/fire-equipment-mvp)。開啟 Codespace 後，先用 `git branch --show-current` 確認分支。若 `npm` 回報找不到 `package.json`，請先確認目前在這個分支的專案根目錄。
+
+使用 Codex 雲端聊天或 Claude Code 時，可直接指定上面的儲存庫與分支來開發及執行模擬測試。若要接續某個 Codespace 裡尚未推送的檔案或使用該處的 clasp 授權，請開啟原來的 Codespace。
+
 本專案使用 [GitHub 私有儲存庫](https://github.com/WangWeiJyun/hlcfd_equipments) 同步。在電腦、筆電或手機上，可開啟 GitHub 的工作分支檢視進度。需要瀏覽器中的編輯器與終端機時，從該分支的 **Code → Codespaces** 建立開發環境。儲存庫內已配置 Node.js、依賴安裝與 3000 埠轉送。實際使用需有帳號的 Codespaces 權限與配額。
 
 - **Codex** 開啟同一儲存庫的工作分支，閱讀 [AGENTS.md](AGENTS.md)。

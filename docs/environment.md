@@ -23,6 +23,8 @@
    npm run setup:personal-dev -- your-account@gmail.com
    ```
 
+   當終端機顯示 `After authorizing, copy the URL from your browser and paste it here:`，代表 clasp 正等候你手動帶回 Google 的授權結果。完成 Google 授權後，即使瀏覽器顯示 `localhost` 拒絕連線，仍可從網址列複製完整網址，只貼回發起授權的 clasp 終端機。這個步驟僅適用於上述 Google 授權提示。平常在 Codex 雲端聊天開發及跑模擬測試，可以直接使用 GitHub 開發分支。
+
 3. 以同一個 Google 帳號開啟指令印出的 DEV 編輯器網址，執行 `initializePersonalDev` 並完成首次 Google 授權。此步驟建立專用 PDF 資料夾、設定台北時區及載入模擬資料。成功後執行記錄會顯示「已完成 DEV 環境初始化」。
 4. 在 Apps Script 編輯器選「部署 → 測試部署作業」，選擇網頁應用程式並開啟測試網址。以擁有者確認首頁顯示開發環境，並在「建議配發量」查閱東區分隊的 2 條救援繩、6 個鉤環及 1 個滑輪。
 
