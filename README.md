@@ -24,6 +24,8 @@
 
 個人 Gmail 可在 Codespaces 以 `npm run setup:personal-dev -- 你的Gmail地址` 建立限擁有者使用的 Google 開發環境。[個人 Gmail 設定](docs/environment.md#個人-gmail-的-dev-設定)
 
+已完成個人 DEV 初始化後，在原 Codespace 以 `npm run deploy:pilot -- 你的Gmail地址` 發布教官團與分隊的固定試用網址。擁有者管理名單，成員使用自己的 Gmail 登入；後續更新沿用同一個網址。[試用版發布、帳號與回復](docs/environment.md#教官團與分隊的-gmail-試用版)
+
 ## 啟動模擬預覽
 
 需要 Node.js 22 以上、npm 與 Git。在專案根目錄執行：

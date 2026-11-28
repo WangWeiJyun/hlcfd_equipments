@@ -5,11 +5,25 @@ function doGet() {
   return page.evaluate().setTitle('消防局器材需求管理系統').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-function api(action, input) {
+function api(action, input, sessionToken) {
   try {
-    const identity = Session.getActiveUser().getEmail();
+    let identity;
+    if (typeof pilotLoginUrl_ !== 'undefined') {
+      const config = config_(true);
+      FEM.ensure(config.environment === 'DEV', '教官團試用版僅限 DEV 環境。');
+      if (action === 'pilotSignIn') return { ok: true, value: pilotSignIn_(config, input) };
+      identity = pilotSession_(sessionToken);
+      if (!identity) return pilotStart_();
+      if (action === 'pilotSignOut') {
+        CacheService.getScriptCache().remove('pilot-session:' + sessionToken);
+        return { ok: true, value: true };
+      }
+    } else {
+      identity = Session.getActiveUser().getEmail();
+    }
     FEM.ensure(identity, '無法辨識登入身分，請使用已授權的 Google 帳號。');
-    return { ok: true, value: createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input) };
+    return { ok: true, pilot: typeof pilotLoginUrl_ !== 'undefined',
+      value: createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input) };
   } catch (error) {
     if (error.name === 'BusinessError') return { ok: false, error: error.message };
     console.error(error);
@@ -18,6 +32,7 @@ function api(action, input) {
 }
 
 function initializeEnvironment() {
+  FEM.ensure(typeof pilotLoginUrl_ === 'undefined', '請由擁有者在私人 DEV 編輯器初始化。');
   const actor = FEM.email(Session.getActiveUser().getEmail());
   FEM.ensure(actor === Session.getEffectiveUser().getEmail().toLowerCase(), '僅執行帳號本人可初始化環境。');
   return lock_(() => {

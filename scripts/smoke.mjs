@@ -133,6 +133,37 @@ try {
   await phone.getByRole('cell', { name: '繩索救援繩', exact: true }).waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
+  // 模擬 Apps Script 的 RPC 介面，驗證試用版登入、重新整理與登出。
+  const pilotPage = await desktop.newPage();
+  const loginUrl = 'https://script.google.com/macros/s/mock-pilot-login/exec';
+  const session = 'a'.repeat(64);
+  const code = 'b'.repeat(32);
+  const dashboard = await page.evaluate(async () => {
+    const response = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: 'dashboard', role: 'INSTRUCTOR'})});
+    return (await response.json()).value;
+  });
+  let signedIn = false;
+  await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
+    if (name === 'pilotSignIn' && input.request === code) { signedIn = true; return {ok: true, value: session}; }
+    if (!signedIn || token !== session) return {ok: false, loginUrl, request: code, error: '請使用自己的 Google 帳號登入。'};
+    if (name === 'pilotSignOut') signedIn = false;
+    return {ok: true, pilot: true, value: dashboard};
+  });
+  await pilotPage.addInitScript(() => {
+    window.google = {script: {run: {withSuccessHandler: done => ({
+      withFailureHandler: fail => ({api: (...args) => window.mockPilotApi(...args).then(done, fail)})
+    })}}};
+  });
+  await pilotPage.goto(url);
+  assert.equal(await pilotPage.getByRole('link', {name: '使用 Google 帳號登入'}).getAttribute('href'), loginUrl);
+  await pilotPage.getByRole('button', {name: '完成登入'}).click();
+  await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
+  await pilotPage.reload();
+  await pilotPage.getByRole('button', {name: '登出系統'}).click();
+  await pilotPage.getByRole('button', {name: '完成登入'}).waitFor();
+  assert.equal(await pilotPage.getByRole('button', {name: '器材主清冊'}).count(), 0);
+
   const forged = await fetch(url + '/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: 'fem-demo=' + randomBytes(18).toString('hex') },

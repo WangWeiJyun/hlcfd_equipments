@@ -2,7 +2,8 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const state = { tab: 'overview', data: null, planId: '', quoteId: '', catalog: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false };
+  const initialState = () => ({ tab: 'overview', data: null, planId: '', quoteId: '', catalog: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
+  const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = taipeiDate.format(new Date());
@@ -44,15 +45,54 @@
   const selectedPlan = () => state.data.plans.find(plan => plan.id === state.planId);
   const countIssued = id => state.data.history.filter(entry => entry.planItemId === id).reduce((sum, entry) => sum + entry.quantity, 0);
 
+  let pilotLoginUrl = '';
+  let pilotRequest = '';
+  let pilotToken = '';
+  let pilotSignedIn = false;
+  try { pilotToken = sessionStorage.getItem('fem-pilot-session') || ''; } catch { /* 支援停用分頁儲存的瀏覽器。 */ }
+
+  function setPilotToken(value) {
+    pilotToken = value;
+    try {
+      if (value) sessionStorage.setItem('fem-pilot-session', value);
+      else sessionStorage.removeItem('fem-pilot-session');
+    } catch { /* 本分頁仍可使用記憶體中的登入狀態。 */ }
+  }
+
+  function showPilotLogin() {
+    Object.assign(state, initialState(), { busy: state.busy });
+    pilotSignedIn = false;
+    $('#navigation').replaceChildren();
+    $('#identity').replaceChildren();
+    $('#screen').innerHTML = panel('登入消防器材需求管理系統',
+      '<p>請使用管理員已加入名單的 Google 帳號。</p>' +
+      '<p><a target="_blank" rel="noopener noreferrer" href="' + text(pilotLoginUrl) + '">使用 Google 帳號登入</a></p>' +
+      help('在 Google 分頁完成驗證後，回到這裡繼續。') +
+      form('pilot-login', btn('完成登入', 'primary')));
+    bind('pilot-login', async () => {
+      setPilotToken(await call('pilotSignIn', { request: pilotRequest }));
+      await load();
+    });
+  }
+
   async function call(name, input = {}) {
     let response;
     if (window.google?.script?.run) {
-      response = await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(name, JSON.parse(JSON.stringify(input))));
+      response = await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(name, JSON.parse(JSON.stringify(input)), pilotToken));
     } else {
       const reply = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: new URL(location.href).searchParams.get('role') }) });
       response = await reply.json();
     }
-    if (!response.ok) throw new Error(response.error);
+    if (!response.ok) {
+      if (response.loginUrl) {
+        setPilotToken('');
+        pilotLoginUrl = response.loginUrl;
+        pilotRequest = response.request;
+        showPilotLogin();
+      }
+      throw new Error(response.error);
+    }
+    if (name === 'dashboard') pilotSignedIn = response.pilot === true;
     return response.value;
   }
 
@@ -315,6 +355,17 @@
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
     $('#identity').innerHTML = '<b>' + text(roleLabels[user.role]) + '</b>' + text(user.email);
+    if (pilotSignedIn) {
+      const logout = document.createElement('button');
+      logout.className = 'btn small';
+      logout.textContent = '登出系統';
+      logout.onclick = () => run(async () => {
+        await call('pilotSignOut');
+        setPilotToken('');
+        await load();
+      }, logout);
+      $('#identity').append(logout);
+    }
     $('#navigation').innerHTML = allowed.map(tab => '<button type="button" data-tab="' + tab + '"' +
       (state.tab === tab ? ' aria-current="page"' : '') + '><span class="nav-mark" aria-hidden="true"></span>' + text(tabs[tab]) + '</button>').join('');
     $('#screen').innerHTML = '<header class="header"><h1>' + text(tabs[state.tab]) + '</h1><p>' + text(descriptions[state.tab]) + '</p></header>' + screens[state.tab]();
@@ -528,7 +579,7 @@
   }
 
   load().catch(error => {
-    $('#screen').innerHTML = '<header class="header"><h1>無法載入系統</h1></header>';
+    if (!pilotLoginUrl) $('#screen').innerHTML = '<header class="header"><h1>無法載入系統</h1></header>';
     notify(error.message || '請重新載入網頁。', true);
   });
 })();

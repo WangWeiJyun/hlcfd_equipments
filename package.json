@@ -10,6 +10,7 @@
     "check": "node scripts/check.mjs",
     "dev": "node scripts/preview.mjs",
     "setup:personal-dev": "node scripts/personal-dev.mjs",
+    "deploy:pilot": "flock -n . node scripts/deploy-pilot.mjs",
     "clasp": "node scripts/clasp.mjs",
     "test:browser": "node scripts/smoke.mjs"
   },
