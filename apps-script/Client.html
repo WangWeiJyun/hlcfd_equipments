@@ -450,9 +450,8 @@
     const data = state.data;
     const canEdit = isCataloger();
     const kit = state.kit;
-    const tags = tagOptions();
     const adder = canEdit ? panel(kit ? '修改「' + kit.name + '」' : '新增系統', form('kit-form', group(input('name', '系統名稱（例如繩索救援系統）', kit?.name, 'text', 'required maxlength="120"') +
-      input('tag', '標籤（選填）', kit?.tag, 'text', 'maxlength="60" list="tag-options"')) + '<datalist id="tag-options">' + tags.map(value => option(value, value, '')).join('') + '</datalist>' +
+      tagField('標籤（選填）', kit?.tag)) +
       enabled(kit?.active ?? true) + '<div class="buttons">' + btn(kit ? '儲存' : '新增系統', 'primary') + (kit ? action('取消', 'newKit', '') : '') + '</div>')) : '';
     const guide = help(canEdit ? '每套系統是一張大清冊：每一列是一項配發內容，第一、二、三級並排填數量，按「儲存大清冊」一次存好；點系統名稱可收合或展開。' +
       '功能群組是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標 A、B、C…。' +
@@ -464,7 +463,15 @@
   const groupOf = item => state.data.groups.find(group => group.id === item.groupId);
   const groupTag = item => groupOf(item)?.tag || '';
   const equipmentActive = item => item.active && (!item.groupId || Boolean(groupOf(item)?.active));
-  const tagOptions = () => [...new Set(state.data.groups.map(group => group.tag).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const tagOptions = () => [...new Set([...state.data.groups, ...state.data.kits].map(entry => entry.tag).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  // 標籤下拉選單：從已有標籤中選，或選「＋ 新增標籤…」後輸入新名稱。
+  function tagField(caption, value) {
+    const current = value || '';
+    return '<label>' + text(caption) + '<select name="tagChoice" data-tag-choice>' + option('（不設標籤）', '', current) +
+      tagOptions().map(entry => option(entry, entry, current)).join('') + option('＋ 新增標籤…', '__new__', '') + '</select></label>' +
+      '<label class="tag-new" hidden>輸入新標籤<input name="tagNew" maxlength="60" placeholder="例如繩索救援"></label>';
+  }
+  const readTag = f => f.get('tagChoice') === '__new__' ? String(f.get('tagNew') || '').trim() : f.get('tagChoice') || '';
 
   function groupBoard(groups, items) {
     const zone = (id, title, caption, members, idle) => '<section class="zone' + (idle ? ' idle' : '') + '" data-group="' + text(id) + '" data-name="' + text(title) + '">' +
@@ -494,8 +501,7 @@
       (type === 'Equipment' ? groupField : '') +
       input('name', '名稱', entry?.name, 'text', 'required maxlength="120"') +
       (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') +
-        input('tag', '標籤（選填，例如繩索救援）', entry?.tag, 'text', 'maxlength="60" list="tag-options"') +
-        '<datalist id="tag-options">' + tags.map(value => option(value, value, '')).join('') + '</datalist>' : '') +
+        tagField('標籤（選填）', entry?.tag) : '') +
       (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
         input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
         whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000)) : '') +
@@ -842,9 +848,15 @@
   function bindScreen() {
     bindBoard();
     $('[name="catalogTag"]')?.addEventListener('change', event => { state.catalogTag = event.target.value; render(); });
-    bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tag: f.get('tag'), active: f.has('active') },
+    bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tag: readTag(f), active: f.has('active') },
       '系統已儲存。', () => { state.kit = null; }));
     bindKitGrids();
+    document.querySelectorAll('[data-tag-choice]').forEach(choice => choice.addEventListener('change', () => {
+      const fresh = choice.closest('label').nextElementSibling;
+      fresh.hidden = choice.value !== '__new__';
+      fresh.querySelector('input').required = !fresh.hidden;
+      if (!fresh.hidden) fresh.querySelector('input').focus();
+    }));
     $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
@@ -860,7 +872,7 @@
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tag: f.get('tag'), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
+      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tag: readTag(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });

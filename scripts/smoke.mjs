@@ -37,7 +37,9 @@ try {
   await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Groups');
   await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
   await page.locator('#catalog-form').getByLabel('計量單位').fill('個');
-  await page.locator('#catalog-form').locator('[name="tag"]').fill('繩索救援');
+  assert.equal(await page.locator('#catalog-form .tag-new').isHidden(), true);
+  await page.locator('#catalog-form [name="tagChoice"]').selectOption('__new__');
+  await page.locator('#catalog-form [name="tagNew"]').fill('繩索救援');
   await page.locator('#catalog-form').getByRole('button', { name: '儲存', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).getByText('繩索救援', { exact: true }).waitFor();
@@ -59,8 +61,10 @@ try {
   await nav('系統分級');
   const kitForm = page.locator('#kit-form');
   await kitForm.locator('[name="name"]').fill('模擬繩索救援系統');
+  await kitForm.locator('[name="tagChoice"]').selectOption('繩索救援');
   await kitForm.getByRole('button', { name: '新增系統' }).click();
   await status('系統已儲存。');
+  await page.locator('details.kit-grid-card > summary').getByText('繩索救援', { exact: true }).waitFor();
   const kitGrid = page.locator('form[id^="grid-"]');
   await kitGrid.locator('[data-add-group]').selectOption('group-rope');
   const ropeRow = kitGrid.locator('tr[data-group="group-rope"]');
