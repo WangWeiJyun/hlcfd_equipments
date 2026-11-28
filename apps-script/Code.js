@@ -101,7 +101,7 @@ function values_(entries, columns) {
 function createTables_(config, sheets) {
   const data = FEM.empty();
   data.Users.push({ email: config.admin, role: 'ADMIN', unitId: '', active: true });
-  if (config.seed) FEM.seed(data);
+  if (config.seed) FEM.seed(data, new Date().toISOString(), () => Utilities.getUuid());
   const requests = [];
   const used = new Set(Object.values(sheets).map(sheet => sheet.sheetId));
   let nextId = 1000;

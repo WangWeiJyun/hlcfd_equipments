@@ -16,7 +16,7 @@ export const demoRoles = {
 export function memoryEnvironment({ seed = false, admin = demoAdmin, environment = 'DEV', now = () => new Date().toISOString() } = {}) {
   let data = FEM.empty();
   data.Users.push({ email: admin, role: 'ADMIN', unitId: '', active: true });
-  if (seed) FEM.seed(data);
+  if (seed) FEM.seed(data, now(), randomUUID);
   const files = new Map();
   const runtime = {
     environment, now, id: randomUUID,
@@ -69,9 +69,6 @@ export function demoEnvironment(options) {
   const { act, runtime } = store;
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(runtime.now()));
   const year = Number(date.slice(0, 4));
-  for (const [groupId, quantity] of [['group-rope', 2], ['group-carabiner', 6], ['group-pulley', 1]]) {
-    act('saveRecommendation', { unitId: 'unit-east', groupId, quantity }, demoRoles.INSTRUCTOR);
-  }
   act('saveDemand', { year, unitId: 'unit-east', groupId: 'group-light', quantity: 12 }, demoRoles.UNIT);
   act('saveDemand', { year, unitId: 'unit-west', groupId: 'group-light', quantity: 8 });
   act('saveDemand', { year, unitId: 'unit-west', groupId: 'group-fan', quantity: 1 });

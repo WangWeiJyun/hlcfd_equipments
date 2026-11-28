@@ -35,7 +35,9 @@ test('單位隔離、建議量共用與超量理由會在伺服器端執行', ()
   const entry = act('saveRecommendation', { unitId, groupId, quantity: 2 }, role.INSTRUCTOR);
   assert.equal(act('saveRecommendation', { unitId, groupId, quantity: 2 }, role.INSTRUCTOR).id, entry.id);
   act('saveRecommendation', { unitId: 'unit-west', groupId, quantity: 9 }, role.INSTRUCTOR);
-  assert.equal(act('dashboard', {}, role.UNIT).recommendations.length, 1);
+  const ownRecommendations = act('dashboard', {}, role.UNIT).recommendations;
+  assert.equal(ownRecommendations.length, 3);
+  assert.ok(ownRecommendations.every(entry => entry.unitId === unitId));
   assert.equal(act('dashboard', {}, role.UNIT).equipment.filter(item => item.groupId === groupId).length, 2);
   assert.throws(() => act('saveDemand', { year, unitId: 'unit-west', groupId, quantity: 3 }, role.UNIT), /超量理由/);
   const completed = act('saveDemand', { year, unitId: 'unit-west', groupId, quantity: 3, exceptionReason: '模擬跨區支援' }, role.UNIT);

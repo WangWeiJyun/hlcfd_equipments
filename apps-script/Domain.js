@@ -290,7 +290,7 @@ const FEM = (() => {
     return csv(rows);
   }
 
-  function seed(data) {
+  function seed(data, now, id) {
     data.Units.push({ id: 'unit-east', name: '模擬東區分隊', active: true }, { id: 'unit-west', name: '模擬西區分隊', active: true });
     data.Users.push({ email: 'instructor@example.invalid', role: 'INSTRUCTOR', unitId: '', active: true },
       { email: 'procurement@example.invalid', role: 'PROCUREMENT', unitId: '', active: true },
@@ -308,6 +308,11 @@ const FEM = (() => {
       { id: 'equipment-rope-b', groupId: 'group-rope', name: '救援繩', brand: '模擬乙牌', model: 'R-200', price: 10200, active: true },
       { id: 'equipment-carabiner', groupId: 'group-carabiner', name: '鉤環', brand: '模擬甲牌', model: 'C-100', price: 1200, active: true },
       { id: 'equipment-pulley', groupId: 'group-pulley', name: '滑輪', brand: '模擬丙牌', model: 'P-100', price: 2500, active: true });
+    const user = authorize(data, 'instructor@example.invalid', ['INSTRUCTOR']);
+    const context = { user, now, id };
+    for (const [groupId, quantity] of [['group-rope', 2], ['group-carabiner', 6], ['group-pulley', 1]]) {
+      saveRecommendation(data, context, { unitId: 'unit-east', groupId, quantity });
+    }
   }
 
   return { schema, roles, staff, report, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,

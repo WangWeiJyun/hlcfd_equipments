@@ -16,20 +16,21 @@
 
 本機與 Codespaces 模擬預覽可以直接啟動。如需驗證 Google 服務，使用有測試權限的 Google Workspace 帳號及模擬資料執行下列步驟：
 
-1. 在 Google Apps Script 建立 DEV 專案，並建立專用空白試算表和專用空白 Drive 資料夾。試算表時區設為台北。部署者需有試算表與資料夾的管理權限。
-2. 啟用登入帳號的 [Apps Script API](https://script.google.com/home/usersettings)。於專案根目錄執行下列指令。遠端終端機可使用 `npm run clasp -- login --no-localhost` 完成 OAuth 流程。
+1. 先由系統建置者選擇 DEV 資源擁有者，在 Google 帳號選擇畫面核對電子郵件地址。以該帳號在 Google Apps Script 建立 DEV 專案，並建立專用空白試算表和專用空白 Drive 資料夾。試算表時區設為台北。部署者需有試算表與資料夾的管理權限。
+2. 啟用登入帳號的 [Apps Script API](https://script.google.com/home/usersettings)。於專案根目錄執行下列指令。遠端終端機可使用 `npm run clasp -- --user fem-dev login --no-localhost` 完成 OAuth 流程。
 
    ```sh
    npm ci
    cp config/clasp.dev.example.json apps-script/.clasp.dev.json
-   npm run clasp -- login
+   npm run clasp -- --user fem-dev login
+   npm run clasp -- --user fem-dev show-authorized-user
    ```
 
-3. 將 `apps-script/.clasp.dev.json` 的 `scriptId` 設為 DEV 專案 ID。此設定及 OAuth 憑證透過 Git 忽略規則保留在使用者環境。用下列指令核對檔案範圍，再將程式同步至已確認的 DEV 專案：
+3. 核對 clasp 顯示的電子郵件與選定的 DEV 帳號相同，再將 `apps-script/.clasp.dev.json` 的 `scriptId` 設為 DEV 專案 ID。此設定及 OAuth 憑證透過 Git 忽略規則保留在使用者環境。用下列指令核對檔案範圍，再將程式同步至已確認的 DEV 專案：
 
    ```sh
    npm run clasp -- status
-   npm run clasp -- push
+   npm run clasp -- --user fem-dev push
    ```
 
 4. 在 Apps Script 專案設定的 **指令碼屬性** 設定以下值。
@@ -40,7 +41,7 @@
    | `SPREADSHEET_ID` | DEV 專用試算表的 ID |
    | `ATTACHMENT_FOLDER_ID` | DEV 專用資料夾的 ID |
    | `BOOTSTRAP_ADMIN_EMAIL` | 初始化者本人的 Workspace 帳號 |
-   | `SEED_DEMO` | `true` 載入模擬清冊及預覽帳號資料。空白還原目標使用 `false`。 |
+   | `SEED_DEMO` | `true` 載入模擬清冊、角色帳號及東區分隊繩索救援器材的建議配發量。空白還原目標使用 `false`。 |
 
 5. 由初始化者在 Apps Script 編輯器執行 `initializeEnvironment`，完成 Google 授權。初始化會設定 `FEM_BINDING`，可在同一組資源重跑確認。範例帳號使用 `example.invalid`，在 DEV Web App 測試角色時，請由管理員加入已核准的測試 Workspace 帳號。
 6. 以 Web App 建立開發部署，執行身分選擇部署者，存取範圍限同 Google Workspace 網域。Apps Script 依 `Session.getActiveUser().getEmail()` 辨識查詢者，無法取得 email 時會拒絕操作。用開發版本實測不同角色，確認網域政策會提供身分。測試不同角色時，可使用網域內的版本化 DEV 部署網址，Apps Script 的「測試部署」網址僅提供給有專案編輯權限的測試者。

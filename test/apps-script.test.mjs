@@ -93,7 +93,7 @@ test('Apps Script 介接初始化、環境綁定、Sheets 類型、異動批次�
   assert.equal(api('saveRecommendation', { unitId: 'unit-east', groupId: 'group-rope', quantity: 2 }).ok, true);
   assert.equal(countBatches(), before + 1);
   assert.equal(sheets.get('Recommendations').entries[1][3], 2);
-  assert.equal(sheets.get('Audit').entries[1][1], 'SAVE_RECOMMENDATION');
+  assert.equal(sheets.get('Audit').entries.at(-1)[1], 'SAVE_RECOMMENDATION');
   setEmail(demoRoles.UNIT);
   assert.equal(api('saveDemand', { year: 2026, groupId: 'group-rope', quantity: 1, note: '=模擬' }).ok, true);
   assert.equal(sheets.get('Demands').entries[1][7], '=模擬');
@@ -105,4 +105,36 @@ test('Apps Script 介接初始化、環境綁定、Sheets 類型、異動批次�
   properties.ENVIRONMENT = 'PROD';
   properties.SEED_DEMO = 'false';
   assert.match(api('dashboard').error, /資源已綁定/);
+});
+
+test('指定管理員才可初始化，DEV 建議量可重跑且保留教官團修改', () => {
+  const { api, initializeEnvironment, sheets, properties, setEmail, countBatches } = googleFixture();
+  properties.BOOTSTRAP_ADMIN_EMAIL = 'chosen@example.invalid';
+  assert.throws(initializeEnvironment, /請由設定的初始管理員初始化/);
+  setEmail(properties.BOOTSTRAP_ADMIN_EMAIL);
+  assert.throws(initializeEnvironment, /僅執行帳號本人可初始化/);
+  assert.equal(countBatches(), 0);
+  assert.equal(sheets.size, 1);
+  assert.equal(properties.FEM_BINDING, undefined);
+
+  properties.BOOTSTRAP_ADMIN_EMAIL = demoRoles.ADMIN;
+  setEmail(demoRoles.ADMIN);
+  initializeEnvironment();
+  const recommendations = () => Object.fromEntries(api('dashboard').value.recommendations.map(entry => [entry.groupId, entry.quantity]));
+  assert.deepEqual(recommendations(), { 'group-rope': 2, 'group-carabiner': 6, 'group-pulley': 1 });
+  setEmail(demoRoles.INSTRUCTOR);
+  assert.equal(api('saveRecommendation', { unitId: 'unit-east', groupId: 'group-rope', quantity: 4 }).ok, true);
+  setEmail(demoRoles.ADMIN);
+  initializeEnvironment();
+  assert.equal(recommendations()['group-rope'], 4);
+});
+
+test('空白 DEV 搬遷目標僅初始化管理員', () => {
+  const { initializeEnvironment, api, properties } = googleFixture();
+  properties.SEED_DEMO = 'false';
+  initializeEnvironment();
+  const { value } = api('dashboard');
+  assert.equal(value.users.length, 1);
+  assert.equal(value.recommendations.length, 0);
+  assert.equal(value.equipment.length, 0);
 });
