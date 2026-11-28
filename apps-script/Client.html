@@ -48,54 +48,70 @@
   const selectedPlan = () => state.data.plans.find(plan => plan.id === state.planId);
   const countIssued = id => state.data.history.filter(entry => entry.planItemId === id).reduce((sum, entry) => sum + entry.quantity, 0);
 
-  let pilotLoginUrl = '';
-  let pilotRequest = '';
-  let pilotToken = '';
-  let pilotSignedIn = false;
-  try { pilotToken = sessionStorage.getItem('fem-pilot-session') || ''; } catch { /* 支援停用分頁儲存的瀏覽器。 */ }
-
-  function setPilotToken(value) {
-    pilotToken = value;
+  // 信箱驗證碼登入。登入狀態存在本機瀏覽器，最長 30 天；瀏覽器不允許儲存時只保留在目前分頁。
+  let sessionToken = '';
+  let signedIn = false;
+  let loginShown = false;
+  let loginEmail = '';
+  const stored = name => { try { return localStorage.getItem(name) || ''; } catch { return ''; } };
+  const keep = (name, value) => {
     try {
-      if (value) sessionStorage.setItem('fem-pilot-session', value);
-      else sessionStorage.removeItem('fem-pilot-session');
+      if (value) localStorage.setItem(name, value);
+      else localStorage.removeItem(name);
     } catch { /* 本分頁仍可使用記憶體中的登入狀態。 */ }
+  };
+  sessionToken = stored('fem-session');
+  loginEmail = stored('fem-login-email');
+
+  function setSession(value) {
+    sessionToken = value;
+    keep('fem-session', value);
   }
 
-  function showPilotLogin() {
+  function showLogin(step = 'email') {
     Object.assign(state, initialState(), { busy: state.busy });
-    pilotSignedIn = false;
+    signedIn = false;
+    loginShown = true;
     $('#navigation').replaceChildren();
     $('#identity').replaceChildren();
-    $('#screen').innerHTML = panel('登入消防器材需求管理系統',
-      '<p>請使用管理員已加入名單的 Google 帳號。</p>' +
-      '<p><a target="_blank" rel="noopener noreferrer" href="' + text(pilotLoginUrl) + '">使用 Google 帳號登入</a></p>' +
-      help('在 Google 分頁完成驗證後，回到這裡繼續。') +
-      form('pilot-login', btn('完成登入', 'primary')));
-    bind('pilot-login', async () => {
-      setPilotToken(await call('pilotSignIn', { request: pilotRequest }));
+    const emailForm = form('login-email', input('email', '電子信箱', loginEmail, 'email', 'required maxlength="254" autocomplete="email" inputmode="email"') +
+      '<div class="buttons">' + btn('寄送驗證碼', 'primary') + '</div>');
+    const codeForm = form('login-code', help('驗證碼已寄到 ' + loginEmail + '，10 分鐘內有效。找不到信時請查看垃圾郵件。') +
+      input('code', '6 位數驗證碼', '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') +
+      '<div class="buttons">' + btn('登入', 'primary') + action('重新寄送', 'loginResend', '') + action('更換信箱', 'loginChange', '') + '</div>');
+    $('#screen').innerHTML = panel('登入消防器材需求管理系統', stack(help('請輸入管理員已加入名單的信箱，系統會寄送驗證碼。') +
+      (step === 'code' ? codeForm : emailForm)));
+    bind('login-email', async f => {
+      loginEmail = String(f.get('email')).trim().toLowerCase();
+      keep('fem-login-email', loginEmail);
+      await call('loginSend', { email: loginEmail });
+      showLogin('code');
+      notify('若此信箱在名單上，驗證碼已寄出。');
+    });
+    bind('login-code', async f => {
+      setSession(await call('loginVerify', { email: loginEmail, code: String(f.get('code')).trim() }));
+      loginShown = false;
       await load();
     });
+    $('#screen [name="' + (step === 'code' ? 'code' : 'email') + '"]')?.focus();
   }
 
   async function call(name, input = {}) {
     let response;
     if (window.google?.script?.run) {
-      response = await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(name, JSON.parse(JSON.stringify(input)), pilotToken));
+      response = await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(name, JSON.parse(JSON.stringify(input)), sessionToken));
     } else {
       const reply = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: new URL(location.href).searchParams.get('role') }) });
       response = await reply.json();
     }
     if (!response.ok) {
-      if (response.loginUrl) {
-        setPilotToken('');
-        pilotLoginUrl = response.loginUrl;
-        pilotRequest = response.request;
-        showPilotLogin();
+      if (response.login) {
+        setSession('');
+        showLogin();
       }
       throw new Error(response.error);
     }
-    if (name === 'dashboard') pilotSignedIn = response.pilot === true;
+    if (name === 'dashboard') signedIn = response.pilot === true;
     return response.value;
   }
 
@@ -433,14 +449,14 @@
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
     $('#identity').innerHTML = '<b>' + text(roleLabels[user.role]) + '</b>' + text(user.email);
-    if (pilotSignedIn) {
+    if (signedIn) {
       const logout = document.createElement('button');
       logout.className = 'btn small';
       logout.textContent = '登出系統';
       logout.onclick = () => run(async () => {
-        await call('pilotSignOut');
-        setPilotToken('');
-        await load();
+        await call('logout');
+        setSession('');
+        showLogin();
       }, logout);
       $('#identity').append(logout);
     }
@@ -642,6 +658,11 @@
     },
     editUser: id => { state.user = state.data.users.find(entry => entry.email === id); render(); $('#user-form select')?.focus(); },
     newUser: () => { state.user = null; render(); },
+    loginResend: async () => {
+      await call('loginSend', { email: loginEmail });
+      notify('若此信箱在名單上，驗證碼已重新寄出。');
+    },
+    loginChange: () => { showLogin(); },
     deleteUser: id => {
       if (!confirm('確定刪除帳號 ' + id + '？該帳號將無法登入，既有紀錄保留原帳號名稱。')) return;
       return save('deleteUser', { email: id }, '帳號已刪除。', () => { if (state.user?.email === id) state.user = null; });
@@ -688,7 +709,8 @@
   }
 
   load().catch(error => {
-    if (!pilotLoginUrl) $('#screen').innerHTML = '<header class="header"><h1>無法載入系統</h1></header>';
+    if (loginShown) return;
+    $('#screen').innerHTML = '<header class="header"><h1>無法載入系統</h1></header>';
     notify(error.message || '請重新載入網頁。', true);
   });
 })();

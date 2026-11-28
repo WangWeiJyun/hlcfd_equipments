@@ -176,21 +176,26 @@ try {
   await phone.getByRole('cell', { name: '繩索救援繩', exact: true }).waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
-  // 模擬 Apps Script 的 RPC 介面，驗證試用版登入、重新整理與登出。
+  // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
   const pilotPage = await desktop.newPage();
-  const loginUrl = 'https://script.google.com/macros/s/mock-pilot-login/exec';
+  pilotPage.setDefaultTimeout(8000);
   const session = 'a'.repeat(64);
-  const code = 'b'.repeat(32);
   const dashboard = await page.evaluate(async () => {
     const response = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name: 'dashboard', role: 'INSTRUCTOR'})});
     return (await response.json()).value;
   });
   let signedIn = false;
+  const sent = [];
   await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
-    if (name === 'pilotSignIn' && input.request === code) { signedIn = true; return {ok: true, value: session}; }
-    if (!signedIn || token !== session) return {ok: false, loginUrl, request: code, error: '請使用自己的 Google 帳號登入。'};
-    if (name === 'pilotSignOut') signedIn = false;
+    if (name === 'loginSend') { sent.push(input.email); return {ok: true, value: {email: input.email}}; }
+    if (name === 'loginVerify') {
+      if (input.code !== '123456') return {ok: false, error: '驗證碼錯誤，請再確認。'};
+      signedIn = true;
+      return {ok: true, value: session};
+    }
+    if (!signedIn || token !== session) return {ok: false, login: true, error: '請以名單上的信箱登入。'};
+    if (name === 'logout') signedIn = false;
     return {ok: true, pilot: true, value: dashboard};
   });
   await pilotPage.addInitScript(() => {
@@ -199,12 +204,21 @@ try {
     })}}};
   });
   await pilotPage.goto(url);
-  assert.equal(await pilotPage.getByRole('link', {name: '使用 Google 帳號登入'}).getAttribute('href'), loginUrl);
-  await pilotPage.getByRole('button', {name: '完成登入'}).click();
+  assert.equal(await pilotPage.locator('#notice').isHidden(), true);
+  await pilotPage.getByLabel('電子信箱').fill('Instructor@Example.invalid');
+  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+  await pilotPage.getByRole('status').getByText('若此信箱在名單上，驗證碼已寄出。').waitFor();
+  assert.deepEqual(sent, ['instructor@example.invalid']);
+  await pilotPage.getByLabel('6 位數驗證碼').fill('000000');
+  await pilotPage.getByRole('button', {name: '登入', exact: true}).click();
+  await pilotPage.getByRole('status').getByText('驗證碼錯誤，請再確認。').waitFor();
+  await pilotPage.getByLabel('6 位數驗證碼').fill('123456');
+  await pilotPage.getByRole('button', {name: '登入', exact: true}).click();
   await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
   await pilotPage.reload();
   await pilotPage.getByRole('button', {name: '登出系統'}).click();
-  await pilotPage.getByRole('button', {name: '完成登入'}).waitFor();
+  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).waitFor();
+  assert.equal(await pilotPage.getByLabel('電子信箱').inputValue(), 'instructor@example.invalid');
   assert.equal(await pilotPage.getByRole('button', {name: '器材主清冊'}).count(), 0);
 
   const forged = await fetch(url + '/api', {

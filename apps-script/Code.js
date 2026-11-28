@@ -8,20 +8,22 @@ function doGet() {
 function api(action, input, sessionToken) {
   try {
     let identity;
-    if (typeof pilotLoginUrl_ !== 'undefined') {
+    const mailMode = typeof mailLogin_ !== 'undefined';
+    if (mailMode) {
       const config = config_(true);
-      if (action === 'pilotSignIn') return { ok: true, value: pilotSignIn_(config, input) };
-      identity = pilotSession_(sessionToken);
-      if (!identity) return pilotStart_();
-      if (action === 'pilotSignOut') {
-        CacheService.getScriptCache().remove('pilot-session:' + sessionToken);
+      if (action === 'loginSend') return { ok: true, value: mailLoginSend_(config, input) };
+      if (action === 'loginVerify') return { ok: true, value: mailLoginVerify_(config, input) };
+      identity = mailSession_(sessionToken);
+      if (!identity) return { ok: false, login: true, error: '請以名單上的信箱登入。' };
+      if (action === 'logout') {
+        mailLogout_(sessionToken);
         return { ok: true, value: true };
       }
     } else {
       identity = Session.getActiveUser().getEmail();
     }
     FEM.ensure(identity, '無法辨識登入身分，請使用已授權的 Google 帳號。');
-    return { ok: true, pilot: typeof pilotLoginUrl_ !== 'undefined',
+    return { ok: true, pilot: mailMode,
       value: createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input) };
   } catch (error) {
     if (error.name === 'BusinessError') return { ok: false, error: error.message };
@@ -31,7 +33,7 @@ function api(action, input, sessionToken) {
 }
 
 function initializeEnvironment() {
-  FEM.ensure(typeof pilotLoginUrl_ === 'undefined', '請由擁有者在私人專案編輯器初始化。');
+  FEM.ensure(typeof mailLogin_ === 'undefined', '請由擁有者在私人專案編輯器初始化。');
   const actor = FEM.email(Session.getActiveUser().getEmail());
   FEM.ensure(actor === Session.getEffectiveUser().getEmail().toLowerCase(), '僅執行帳號本人可初始化環境。');
   return lock_(() => {
