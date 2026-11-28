@@ -74,13 +74,24 @@ try {
   // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把拖拉區捲到畫面中。
   await page.setViewportSize({ width: 1366, height: 1800 });
   await page.locator('#group-board').evaluate(board => board.scrollIntoView({ block: 'start' }));
-  await page.locator('.chip', { hasText: '模擬拖曳器材' }).locator('[data-drag]').hover();
-  await page.mouse.down();
-  const dropZone = await page.locator('.zone[data-group="group-carabiner"]').boundingBox();
-  assert.ok(dropZone.y + 30 < 1800, '拖曳目標不在畫面內');
-  await page.mouse.move(dropZone.x + 40, dropZone.y + 30, { steps: 8 });
-  await page.mouse.up();
+  // 伺服器回應慢時，放開後畫面立即移動，前一筆尚未存完也能接著拖曳，兩筆依序儲存。
+  await page.route('**/api', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
+  const dragTo = async group => {
+    await page.locator('.chip', { hasText: '模擬拖曳器材' }).locator('[data-drag]').hover();
+    await page.mouse.down();
+    const dropZone = await page.locator('.zone[data-group="' + group + '"]').boundingBox();
+    assert.ok(dropZone.y + 30 < 1800, '拖曳目標不在畫面內');
+    await page.mouse.move(dropZone.x + 40, dropZone.y + 30, { steps: 8 });
+    await page.mouse.up();
+  };
+  await dragTo('group-pulley');
+  assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 1);
+  assert.equal(await page.locator('.zone[data-group=""] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
+  await dragTo('group-carabiner');
+  assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await status('器材已移至「繩索救援鉤環」。');
+  await page.unroute('**/api');
+  assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
   const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
@@ -144,12 +155,12 @@ try {
   const tableEnd = await page.locator('form[id^="grid-"] tbody tr').last().boundingBox();
   await page.mouse.move(tableEnd.x + 60, tableEnd.y + tableEnd.height - 4, { steps: 10 });
   await page.mouse.up();
-  await status('大清冊已儲存。');
+  await status('新的順序已儲存。');
   assert.deepEqual(await order(), ['choice', 'group-rope']);
   assert.equal(await page.locator('form[id^="grid-"] tbody tr').nth(1).evaluate(row => row.classList.contains('option-row')), true);
   await page.locator('tr[data-group="group-rope"] [data-row-drag]').focus();
   await page.keyboard.press('ArrowUp');
-  await status('大清冊已儲存。');
+  await status('新的順序已儲存。');
   assert.deepEqual(await order(), ['group-rope', 'choice']);
   await nav('建議配發量');
   const rec = page.locator('#recommendation-form');
