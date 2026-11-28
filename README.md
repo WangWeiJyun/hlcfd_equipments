@@ -28,6 +28,8 @@
 
 完成一次性設定後，可在 GitHub 網頁或手機 App 執行 **Actions → Deploy personal DEV** 更新同一個網址，不必開啟 Codespace。[從 GitHub 部署個人 DEV](docs/environment.md#從-github-部署個人-dev手機可用)
 
+正式版存放實際資料，與 DEV 分開。建立後，PR 合併到 `main` 並通過全部測試，就會自動更新正式版網址。[個人 Gmail 正式版](docs/environment.md#個人-gmail-正式版)
+
 ## 啟動模擬預覽
 
 需要 Node.js 22 以上、npm 與 Git。在專案根目錄執行：

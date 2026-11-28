@@ -50,3 +50,12 @@ GitHub Actions 固定使用 Ubuntu 24.04 執行環境及其內建的 Chrome。�
 | `npm test` | 18 項通過 | 新增：匯出時排除其他 clasp 帳號及短效權杖、缺少設定或授權時拒絕、還原後授權檔權限為 600，且 clasp 3.4.1 可讀取還原的 `fem-dev` 授權。 |
 | `Deploy personal DEV` 工作流程 | YAML 語法檢查通過，待實際執行 | 需擁有者設定 `FEM_DEV_DEPLOY`，且工作流程須存在於預設分支才能手動觸發。 |
 
+同日新增個人 Gmail 正式版。Google 帳號登入不再限定 DEV，新增 `setup:personal-prod`、`deploy:prod`、`ci:export-prod` 及合併到 `main` 時自動執行的 `Deploy production` 工作流程。DEV 的部署說明名稱不變，既有試用網址沿用。
+
+| 測試 | 結果 | 驗證範圍 |
+| --- | --- | --- |
+| `npm run check` | 通過 | 同上列靜態檢查。 |
+| `npm test` | 20 項通過 | 新增：PROD 初始化設定 `ENVIRONMENT=PROD`、`SEED_DEMO=false` 與獨立附件資料夾，拒絕綁定 DEV 的屬性；正式版以「FEM PROD」部署名稱發布，拒絕綁定 DEV 的專案並還原私人原始碼；PROD 可用 Google 帳號登入。 |
+| `npm run test:browser` | 通過 | 同上列流程。 |
+| `Deploy production` 工作流程 | YAML 語法檢查通過，待實際執行 | 需擁有者完成一次性建立及 `FEM_PROD_DEPLOY`。 |
+

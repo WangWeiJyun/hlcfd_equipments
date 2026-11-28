@@ -7,7 +7,7 @@
 | Apps Script | 獨立專案，允許載入模擬清冊 | 獨立專案，初始資料庫為空 |
 | Google Sheets | DEV 專用空白試算表 | PROD 專用空白試算表 |
 | Google Drive | DEV 專用空白附件資料夾 | PROD 專用空白附件資料夾 |
-| Web App | 測試部署或開發部署 | 取得明確授權並另行建立的版本化部署 |
+| Web App | 測試部署或開發部署 | 版本化部署；個人 Gmail 正式版於合併到 `main` 後自動更新 |
 | Git 與 CI | 同一來源儲存庫及模擬測試 | 依已核准版本管理，CI 無部署步驟 |
 
 應用程式會為專案、試算表及資料夾寫入綁定。請用獨立的資源初始化每個環境。若用標準 Google Cloud 專案，須在相應專案啟用 Google Sheets API。Apps Script 的進階 Sheets 服務已宣告於 manifest。
@@ -68,6 +68,39 @@
 **部署**：在 GitHub 網頁或 GitHub 手機 App 開啟 **Actions → Deploy personal DEV → Run workflow**，選擇分支及部署範圍。`pilot-and-dev` 同步私人 DEV 並更新試用版；`dev-only` 只同步私人 DEV。完成後，記錄中的最後一行是試用版網址。
 
 **安全與撤銷**：這份授權可存取 DEV 帳號的 Apps Script、試算表與雲端硬碟，請只用於專門開發用的 Gmail。能修改此儲存庫工作流程的人都能使用這個 Secret，新增協作者前請先評估。不再使用或懷疑外流時，到該帳號的 [Google 帳號第三方存取權](https://myaccount.google.com/connections) 移除 clasp 的授權，並刪除 `FEM_DEV_DEPLOY`。在 Codespace 重新登入 clasp 後，可重做一次性設定。
+
+## 個人 Gmail 正式版
+
+正式版放在與 DEV 相同的開發用 Gmail，但使用另一份 `FireEquipmentManagement PROD` 試算表、Apps Script 專案及附件資料夾，不載入模擬資料。成員一樣用自己的 Google 帳號登入，由管理員依名單指派角色。正式版沿用 Codespace 中已登入的 `clasp fem-dev` 授權，不需另行登入。
+
+**一次性建立**（在原 Codespace，已能執行 `npm run deploy:pilot` 的環境）：
+
+1. 更新到最新的 `main`，安裝相依套件，再建立正式版專案。指令會建立正式試算表與 Apps Script 專案，並印出編輯器網址。
+
+   ```sh
+   git checkout main && git pull --ff-only origin main
+   npm ci
+   npm run setup:personal-prod -- your-account@gmail.com
+   ```
+
+2. 以同一個 Gmail 開啟印出的編輯器網址，執行 `initializePersonalDev` 並完成 Google 授權。成功後執行記錄會顯示「已完成 PROD 環境初始化」。
+3. 發布正式版並取得固定網址：
+
+   ```sh
+   npm run deploy:prod -- your-account@gmail.com
+   ```
+
+4. 匯出正式版部署設定，開啟 `.personal-prod/github-secret.txt` 複製整行，存成 Actions Secret `FEM_PROD_DEPLOY`，再刪除該檔。
+
+   ```sh
+   npm run ci:export-prod
+   ```
+
+5. 以初始管理員（建立正式版的 Gmail）登入正式版網址，在「帳號與備份」新增你平常使用的帳號為系統管理員，再新增消防單位、教官與分隊成員；在「器材主清冊」與「建議配發量」建立實際資料。
+
+**之後的更新**：PR 合併到 `main` 時，`Deploy production` 工作流程會先執行靜態檢查、單元測試與瀏覽器流程，全部通過才同步私人正式版並更新同一個網址。網址與版本號會寫在該次執行的摘要。尚未設定 `FEM_PROD_DEPLOY` 時只執行測試並略過部署。也可在 **Actions → Deploy production → Run workflow** 手動重跑。
+
+**回復**：發現新版有問題時，在正式版 Apps Script「部署 → 管理部署作業」編輯「FEM PROD 正式版」，改回前一個版本即可立即恢復，網址不變；之後再修正程式並合併。資料不會因部署回復而改變。重要異動前，請在「帳號與備份」下載備份 JSON，保存在有存取管控的位置，勿提交到 Git。
 
 ## Google Workspace 網域的 DEV 設定
 

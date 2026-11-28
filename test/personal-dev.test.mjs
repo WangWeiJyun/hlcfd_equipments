@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { preparePersonalDev } from '../scripts/personal-dev.mjs';
+import { targets } from '../scripts/targets.mjs';
 import { FEM } from '../scripts/model.mjs';
 
 const binary = fileURLToPath(new URL('../node_modules/@google/clasp/build/src/index.js', import.meta.url));
@@ -67,4 +68,32 @@ test('個人 DEV 初始化先核對帳號及專案，重跑沿用同一份試算
   assert.equal(initialized, 2);
   assert.equal(folderCount, 1);
   assert.deepEqual(props, { ENVIRONMENT: 'DEV', BOOTSTRAP_ADMIN_EMAIL: owner, SPREADSHEET_ID: project.parentId, ATTACHMENT_FOLDER_ID: 'mock-private-folder', SEED_DEMO: 'true' });
+});
+
+test('個人正式版初始化設為 PROD、不載入模擬資料，附件資料夾與 DEV 分開', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'fem-personal-prod-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  preparePersonalDev(directory, owner, project, targets.PROD);
+  const source = readFileSync(join(directory, 'source', 'Initialize.js'), 'utf8');
+  assert.match(source, /"environment":"PROD"/);
+  const props = {};
+  let folderName;
+  const context = {
+    FEM, console: { log() {} }, lock_: run => run(), initializeEnvironment: () => '已完成 PROD 環境初始化。',
+    ScriptApp: { getScriptId: () => project.scriptId },
+    Session: { getActiveUser: () => ({ getEmail: () => owner }), getEffectiveUser: () => ({ getEmail: () => owner }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), setProperties: values => Object.assign(props, values) }) },
+    DriveApp: { getRootFolder: () => ({
+      getFoldersByName: name => { folderName = name; return { hasNext: () => false }; },
+      createFolder: () => ({ getId: () => 'mock-prod-folder' })
+    }) },
+    Sheets: { Spreadsheets: { batchUpdate: () => {} } }
+  };
+  const init = runInNewContext(source + '\ninitializePersonalDev', context);
+  props.ENVIRONMENT = 'DEV';
+  assert.throws(init, /綁定/);
+  delete props.ENVIRONMENT;
+  init();
+  assert.match(folderName, /^FireEquipmentManagement PROD 估價單 /);
+  assert.deepEqual(props, { ENVIRONMENT: 'PROD', BOOTSTRAP_ADMIN_EMAIL: owner, SPREADSHEET_ID: project.parentId, ATTACHMENT_FOLDER_ID: 'mock-prod-folder', SEED_DEMO: 'false' });
 });

@@ -2,14 +2,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { targetFrom, targets } from './targets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const binary = join(root, 'node_modules/@google/clasp/build/src/index.js');
-const title = 'FireEquipmentManagement DEV';
 const read = path => readFileSync(path, 'utf8');
 const filenames = ['Domain.js', 'Application.js', 'Code.js', 'Index.html', 'Styles.html', 'Client.html'];
 
-export function preparePersonalDev(directory, owner, project) {
+export function preparePersonalDev(directory, owner, project, target = targets.DEV) {
   for (const id of [project.scriptId, project.parentId]) {
     if (!/^[\w-]{15,}$/.test(id || '')) throw new Error('缺少 DEV 專案或容器試算表的識別碼。');
   }
@@ -21,17 +21,17 @@ export function preparePersonalDev(directory, owner, project) {
   manifest.webapp = { access: 'MYSELF', executeAs: 'USER_ACCESSING' };
   writeFileSync(join(source, 'appsscript.json'), JSON.stringify(manifest, null, 2) + '\n');
   const setup = read(join(root, 'config/personal-dev/Initialize.js'));
-  const binding = JSON.stringify({ owner, scriptId: project.scriptId, sheetId: project.parentId });
+  const binding = JSON.stringify({ owner, scriptId: project.scriptId, sheetId: project.parentId, environment: target.environment });
   writeFileSync(join(source, 'Initialize.js'), 'const personalDev = ' + binding + ';\n' + setup);
   // 僅同步此產生器建立的檔案，包括排除 clasp 建立專案時下載的其他副檔名。
   const rules = ['**/**', ...[...filenames, 'Initialize.js', 'appsscript.json'].map(name => '!' + name)];
   writeFileSync(join(directory, '.claspignore'), rules.join('\n') + '\n');
 }
 
-function setup(email) {
+function setup(email, target) {
   const owner = String(email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@gmail\.com$/.test(owner)) throw new Error('請輸入本次 DEV 資源擁有者的完整 Gmail 地址。');
-  const directory = join(root, '.personal-dev');
+  if (!/^[^\s@]+@gmail\.com$/.test(owner)) throw new Error('請輸入本次' + target.label + '資源擁有者的完整 Gmail 地址。');
+  const directory = join(root, target.dir);
   mkdirSync(directory, { recursive: true });
   const clasp = (args, capture = false) => {
     const result = spawnSync(process.execPath, [binary, '-P', directory, '--user', 'fem-dev', ...args], {
@@ -56,23 +56,23 @@ function setup(email) {
   if (!existsSync(configPath)) {
     mkdirSync(join(directory, 'source'), { recursive: true });
     // 先記錄建立意圖。若遠端成功後回應中斷，重跑時避免建立第二份試算表。
-    if (existsSync(bindingPath)) throw new Error('上次建立尚未取得專案設定。請依個人 DEV 文件核對先前的試算表。');
+    if (existsSync(bindingPath)) throw new Error('上次建立尚未取得專案設定。請依個人 Gmail 設定文件核對先前的試算表。');
     writeFileSync(bindingPath, JSON.stringify({ owner }), { flag: 'wx' });
-    clasp(['create-script', '--type', 'sheets', '--title', title, '--rootDir', 'source']);
+    clasp(['create-script', '--type', 'sheets', '--title', target.title, '--rootDir', 'source']);
   }
-  if (!existsSync(bindingPath)) throw new Error('找不到個人 DEV 帳號綁定。請依文件核對這份本機設定。');
+  if (!existsSync(bindingPath)) throw new Error('找不到' + target.label + '帳號綁定。請依文件核對這份本機設定。');
   const saved = JSON.parse(read(bindingPath));
   const project = JSON.parse(read(configPath));
   if (saved.owner !== owner || (saved.scriptId && (saved.scriptId !== project.scriptId || saved.sheetId !== project.parentId))) throw new Error('本機綁定與選定帳號或專案不符。');
-  preparePersonalDev(directory, owner, project);
+  preparePersonalDev(directory, owner, project, target);
   writeFileSync(bindingPath, JSON.stringify({ owner, scriptId: project.scriptId, sheetId: project.parentId }));
   clasp(['push', '--force']);
-  console.log('請以選定帳號開啟下列 DEV 編輯器，執行 initializePersonalDev 並完成授權。');
+  console.log('請以選定帳號開啟下列' + target.label + '編輯器，執行 initializePersonalDev 並完成授權。重跑同步時不必再執行。');
   console.log('https://script.google.com/d/' + project.scriptId + '/edit');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { setup(process.argv[2]); }
+  try { const { target, args } = targetFrom(process.argv.slice(2)); setup(args[0], target); }
   catch (error) {
     console.error(error.message);
     process.exitCode = 1;

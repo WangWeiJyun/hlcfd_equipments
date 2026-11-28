@@ -2,7 +2,7 @@
 function doGet(event) {
   const page = HtmlService.createTemplate(
     '<!doctype html><html lang="zh-Hant"><body style="font:18px system-ui;padding:1rem;max-width:32rem">' +
-    '<h1>消防器材試用版登入</h1><p><?= message ?></p></body></html>');
+    '<h1>消防器材需求管理系統登入</h1><p><?= message ?></p></body></html>');
   const request = event?.parameter?.request;
   const key = Session.getTemporaryActiveUserKey();
   const email = Session.getActiveUser().getEmail().trim().toLowerCase();
@@ -15,5 +15,5 @@ function doGet(event) {
     cache.put('pilot-proof:' + request, JSON.stringify({ email, key }), 300);
     page.message = '已驗證 ' + email + '。請回到器材系統原分頁，按「完成登入」。';
   }
-  return page.evaluate().setTitle('消防器材試用版登入').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  return page.evaluate().setTitle('消防器材需求管理系統登入').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }

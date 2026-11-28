@@ -11,7 +11,10 @@
     "dev": "node scripts/preview.mjs",
     "setup:personal-dev": "node scripts/personal-dev.mjs",
     "deploy:pilot": "flock -n . node scripts/deploy-pilot.mjs",
+    "setup:personal-prod": "node scripts/personal-dev.mjs --prod",
+    "deploy:prod": "flock -n . node scripts/deploy-pilot.mjs --prod",
     "ci:export-deploy": "node scripts/ci-credentials.mjs export",
+    "ci:export-prod": "node scripts/ci-credentials.mjs export --prod",
     "clasp": "node scripts/clasp.mjs",
     "test:browser": "node scripts/smoke.mjs"
   },

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { pilotSource, releasePilot } from '../scripts/deploy-pilot.mjs';
 import { FEM } from '../scripts/model.mjs';
+import { targets } from '../scripts/targets.mjs';
 
 const project = { scriptId: 'mock-private-script', parentId: 'mock-private-sheet' };
 const owner = 'owner@example.invalid';
@@ -79,7 +80,8 @@ test('Google 登入部署僅取本人信箱；試用版逐次依名單檢查角�
   assert.equal(api('pilotSignOut', {}, instructor).ok, true);
   assert.equal(api('dashboard', {}, instructor).ok, false);
   mode = 'PROD';
-  assert.match(api('pilotSignIn', {}).error, /僅限 DEV/);
+  const prod = signIn('instructor@example.invalid').value;
+  assert.equal(api('dashboard', {}, prod).value.role, 'INSTRUCTOR');
 });
 
 test('發布固定部署可重跑、保留私人原始碼，並從更新後回應中斷復原', t => {
@@ -122,6 +124,37 @@ test('發布固定部署可重跑、保留私人原始碼，並從更新後回�
   assert.equal(deployments.length,2);
   assert.deepEqual(head,original);
   head['appsscript.json'] = JSON.stringify({webapp:{access:'DOMAIN'}});
-  assert.throws(publish,/私人 DEV 不符/);
+  assert.throws(publish,/已綁定的私人 DEV/);
   assert.equal(versions.length,4);
+});
+
+test('正式版以獨立部署名稱發布，並拒絕綁定 DEV 的專案', t => {
+  const staging = mkdtempSync(join(tmpdir(), 'fem-prod-release-'));
+  t.after(() => rmSync(staging, {recursive:true,force:true}));
+  const binding = environment => ({ 'Initialize.js': 'const personalDev = ' + JSON.stringify({owner, scriptId:project.scriptId, sheetId:project.parentId, environment}) + ';',
+    'appsscript.json': JSON.stringify({webapp:{access:'MYSELF',executeAs:'USER_ACCESSING'}}) });
+  let head = binding('DEV');
+  const versions = [null], deployments = [];
+  function run(dir, [command, ...args]) {
+    const value = flag => args[args.indexOf(flag)+1];
+    if (command === 'list-deployments') return structuredClone(deployments);
+    if (command === 'pull') {
+      for (const [name, body] of Object.entries(args.length ? versions[Number(value('--versionNumber'))] : head)) writeFileSync(join(dir,'source',name),body);
+      return;
+    }
+    if (command === 'push') { head = Object.fromEntries(readdirSync(join(dir,'source')).map(n => [n,read(dir,n)])); return; }
+    if (command === 'create-version') return {versionNumber:versions.push({...head})-1};
+    const deployment = {deploymentId:'mock-prod-deployment-' + (deployments.length + 1), versionNumber:Number(value('-V')), description:value('-d')};
+    deployments.push(deployment);
+    return deployment;
+  }
+  const publish = () => releasePilot({staging, project, owner, run, target: targets.PROD});
+  assert.throws(publish, /已綁定的私人正式版/);
+  assert.equal(deployments.length, 0);
+  head = binding('PROD');
+  const original = {...head};
+  const released = publish();
+  assert.deepEqual(deployments.map(entry => entry.description), ['FEM PROD Google 登入', 'FEM PROD 正式版']);
+  assert.equal(released.description, 'FEM PROD 正式版');
+  assert.deepEqual(head, original);
 });
