@@ -12,7 +12,29 @@
 
 應用程式會為專案、試算表及資料夾寫入綁定。請用獨立的資源初始化每個環境。若用標準 Google Cloud 專案，須在相應專案啟用 Google Sheets API。Apps Script 的進階 Sheets 服務已宣告於 manifest。
 
-## 開發 Web App 設定
+## 個人 Gmail 的 DEV 設定
+
+這個流程會在選定的 Gmail 帳號建立一份名為 `FireEquipmentManagement DEV` 的試算表及其繫結的 Apps Script 專案。Web App 限擁有者存取，以存取者身分執行。本人使用初始管理員角色。教官團與分隊等多角色操作可在模擬預覽中測試。
+
+1. 在 DEV 工作分支開啟同一個 Codespace。以選定帳號開啟個人設定，啟用 Google Apps Script API。[Apps Script 使用者設定](https://script.google.com/home/usersettings)
+2. 在 Codespaces 終端機輸入下列指令，並將範例 email 換成選定的地址。工具會啟動 clasp 授權並核對電子郵件。Google 授權結束後，若 clasp 要求貼上重新導向網址，請貼回發起授權的終端機。
+
+   ```sh
+   npm run setup:personal-dev -- your-account@gmail.com
+   ```
+
+3. 以同一個 Google 帳號開啟指令印出的 DEV 編輯器網址，執行 `initializePersonalDev` 並完成首次 Google 授權。此步驟建立專用 PDF 資料夾、設定台北時區及載入模擬資料。成功後執行記錄會顯示「已完成 DEV 環境初始化」。
+4. 在 Apps Script 編輯器選「部署 → 測試部署作業」，選擇網頁應用程式並開啟測試網址。以擁有者確認首頁顯示開發環境，並在「建議配發量」查閱東區分隊的 2 條救援繩、6 個鉤環及 1 個滑輪。
+
+**換裝置接續**時，使用同一個 Codespace。更新工作分支後，重跑步驟 2 會同步同一份 DEV 專案。個人版產物、帳號及專案 ID 保存在 Git 忽略的 `.personal-dev/`。如需更換 Codespace，可私下保留其中的 `.clasp.json` 及 `owner.json`，在新 Codespace 的同一路徑還原後重新授權。
+
+**若建立時中斷**且僅有 `owner.json`，先到選定帳號的 Drive 核對是否已產生上述試算表。若確定沒有產生，再移除這個未完成的本機 `owner.json` 並重跑。若已有試算表，從該表「擴充功能 → Apps Script」取得指令碼 ID，從試算表網址取得試算表 ID。將以下內容存成 `.personal-dev/.clasp.json`，替換兩個 ID 並重跑步驟 2。
+
+```json
+{ "scriptId": "該份DEV的指令碼ID", "parentId": "該份DEV試算表ID", "rootDir": "source" }
+```
+
+## Google Workspace 網域的 DEV 設定
 
 本機與 Codespaces 模擬預覽可以直接啟動。如需驗證 Google 服務，使用有測試權限的 Google Workspace 帳號及模擬資料執行下列步驟：
 

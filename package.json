@@ -9,6 +9,7 @@
     "test": "node --test",
     "check": "node scripts/check.mjs",
     "dev": "node scripts/preview.mjs",
+    "setup:personal-dev": "node scripts/personal-dev.mjs",
     "clasp": "node scripts/clasp.mjs",
     "test:browser": "node scripts/smoke.mjs"
   },

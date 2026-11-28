@@ -273,7 +273,7 @@
     const entry = state.user;
     const data = state.data;
     const role = entry?.role || 'UNIT';
-    const accounts = panel('帳號與角色', form('user-form', group(input('email', 'Google Workspace 帳號', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
+    const accounts = panel('帳號與角色', form('user-form', group(input('email', 'Google 帳號', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
       select('unitId', '填報單位', activeOptions(data.units, entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>') +

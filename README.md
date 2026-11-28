@@ -10,6 +10,8 @@
 - **Claude Code** 可在已安裝並登入 Claude Code 的終端機使用同一儲存庫。支援 GitHub 的 Claude Code 網頁版也可選擇同一儲存庫。專案的 [CLAUDE.md](CLAUDE.md) 匯入相同的協作指引。
 - 多人或多代理同時改程式時，各自從同一基準提交開分支，用 PR 合併。跨裝置接續時，推送自己的分支並在下一台裝置切換到該分支。
 
+個人 Gmail 可在 Codespaces 以 `npm run setup:personal-dev -- 你的Gmail地址` 建立限擁有者使用的 Google 開發環境。[個人 Gmail 設定](docs/environment.md#個人-gmail-的-dev-設定)
+
 ## 啟動模擬預覽
 
 需要 Node.js 22 以上、npm 與 Git。在專案根目錄執行：

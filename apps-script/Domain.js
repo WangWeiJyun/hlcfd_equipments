@@ -77,7 +77,7 @@ const FEM = (() => {
   }
 
   function authorize(data, identity, allowed) {
-    ensure(identity, '無法辨識登入身分，請使用已授權的 Google Workspace 帳號。');
+    ensure(identity, '無法辨識登入身分，請使用已授權的 Google 帳號。');
     const user = data.Users.find(entry => entry.email === identity.trim().toLowerCase() && entry.active);
     ensure(user && allowed.includes(user.role), '此帳號無權限執行這項操作。');
     if (user.role === 'UNIT') ensure(row(data.Units, user.unitId, '填報單位').active, '填報單位已停用。');
