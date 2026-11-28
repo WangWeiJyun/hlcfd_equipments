@@ -134,12 +134,16 @@ function createTables_(config, sheets) {
 function read_(config) {
   checkBookBinding_(config);
   const tables = Object.entries(FEM.schema);
-  const ranges = tables.map(([name, columns]) => "'" + name + "'!A:" + String.fromCharCode(64 + columns.length));
+  // 讀整張工作表再截取已知欄位，避免舊試算表欄數少於目前架構時超出格線範圍。
+  const ranges = tables.map(([name]) => "'" + name + "'");
   const response = Sheets.Spreadsheets.Values.batchGet(config.spreadsheet, { ranges, valueRenderOption: 'UNFORMATTED_VALUE' });
   return Object.fromEntries(tables.map(([name, columns], index) => {
     const values = response.valueRanges?.[index]?.values || [];
-    FEM.ensure(JSON.stringify(values[0]) === JSON.stringify(columns), '資料表欄位不符，請聯絡管理員。');
-    const rows = values.slice(1).filter(entry => entry.some(value => value !== ''));
+    const header = (values[0] || []).slice(0, columns.length);
+    const required = columns.length - (FEM.addedColumns[name]?.length || 0);
+    FEM.ensure(header.length >= required && header.length <= columns.length && header.every((column, cell) => column === columns[cell]),
+      '資料表欄位不符，請聯絡管理員。');
+    const rows = values.slice(1).map(entry => entry.slice(0, columns.length)).filter(entry => entry.some(value => value !== ''));
     return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
   }));
 }
@@ -155,6 +159,12 @@ function write_(config, before, data) {
     if (rowCount > sheet.gridProperties.rowCount) {
       requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'ROWS', length: rowCount - sheet.gridProperties.rowCount } });
     }
+    if (columns.length > sheet.gridProperties.columnCount) {
+      requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'COLUMNS', length: columns.length - sheet.gridProperties.columnCount } });
+    }
+    // 舊試算表可能缺少新增欄位的欄名，寫入資料時一併補齊。
+    requests.push({ updateCells: { start: { sheetId: sheet.sheetId, rowIndex: 0, columnIndex: 0 },
+      rows: values_([Object.fromEntries(columns.map(column => [column, column]))], columns), fields: 'userEnteredValue' } });
     requests.push({ updateCells: {
       range: { sheetId: sheet.sheetId, startRowIndex: 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: columns.length },
       rows: values_(data[name], columns),

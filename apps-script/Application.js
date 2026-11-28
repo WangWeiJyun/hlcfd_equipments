@@ -5,6 +5,7 @@ function createFEMApp_() {
     dashboard: readRoles,
     saveCatalog: FEM.catalogers,
     deleteCatalog: FEM.catalogers,
+    moveEquipment: FEM.catalogers,
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
@@ -25,7 +26,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
@@ -149,9 +150,18 @@ function createFEMApp_() {
     FEM.ensure(new Set(rows.map(key)).size === rows.length, '備份資料包含重複鍵值。');
   }
 
+  // 舊備份缺少後來新增的欄位時補上空白，再進行完整驗證。
+  function upgradeTables(data) {
+    for (const [table, columns] of Object.entries(FEM.addedColumns)) {
+      for (const entry of Array.isArray(data?.[table]) ? data[table] : []) {
+        for (const column of columns) if (entry && typeof entry === 'object' && !(column in entry)) entry[column] = '';
+      }
+    }
+  }
+
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice'];
-    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason'];
+    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -181,7 +191,8 @@ function createFEMApp_() {
       FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
         (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
     }
-    for (const item of data.Equipment) FEM.ensure(maps.Groups.has(item.groupId), '備份器材缺少功能群組。');
+    for (const item of data.Equipment) FEM.ensure(item.groupId === '' || maps.Groups.has(item.groupId), '備份器材的功能群組有誤。');
+    for (const group of data.Groups) if (group.tag !== '') FEM.label(group.tag, '標籤', 60);
     for (const entry of data.Recommendations) {
       FEM.integer(entry.quantity, '建議配發數量', 0, 100000);
       FEM.ensure(maps.Groups.has(entry.groupId) && maps.Units.has(entry.unitId), '備份建議配發量缺少單位或功能群組。');
@@ -213,7 +224,7 @@ function createFEMApp_() {
     const issued = new Map();
     for (const item of data.PlanItems) {
       FEM.integer(item.quantity, '採購數量', 1, 100000);
-      FEM.ensure(maps.Plans.has(item.planId) && maps.Equipment.get(item.equipmentId)?.groupId === item.groupId, '備份選品關聯有誤。');
+      FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && maps.Equipment.get(item.equipmentId)?.groupId === item.groupId, '備份選品關聯有誤。');
     }
     for (const allocation of data.Allocations) {
       const item = maps.PlanItems.get(allocation.planItemId);
@@ -234,6 +245,7 @@ function createFEMApp_() {
     let bundle;
     try { bundle = JSON.parse(input.content); } catch { FEM.ensure(false, '無法解析備份 JSON。'); }
     FEM.ensure(bundle && bundle.version === backupVersion && bundle.environment === runtime.environment, '備份版本或環境類型不符。');
+    upgradeTables(bundle.data);
     validateTables(bundle.data);
     const available = bundle.data.Quotes.filter(quote => !quote.deletedAt);
     FEM.ensure(bundle.files && Object.keys(bundle.files).length === available.length, '備份附件數量有誤。');

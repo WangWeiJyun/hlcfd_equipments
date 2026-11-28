@@ -20,7 +20,12 @@ function googleFixture() {
   };
   function values(range, request) {
     const title = /^'([^']+)'/.exec(range)?.[1].replaceAll("''", "'");
-    const items = sheets.get(title).entries;
+    const sheet = sheets.get(title);
+    // 與 Sheets API 相同：範圍超出工作表欄數時拒絕讀取。
+    const last = /![A-Z]+\d*:([A-Z]+)/.exec(range)?.[1];
+    const columns = sheet.properties.gridProperties?.columnCount;
+    if (last && columns && last.charCodeAt(0) - 64 > columns) throw new Error('Range exceeds grid limits');
+    const items = sheet.entries;
     const unformatted = request?.valueRenderOption === 'UNFORMATTED_VALUE';
     return { values: unformatted ? items : items.map(row => row.map(value => typeof value === 'number' ? String(value) : value)) };
   }
@@ -54,9 +59,9 @@ function googleFixture() {
             const { properties } = request.addSheet;
             sheets.set(properties.title, { properties, entries: [] });
           } else if (request.appendDimension) {
-            const { sheetId, length } = request.appendDimension;
+            const { sheetId, length, dimension } = request.appendDimension;
             const sheet = [...sheets.values()].find(entry => entry.properties.sheetId === sheetId);
-            sheet.properties.gridProperties.rowCount += length;
+            sheet.properties.gridProperties[dimension === 'COLUMNS' ? 'columnCount' : 'rowCount'] += length;
           } else {
             const { start, range, rows } = request.updateCells;
             const { sheetId } = start || range;
@@ -138,3 +143,26 @@ test('空白 DEV 搬遷目標僅初始化管理員', () => {
   assert.equal(value.recommendations.length, 0);
   assert.equal(value.equipment.length, 0);
 });
+
+test('舊試算表缺少功能群組標籤欄時照常讀取，寫入時自動補上欄位', () => {
+  const { api, initializeEnvironment, sheets } = googleFixture();
+  initializeEnvironment();
+  const groups = sheets.get('Groups');
+  groups.entries = groups.entries.map(row => row.slice(0, 4));
+  groups.properties.gridProperties.columnCount = 4;
+  groups.entries.push(['', '', '', '', '', '外部備註']);
+  const board = api('dashboard').value;
+  assert.equal(board.groups.find(group => group.id === 'group-rope').tag, '');
+  assert.equal(board.groups.length, 5);
+  groups.entries.pop();
+  sheets.get('Units').entries[0] = ['id', 'name'];
+  assert.match(api('dashboard').error, /欄位不符/);
+  sheets.get('Units').entries[0] = ['id', 'name', 'active'];
+  assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '主繩', measure: '條', active: true, tag: '繩索救援' }).ok, true);
+  assert.equal(groups.properties.gridProperties.columnCount, 5);
+  assert.equal(JSON.stringify(groups.entries[0]), JSON.stringify(['id', 'name', 'measure', 'active', 'tag']));
+  assert.equal(JSON.stringify(groups.entries.find(row => row[0] === 'group-rope')), JSON.stringify(['group-rope', '主繩', '條', true, '繩索救援']));
+  assert.equal(groups.entries.find(row => row[0] === 'group-fan')[4], '');
+  assert.equal(api('dashboard').value.groups.find(group => group.id === 'group-rope').tag, '繩索救援');
+});
+

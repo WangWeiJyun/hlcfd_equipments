@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', data: null, planId: '', quoteId: '', catalog: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', catalogTag: '', data: null, planId: '', quoteId: '', catalog: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -155,7 +155,7 @@
 
   function overview() {
     const data = state.data;
-    const metrics = [['啟用器材', data.equipment.filter(entry => entry.active && data.groups.some(group => group.id === entry.groupId && group.active)).length],
+    const metrics = [['啟用器材', data.equipment.filter(equipmentActive).length],
       ['本年度需求筆數', data.demands.filter(entry => entry.year === currentYear && entry.quantity > 0).length]];
     if (!isUnit() && !isInstructor()) metrics.push(['採購案', data.plans.length]);
     if (!isInstructor()) metrics.push(['配發紀錄', data.history.length]);
@@ -165,26 +165,97 @@
       (isInstructor() ? panel('建議配發量', recommendationTable(data.recommendations.slice(-5), false)) : panel('近期配發', historyTable(data.history.slice(-5).reverse())))));
   }
 
+  const groupOf = item => state.data.groups.find(group => group.id === item.groupId);
+  const groupTag = item => groupOf(item)?.tag || '';
+  const equipmentActive = item => item.active && (!item.groupId || Boolean(groupOf(item)?.active));
+  const tagOptions = () => [...new Set(state.data.groups.map(group => group.tag).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+
+  function groupBoard(groups, items) {
+    const zone = (id, title, caption, members, idle) => '<section class="zone' + (idle ? ' idle' : '') + '" data-group="' + text(id) + '" data-name="' + text(title) + '">' +
+      '<h3>' + text(title) + ' <span class="count">' + amt(members.length) + '</span></h3>' + (caption ? '<p class="help">' + caption + '</p>' : '') +
+      '<div class="chips">' + (members.length ? members.map(item => '<div class="chip" data-equipment="' + text(item.id) + '" data-group="' + text(item.groupId) + '">' +
+        '<button type="button" class="handle" data-drag aria-label="拖曳 ' + text(equipmentLabel(item)) + '" title="按住拖曳到其他功能群組">⠿</button>' +
+        '<span>' + text(equipmentLabel(item)) + '</span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
+    return '<div class="board" id="group-board">' +
+      zone('', '未分組', '尚未歸入功能群組，不能加入採購。', items.filter(item => !item.groupId)) +
+      groups.map(entry => zone(entry.id, entry.name, [entry.tag ? tag(entry.tag) : '', text(entry.measure), entry.active ? '' : tag('停用', true)].filter(Boolean).join(' '),
+        items.filter(item => item.groupId === entry.id), !entry.active)).join('') + '</div>';
+  }
+
   function catalog() {
     const data = state.data;
     const { type = 'Equipment', entry } = state.catalog || {};
     const canEdit = isCataloger();
+    const tags = tagOptions();
+    const filterTag = tags.includes(state.catalogTag) ? state.catalogTag : '';
+    const groupList = [...data.groups].filter(item => !filterTag || item.tag === filterTag)
+      .sort((a, b) => (a.tag || '\uffff').localeCompare(b.tag || '\uffff', 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
+    const itemList = data.equipment.filter(item => !filterTag || groupTag(item) === filterTag);
+    const groupField = '<label>功能群組<select name="groupId">' + option('未分組（之後再設定）', '', entry?.groupId || '') +
+      activeOptions(data.groups, entry?.groupId).map(([value, title]) => option(title, value, entry?.groupId || '')).join('') + '</select></label>';
     const control = canEdit ? panel(entry ? '編輯' + catalogNames[type] : '新增清冊資料', form('catalog-form',
       select('table', '資料類型', Object.entries(catalogNames).filter(([key]) => key !== 'Units'), type) +
-      (type === 'Equipment' ? select('groupId', '功能群組', activeOptions(data.groups, entry?.groupId), entry?.groupId, '選擇功能群組') : '') +
+      (type === 'Equipment' ? groupField : '') +
       input('name', '名稱', entry?.name, 'text', 'required maxlength="120"') +
-      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') : '') +
+      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') +
+        input('tag', '標籤（選填，例如繩索救援）', entry?.tag, 'text', 'maxlength="60" list="tag-options"') +
+        '<datalist id="tag-options">' + tags.map(value => option(value, value, '')).join('') + '</datalist>' : '') +
       (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
         input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
         whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000)) : '') +
       enabled(entry?.active ?? true) + '<div class="buttons">' + btn('儲存', 'primary') + action('新增資料', 'newCatalog', type) + '</div>')) : '';
-    const equipment = panel('器材型號', table(['器材', '功能群組', '參考單價', '狀態', ...(canEdit ? ['操作'] : [])], data.equipment.map(item =>
-      [text(equipmentLabel(item)), text(label(data.groups, item.groupId)), money(item.price),
-        item.active && data.groups.some(group => group.id === item.groupId && group.active) ? tag('啟用') : tag('停用', true),
+    const equipment = panel('器材型號', table(['器材', '功能群組', '標籤', '參考單價', '狀態', ...(canEdit ? ['操作'] : [])], itemList.map(item =>
+      [text(equipmentLabel(item)), item.groupId ? text(label(data.groups, item.groupId)) : tag('未分組', true), groupTag(item) ? tag(groupTag(item)) : '—', money(item.price),
+        equipmentActive(item) ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])])));
-    const groups = panel('功能群組', table(['群組', '計量單位', '狀態', ...(canEdit ? ['操作'] : [])], data.groups.map(item =>
-      [text(item.name), text(item.measure), item.active ? tag('啟用') : tag('停用', true), ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])])));
-    return stack((canEdit ? grid(control + equipment) : equipment) + groups);
+    const groups = panel('功能群組', table(['群組', '標籤', '計量單位', '狀態', ...(canEdit ? ['操作'] : [])], groupList.map(item =>
+      [text(item.name), item.tag ? tag(item.tag) : '—', text(item.measure), item.active ? tag('啟用') : tag('停用', true),
+        ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])])));
+    const filter = tags.length ? '<div class="filter">' + select('catalogTag', '依標籤篩選', [['', '全部標籤'], ...tags.map(value => [value, value])], filterTag) + '</div>' : '';
+    const board = canEdit ? panel('拖拉設定功能群組', stack(help('按住器材左側的 ⠿ 拖到功能群組，放開即儲存。也可以按「編輯」改功能群組。已加入採購選品的器材不能再換群組。') +
+      groupBoard(groupList, itemList))) : '';
+    return stack(filter + (canEdit ? grid(control + equipment) : equipment) + board + groups);
+  }
+
+  // 以指標事件實作拖曳，滑鼠與手機觸控共用。拖曳把手設定 touch-action: none，其餘區域照常捲動。
+  function bindBoard() {
+    const board = $('#group-board');
+    if (!board) return;
+    board.addEventListener('pointerdown', event => {
+      const handle = event.target.closest('[data-drag]');
+      if (!handle || state.busy || event.button > 0) return;
+      event.preventDefault();
+      const chip = handle.closest('.chip');
+      const ghost = chip.cloneNode(true);
+      ghost.classList.add('ghost');
+      document.body.append(ghost);
+      chip.classList.add('dragging');
+      const zoneAt = point => document.elementFromPoint(point.clientX, point.clientY)?.closest('#group-board .zone');
+      const move = point => {
+        ghost.style.left = point.clientX + 'px';
+        ghost.style.top = point.clientY + 'px';
+        const zone = zoneAt(point);
+        board.querySelectorAll('.zone').forEach(entry => entry.classList.toggle('over', entry === zone));
+        if (point.clientY < 70) window.scrollBy(0, -14);
+        else if (point.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+      };
+      const finish = point => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', finish);
+        handle.removeEventListener('pointercancel', finish);
+        ghost.remove();
+        chip.classList.remove('dragging');
+        board.querySelectorAll('.zone').forEach(entry => entry.classList.remove('over'));
+        const zone = point.type === 'pointerup' ? zoneAt(point) : null;
+        if (!zone || zone.dataset.group === chip.dataset.group) return;
+        run(() => save('moveEquipment', { id: chip.dataset.equipment, groupId: zone.dataset.group }, '器材已移至「' + zone.dataset.name + '」。'));
+      };
+      handle.setPointerCapture?.(event.pointerId);
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', finish);
+      handle.addEventListener('pointercancel', finish);
+      move(event);
+    });
   }
 
   function recommendationTable(rows, canEdit) {
@@ -409,10 +480,12 @@
   }
 
   function bindScreen() {
+    bindBoard();
+    $('[name="catalogTag"]')?.addEventListener('change', event => { state.catalogTag = event.target.value; render(); });
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
+      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tag: f.get('tag'), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });
