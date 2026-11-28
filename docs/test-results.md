@@ -79,3 +79,4 @@ GitHub Actions 固定使用 Ubuntu 24.04 執行環境及其內建的 Chrome。�
 | `npm run test:browser` | 通過 | 以模擬的 Apps Script 介面輸入信箱、寄送驗證碼、輸錯後重試、登入、重新整理保持登入及登出。 |
 | iPhone 實機 | 待擁有者確認 | 需擁有者先在正式版與 DEV 編輯器執行 `initializePersonalDev` 同意寄信權限。 |
 
+後續確認：手機改點正確的連結後，Safari 可以看到登入畫面。先前手機的「目前無法開啟這個檔案」，最可能是手機上使用的網址與正式版部署網址不一致；Google 對無效的部署代碼也會顯示同一個錯誤頁。信箱驗證碼登入仍保留，成員不需登入 Google，手機同時登入多個 Google 帳號也不受影響。
