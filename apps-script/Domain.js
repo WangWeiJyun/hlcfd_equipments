@@ -123,6 +123,17 @@ const FEM = (() => {
     return entry;
   }
 
+  // 只移除名單列；歷史紀錄的建立者與異動帳號保留原文字。
+  function deleteUser(data, context, input) {
+    const address = email(input.email);
+    ensure(address !== context.user.email, '無法刪除目前登入的管理員帳號。');
+    const index = data.Users.findIndex(user => user.email === address);
+    ensure(index >= 0, '查無此帳號。');
+    data.Users.splice(index, 1);
+    audit(data, context, 'DELETE_USER', address);
+    return { email: address };
+  }
+
   function saveRecommendation(data, context, input) {
     const unit = row(data.Units, input.unitId, '消防單位');
     const group = row(data.Groups, input.groupId, '功能群組');
@@ -316,5 +327,5 @@ const FEM = (() => {
   }
 
   return { schema, roles, staff, report, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, saveCatalog, saveUser, saveRecommendation, saveDemand, demandSummary, savePlan, selectItem, confirmPlan, allocate, planTotal, quoteLinks, quoteName, exportPlan, seed };
+    authorize, saveCatalog, saveUser, deleteUser, saveRecommendation, saveDemand, demandSummary, savePlan, selectItem, confirmPlan, allocate, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

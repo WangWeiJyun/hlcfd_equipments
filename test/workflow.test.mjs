@@ -30,6 +30,27 @@ test('教官團獨立維護清冊及建議量，管理員維護組織及角色',
   assert.throws(() => act('constructor'), /查無此操作/);
 });
 
+test('管理員可刪除示範帳號，歷史紀錄保留原帳號且備份仍可還原', () => {
+  const { act } = fresh();
+  const demand = act('saveDemand', { year, groupId, quantity: 1, note: '' }, role.UNIT);
+  assert.throws(() => act('deleteUser', { email: role.VIEWER }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('deleteUser', { email: role.ADMIN }), /目前登入的管理員/);
+  assert.throws(() => act('deleteUser', { email: 'absent@example.invalid' }), /查無此帳號/);
+  assert.equal(act('deleteUser', { email: role.UNIT.toUpperCase() }).email, role.UNIT);
+  const board = act('dashboard');
+  assert.equal(board.users.some(user => user.email === role.UNIT), false);
+  assert.equal(board.demands.find(entry => entry.id === demand.id).updatedBy, role.UNIT);
+  assert.equal(board.audit[0].action, 'DELETE_USER');
+  assert.equal(board.audit[0].entityId, role.UNIT);
+  assert.throws(() => act('dashboard', {}, role.UNIT), /無權/);
+  for (const email of [role.INSTRUCTOR, role.PROCUREMENT, role.VIEWER]) act('deleteUser', { email });
+  assert.equal(JSON.stringify(act('dashboard').users.map(user => user.email)), JSON.stringify([role.ADMIN]));
+  const { content } = act('exportBackup');
+  const to = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  to.act('restoreBackup', { content });
+  assert.equal(to.act('dashboard').demands.length, 1);
+});
+
 test('單位隔離、建議量共用與超量理由會在伺服器端執行', () => {
   const { act } = fresh();
   const entry = act('saveRecommendation', { unitId, groupId, quantity: 2 }, role.INSTRUCTOR);

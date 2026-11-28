@@ -18,7 +18,10 @@ let browser;
 try {
   const [url, emptyUrl] = await Promise.all([open(source), open(target)]);
   const executablePath = process.env.FEM_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
-  browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  // 未設定 UTF-8 語系時，Chromium 會把中文下載檔名改成 download，因此預設使用 C.UTF-8。
+  const utf8 = /utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || '');
+  const env = utf8 ? process.env : { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+  browser = await chromium.launch({ executablePath, env, args: ['--no-sandbox'] });
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 }, acceptDownloads: true });
   const page = await desktop.newPage();
   page.setDefaultTimeout(8000);
@@ -119,6 +122,11 @@ try {
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
   const backupFile = await (await backup).path();
+  const accounts = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '所屬單位' }) });
+  assert.equal(await accounts.getByRole('row').filter({ hasText: 'admin@example.invalid' }).getByRole('button', { name: '刪除' }).count(), 0);
+  await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).getByRole('button', { name: '刪除' }).click();
+  await status('帳號已刪除。');
+  assert.equal(await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).count(), 0);
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
   const phone = await mobile.newPage();
   phone.on('pageerror', error => errors.push(error.message));

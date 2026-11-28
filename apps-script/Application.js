@@ -6,6 +6,7 @@ function createFEMApp_() {
     saveCatalog: ['ADMIN', 'INSTRUCTOR'],
     saveRecommendation: ['INSTRUCTOR'],
     saveUser: admin,
+    deleteUser: admin,
     saveDemand: [...FEM.staff, 'UNIT'],
     savePlan: FEM.staff,
     selectItem: FEM.staff,
@@ -19,7 +20,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, saveUser: FEM.saveUser, saveRecommendation: FEM.saveRecommendation, saveDemand: FEM.saveDemand,
+  const writers = { saveCatalog: FEM.saveCatalog, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser, saveRecommendation: FEM.saveRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, allocate: FEM.allocate };
   const backupVersion = 1;
 

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `_FEM` | version, binding | 隱藏環境資訊，記錄架構版及專案、試算表、附件資料夾綁定。 |
 | `Units` | id, name, active | `id`。停用以保留歷史。 |
-| `Users` | email, role, unitId, active | `email` 不分大小寫。單位填報人須參照 `Units.id`。 |
+| `Users` | email, role, unitId, active | `email` 不分大小寫。單位填報人須參照 `Units.id`。刪除帳號只移除此表的列，其他表的 `updatedBy`、`createdBy`、`by` 保留帳號文字，不參照 `Users`。 |
 | `Groups` | id, name, measure, active | `id`。同功能多廠牌的替代關係及共用計量單位。 |
 | `Equipment` | id, groupId, name, brand, model, price, active | `id`。參照 `Groups`。同群組品牌與型號不可重複。 |
 | `Recommendations` | id, unitId, groupId, quantity, updatedAt, updatedBy | `id`。參照 `Units`、`Groups`；單位與群組組合唯一。 |

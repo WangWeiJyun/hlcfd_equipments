@@ -319,7 +319,9 @@
       select('unitId', '填報單位', activeOptions(data.units, entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>') +
       enabled(entry?.active ?? true) + '<div class="buttons">' + btn('儲存帳號', 'primary') + action('新增帳號', 'newUser', '') + '</div>') +
       table(['帳號', '角色', '所屬單位', '狀態', '操作'], data.users.map(user => [text(user.email), text(roleLabels[user.role]),
-        text(label(data.units, user.unitId)), user.active ? tag('啟用') : tag('停用', true), action('編輯', 'editUser', user.email)])));
+        text(label(data.units, user.unitId)), user.active ? tag('啟用') : tag('停用', true),
+        '<div class="buttons">' + action('編輯', 'editUser', user.email) +
+        (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])));
     const unit = state.unit;
     const units = panel('消防單位', form('unit-form', input('name', '單位名稱', unit?.name, 'text', 'required maxlength="120"') +
       enabled(unit?.active ?? true) + '<div class="buttons">' + btn('儲存單位', 'primary') + action('新增單位', 'newUnit', '') + '</div>') +
@@ -542,6 +544,10 @@
     },
     editUser: id => { state.user = state.data.users.find(entry => entry.email === id); render(); $('#user-form select')?.focus(); },
     newUser: () => { state.user = null; render(); },
+    deleteUser: id => {
+      if (!confirm('確定刪除帳號 ' + id + '？該帳號將無法登入，既有紀錄保留原帳號名稱。')) return;
+      return save('deleteUser', { email: id }, '帳號已刪除。', () => { if (state.user?.email === id) state.user = null; });
+    },
     exportBackup: async () => {
       const { filename, content } = await call('exportBackup');
       download(filename, content, 'application/json;charset=utf-8');

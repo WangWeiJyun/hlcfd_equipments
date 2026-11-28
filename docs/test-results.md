@@ -21,3 +21,14 @@
 2026-11-28 在臨時 Git 儲存庫重現缺少 Git LFS 時，切換到目前分支仍觸發 `post-checkout` 並回傳 1。恢復 Git LFS 後，保留相同鉤子，成功切換分支及以 `git pull --ff-only` 更新。Dev Container CLI 從容器設定解析到 Git LFS 功能套件 1.2.6。乾淨安裝、靜態檢查、12 項測試及桌機與手機瀏覽器流程通過。既有私人 Codespace 的安裝結果待使用者端確認。
 
 GitHub Actions 固定使用 Ubuntu 24.04 執行環境及其內建的 Chrome。首次執行時，Playwright 1.59.1 無法在預設的 Ubuntu 26.04 安裝瀏覽器，已改用上述設定。最新結果可由 [GitHub Actions](https://github.com/WangWeiJyun/hlcfd_equipments/actions/workflows/check.yml) 查閱。
+
+2026-11-28 由 Claude Code 接手，以 `c76318a` 為基準在 `claude/hopeful-newton-0h77i7` 分支開發。執行環境為 Claude Code 雲端 Linux、Node.js 22.23.5 與預裝的 Chromium 158。
+
+| 測試 | 結果 | 驗證範圍 |
+| --- | --- | --- |
+| `npm ci` | 通過 | 依鎖定檔乾淨安裝。 |
+| `npm run check` | 通過 | 同上列靜態檢查。 |
+| `npm test` | 15 項通過 | 新增刪除帳號測試：限管理員、不可刪除目前登入的管理員、帳號不分大小寫、刪除後無法登入、需求紀錄保留原帳號、異動紀錄 `DELETE_USER`，以及刪除全部示範帳號後的備份可還原至新環境。 |
+| `npm run test:browser` | 通過 | 新增管理員刪除示範唯讀帳號，並確認自己的帳號沒有刪除按鈕。 |
+
+未設定語系的環境（`LANG` 空白）中，Chromium 會把中文下載檔名改成 `download`，CSV 檔名檢查因此失敗。瀏覽器測試現在偵測不到 UTF-8 語系時，自動以 `C.UTF-8` 啟動 Chromium。帳號刪除尚待在個人 Gmail DEV 及試用版以實際 Google Sheets 驗證：刪除後 `Users` 表多出的列會清空，且已登入的試用成員下一次操作即被拒絕。
