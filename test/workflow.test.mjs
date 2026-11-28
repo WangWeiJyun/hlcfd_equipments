@@ -226,6 +226,12 @@ test('系統大清冊一次儲存所有內容與三級數量', () => {
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-light', q1: 0, q2: 0, q3: 0 }] }), /「個人照明」請至少/);
   assert.equal(parts().some(part => part.groupId === 'group-light'), false);
   assert.equal(act('dashboard').audit[0].action, 'SAVE_KIT_LAYOUT');
+  const pulley = parts().find(part => part.groupId === 'group-pulley');
+  const carabiner = parts().find(part => part.groupId === 'group-carabiner');
+  act('saveKitLayout', { kitId: kit.id, parts: [pulley, lift, rope].map(part => ({ id: part.id, q1: part.q1, q2: part.q2, q3: part.q3 })) });
+  assert.deepEqual(parts().map(part => part.id), [pulley.id, lift.id, rope.id, carabiner.id]);
+  assert.equal(act('dashboard').kitParts.find(part => part.kitId === other.id).id, stray.id);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: rope.id, q1: 1, q2: 1, q3: 1 }, { id: rope.id, q1: 1, q2: 1, q3: 1 }] }), /不可重複/);
 });
 
 test('以長度計量的器材可設每條長度與顏色代號，採購需要量換算為總長度', () => {

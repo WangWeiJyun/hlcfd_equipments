@@ -253,6 +253,7 @@
     const count = Number(part?.['q' + level]) || 0;
     return (part?.length ? '<small class="piece-note">' + text(pieceText(part, count, measure)) + '</small>' : '') + (part?.colorCoded ? codeChips(count) : '');
   }
+  const rowHandle = canEdit => canEdit ? '<button type="button" class="handle row-handle" data-row-drag aria-label="拖曳或用上下鍵調整順序" title="按住拖曳調整順序">⠿</button>' : '';
   function groupRow(part, groupId, canEdit) {
     const id = part?.groupId || groupId;
     const measure = state.data.groups.find(entry => entry.id === id)?.measure || '';
@@ -267,14 +268,14 @@
       '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label></div>'
       : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '');
     const drop = canEdit ? '<span class="row-tools">' + (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') + '</span>' : '';
-    return '<tr data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-measure="' + text(measure) + '"><th scope="row">' + text(label(state.data.groups, id)) +
+    return '<tr data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(canEdit) + text(label(state.data.groups, id)) +
       ' <small class="muted">' + text(measure) + '</small>' + spec + drop + '</th>' + cells + '</tr>';
   }
   function choiceRows(part, canEdit) {
     const name = canEdit ? '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如提拉組合" aria-label="組合名稱">' : '<b>' + text(part.name) + '</b>';
     const cells = canEdit ? levelInputs(part, '組數') : [1, 2, 3].map(level => '<td class="num">' + amt(part['q' + level]) + ' 組</td>').join('');
     const drop = canEdit ? (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') : '';
-    const head = '<tr class="choice-row" data-row data-part="' + text(part?.id || '') + '"><th scope="row">' + name +
+    const head = '<tr class="choice-row" data-row data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(canEdit) + name +
       '<span class="row-tools">' + tag('組合：每組擇一') + drop + '</span></th>' + cells + '</tr>';
     if (!part) return head;
     const options = optionsOf(part.id).map(opt => '<tr class="option-row" data-choice="' + text(part.id) + '" data-option="' + text(opt.id) + '"><th scope="row">↳ ' + text(opt.name) +
@@ -336,6 +337,65 @@
         clearEmpty();
         body.insertAdjacentHTML('beforeend', choiceRows(null, true));
         body.lastElementChild.querySelector('input')?.focus();
+      });
+      // 列的區塊：組合列連同底下的選項列一起移動。
+      const blockOf = head => {
+        const rows = [head];
+        for (let next = head.nextElementSibling; next && !next.matches('tr[data-row]'); next = next.nextElementSibling) rows.push(next);
+        return rows;
+      };
+      const moveBefore = (block, target) => block.forEach(node => body.insertBefore(node, target));
+      const saveOrder = () => {
+        notify('正在儲存新的順序…');
+        grid.requestSubmit();
+      };
+      grid.addEventListener('pointerdown', event => {
+        const handle = event.target.closest('[data-row-drag]');
+        if (!handle || state.busy || event.button > 0) return;
+        event.preventDefault();
+        const head = handle.closest('tr');
+        const block = blockOf(head);
+        const before = [...body.querySelectorAll('tr[data-row]')].indexOf(head);
+        block.forEach(node => node.classList.add('row-dragging'));
+        const move = point => {
+          if (point.clientY < 70) window.scrollBy(0, -14);
+          else if (point.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+          const heads = [...body.querySelectorAll('tr[data-row]')].filter(node => node !== head);
+          const target = heads.find(node => { const box = node.getBoundingClientRect(); return point.clientY < box.top + box.height / 2; });
+          const last = block[block.length - 1];
+          if (target) {
+            if (last.nextElementSibling !== target) moveBefore(block, target);
+          } else if (body.lastElementChild !== last) block.forEach(node => body.appendChild(node));
+        };
+        // 移動列會讓瀏覽器解除對把手的指標捕捉，因此改在整個視窗監聽移動與放開。
+        const finish = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', finish);
+          window.removeEventListener('pointercancel', finish);
+          block.forEach(node => node.classList.remove('row-dragging'));
+          if ([...body.querySelectorAll('tr[data-row]')].indexOf(head) !== before) saveOrder();
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+      });
+      grid.addEventListener('keydown', event => {
+        const handle = event.target.closest('[data-row-drag]');
+        if (!handle || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const head = handle.closest('tr');
+        const heads = [...body.querySelectorAll('tr[data-row]')];
+        const index = heads.indexOf(head);
+        const block = blockOf(head);
+        if (event.key === 'ArrowUp' && index > 0) moveBefore(block, heads[index - 1]);
+        else if (event.key === 'ArrowDown' && index < heads.length - 1) {
+          const after = blockOf(heads[index + 1]);
+          const anchor = after[after.length - 1].nextElementSibling;
+          if (anchor) moveBefore(block, anchor);
+          else block.forEach(node => body.appendChild(node));
+        } else return;
+        handle.focus();
+        saveOrder();
       });
       grid.addEventListener('click', event => {
         if (event.target.closest('[data-remove-row]')) event.target.closest('tr').remove();

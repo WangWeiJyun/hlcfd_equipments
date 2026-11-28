@@ -214,11 +214,16 @@ const FEM = (() => {
     return entry;
   }
 
-  // 大清冊一次儲存同一系統的所有內容與三級數量；未列出的既有內容保持不變，刪除另以刪除按鈕處理。
+  // 大清冊一次儲存同一系統的所有內容與三級數量，並依送出的順序排列（試算表列順序即顯示順序）；
+  // 未列出的既有內容保持不變並排在最後，刪除另以刪除按鈕處理。
   function saveKitLayout(data, context, input) {
     const kit = row(data.Kits, input.kitId, '系統');
     ensure(Array.isArray(input.parts) && input.parts.length <= 100, '系統內容最多 100 項。');
     const entries = input.parts.map(part => placeKitPart(data, context, part, kit.id));
+    const listed = new Set(entries.map(entry => entry.id));
+    ensure(listed.size === entries.length, '同一列內容不可重複送出。');
+    data.KitParts = [...data.KitParts.filter(part => part.kitId !== kit.id), ...entries,
+      ...data.KitParts.filter(part => part.kitId === kit.id && !listed.has(part.id))];
     audit(data, context, 'SAVE_KIT_LAYOUT', kit.id);
     return { kitId: kit.id, parts: entries.length };
   }
