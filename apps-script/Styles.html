@@ -119,8 +119,27 @@ legend { color: #314644; font-size: .85rem; padding-inline: .3rem; }
 .grid-table .option-cell { color: #314644; font-size: .86rem; white-space: normal; min-width: 120px; }
 .grid-table .option-row .buttons { margin-top: .3rem; }
 .muted { color: #5b6f6c; }
-.grid-adders { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .6rem 0; }
+.grid-adders { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin: .6rem 0; }
 .grid-adders label { min-width: 200px; }
+.grid-adders select, .grid-adders .btn { height: 40px; min-height: 40px; }
+details.kit-grid-card > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
+details.kit-grid-card > summary::-webkit-details-marker { display: none; }
+details.kit-grid-card > summary::before { content: '▸'; color: var(--accent); font-size: 1.1rem; transition: transform .15s; }
+details.kit-grid-card[open] > summary::before { transform: rotate(90deg); }
+details.kit-grid-card > summary h2 { margin: 0; }
+details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
+.kit-tools { justify-content: flex-end; margin-bottom: .4rem; }
+.link-button { border: 0; background: none; padding: .2rem 0; color: var(--accent); font-size: .8rem; text-decoration: underline; cursor: pointer; text-align: left; }
+.row-spec { display: grid; gap: .3rem; margin-top: .35rem; font-weight: 400; }
+.row-spec label { font-size: .8rem; }
+.spec-input { display: flex; align-items: center; gap: .3rem; }
+.spec-input input { width: 90px; min-height: 32px; padding: .2rem .4rem; }
+.level-detail { margin-top: .25rem; }
+.piece-note { display: block; color: #435957; font-size: .78rem; font-weight: 400; white-space: normal; }
+.chips-line { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: .2rem; }
+.code-chip { display: inline-flex; align-items: center; justify-content: center; width: 1.45rem; height: 1.45rem; border-radius: 50%; color: #fff; font-size: .75rem; font-weight: 700; }
+.code-0 { background: #c0392b; } .code-1 { background: #1f5fa8; } .code-2 { background: #b7791f; } .code-3 { background: #2f7d4f; }
+.code-4 { background: #7b3fa0; } .code-5 { background: #127a7a; } .code-6 { background: #d35400; } .code-7 { background: #5d6d7e; }
 .grid-table .row-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-top: .3rem; font-weight: 400; }
 @media (max-width: 690px) {
   .grid-table th[scope="row"] { min-width: 0; width: 38vw; max-width: 150px; }

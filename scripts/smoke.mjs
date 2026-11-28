@@ -65,14 +65,24 @@ try {
   await kitGrid.locator('[data-add-group]').selectOption('group-rope');
   const ropeRow = kitGrid.locator('tr[data-group="group-rope"]');
   for (const [level, value] of [['q1', '2'], ['q2', '2'], ['q3', '4']]) await ropeRow.locator('[name="' + level + '"]').fill(value);
-  await kitGrid.getByRole('button', { name: '＋ 加入方案（擇一的器材組合）' }).click();
+  await ropeRow.getByRole('button', { name: '＋ 設定每條長度／顏色代號' }).click();
+  await ropeRow.locator('[name="length"]').fill('50');
+  await ropeRow.locator('[name="colorCoded"]').check();
+  assert.equal(await ropeRow.locator('td[data-level="3"] .code-chip').allTextContents().then(codes => codes.join('')), 'ABCD');
+  assert.match(await ropeRow.locator('td[data-level="1"] .piece-note').textContent(), /50 條 × 2 條＝100 條/);
+  await kitGrid.getByRole('button', { name: '＋ 加入組合（擇一）' }).click();
   const liftRow = kitGrid.locator('tr.choice-row');
-  await liftRow.locator('[name="name"]').fill('提拉方案');
+  await liftRow.locator('[name="name"]').fill('提拉組合');
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
   await kitGrid.getByRole('button', { name: '儲存大清冊' }).click();
   await status('大清冊已儲存。');
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="q3"]').inputValue(), '4');
-  await page.getByRole('button', { name: '＋ 新增「提拉方案」的選項' }).click();
+  assert.equal(await page.locator('tr[data-group="group-rope"] [name="length"]').inputValue(), '50');
+  await page.locator('details.kit-grid-card > summary').click();
+  assert.equal(await page.locator('form[id^="grid-"]').isVisible(), false);
+  await page.locator('details.kit-grid-card > summary').click();
+  assert.equal(await page.locator('form[id^="grid-"]').isVisible(), true);
+  await page.getByRole('button', { name: '＋ 新增「提拉組合」的選項' }).click();
   const optionForm = page.locator('#option-form');
   await optionForm.locator('[name="name"]').fill('選項二');
   await optionForm.locator('[name="partGroup"]').first().selectOption('group-pulley');
@@ -81,7 +91,7 @@ try {
   await optionForm.locator('[name="partGroup"]').nth(1).selectOption('group-carabiner');
   await optionForm.locator('[name="partQty"]').nth(1).fill('2');
   await optionForm.getByRole('button', { name: '儲存選項' }).click();
-  await status('方案選項已儲存。');
+  await status('組合選項已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });
   assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
   await page.locator('tr.choice-row [name="q3"]').fill('3');
@@ -119,7 +129,7 @@ try {
   await demand.locator('[name="choice"]').selectOption({ index: 1 });
   await demand.getByRole('button', { name: '儲存填報' }).click();
   await status('需求已儲存。');
-  await page.getByRole('cell', { name: '提拉方案：選項二', exact: true }).waitFor();
+  await page.getByRole('cell', { name: '提拉組合：選項二', exact: true }).waitFor();
   assert.equal(await page.getByRole('navigation').getByRole('button', { name: '採購選品' }).count(), 0);
 
   await page.getByLabel('預覽角色').selectOption('PROCUREMENT');
@@ -209,7 +219,7 @@ try {
   await kitPlan.getByLabel('預算金額（元）').fill('100000');
   await kitPlan.getByRole('button', { name: '建立採購案' }).click();
   await status('採購案已儲存。');
-  await page.getByRole('row').filter({ hasText: '第三級（提拉方案：選項二）' }).getByRole('button', { name: '帶入' }).click();
+  await page.getByRole('row').filter({ hasText: '第三級（提拉組合：選項二）' }).getByRole('button', { name: '帶入' }).click();
   const planKit = page.locator('#plan-kit-form');
   assert.equal(await planKit.locator('[name="level"]').inputValue(), '3');
   await planKit.getByLabel('套數').fill('1');
@@ -223,7 +233,7 @@ try {
   await page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).getByText('足夠').waitFor();
   await page.getByRole('row').filter({ hasText: '繩索救援鉤環' }).getByText('尚未選品').waitFor();
   await page.locator('.title-row').getByRole('button', { name: '確認採購' }).click();
-  await page.getByRole('status').getByText(/系統需要「繩索救援繩」4 條/).waitFor();
+  await page.getByRole('status').getByText(/系統需要「繩索救援繩」200 條/).waitFor();
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
   const phone = await mobile.newPage();
   phone.on('pageerror', error => errors.push(error.message));
