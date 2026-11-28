@@ -64,12 +64,17 @@ try {
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.locator('.zone[data-group=""]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把拖拉區捲到畫面中。
+  await page.setViewportSize({ width: 1366, height: 1800 });
+  await page.locator('#group-board').evaluate(board => board.scrollIntoView({ block: 'start' }));
   await page.locator('.chip', { hasText: '模擬拖曳器材' }).locator('[data-drag]').hover();
   await page.mouse.down();
   const dropZone = await page.locator('.zone[data-group="group-carabiner"]').boundingBox();
+  assert.ok(dropZone.y + 30 < 1800, '拖曳目標不在畫面內');
   await page.mouse.move(dropZone.x + 40, dropZone.y + 30, { steps: 8 });
   await page.mouse.up();
   await status('器材已移至「繩索救援鉤環」。');
+  await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
   await nav('系統分級');
   const kitForm = page.locator('#kit-form');
