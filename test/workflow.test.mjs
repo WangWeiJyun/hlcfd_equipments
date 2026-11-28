@@ -255,6 +255,59 @@ test('以長度計量的器材可設每條長度與顏色代號，採購需要�
   assert.equal(target.act('dashboard').kitParts.find(part => part.length === 50).colorCoded, true);
 });
 
+test('標籤可複選；系統內容可依編制或實際人數配發，採購依各單位人數計算並可依需求帶入', () => {
+  const { act } = fresh();
+  const group = act('saveCatalog', { table: 'Groups', name: '模擬吊帶', measure: '條', active: true, tags: ['繩索救援', '高處救援', '繩索救援'] }, role.INSTRUCTOR);
+  assert.equal(group.tag, '繩索救援、高處救援');
+  assert.equal(act('saveCatalog', { table: 'Groups', id: group.id, name: '模擬吊帶', measure: '條', active: true, tag: '高處救援、水域救援' }).tag, '高處救援、水域救援');
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬錯誤', measure: '個', active: true, tags: ['甲、乙'] }), /不可包含/);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬過多', measure: '個', active: true, tags: Array.from({ length: 11 }, (_, i) => '標籤' + i) }), /最多 10 個/);
+  const kit = act('saveKit', { name: '模擬人數系統', active: true, tags: ['繩索救援', '人員裝備'] }, role.INSTRUCTOR);
+  assert.equal(kit.tag, '繩索救援、人員裝備');
+
+  assert.throws(() => act('saveCatalog', { table: 'Units', id: unitId, name: '模擬東區分隊', active: true, staffQuota: -1 }), /人數/);
+  act('saveCatalog', { table: 'Units', id: unitId, name: '模擬東區分隊', active: true, staffQuota: 30, staffActual: 25 });
+  act('saveCatalog', { table: 'Units', id: 'unit-west', name: '模擬西區分隊', active: true, staffQuota: 12, staffActual: 10 });
+  assert.equal(act('dashboard').units.find(unit => unit.id === unitId).staffActual, 25);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-light', basis: 'HEAD', q1: 1, q2: 1, q3: 1 }] }), /人數基準/);
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: 'group-light', basis: 'ACTUAL', perPeople: 2, q1: 1, q2: 1, q3: 1 },
+    { groupId: 'group-carabiner', basis: 'QUOTA', q1: 0, q2: 1, q3: 2 },
+    { groupId: 'group-rope', q1: 1, q2: 1, q3: 2 }] }, role.INSTRUCTOR);
+  const parts = act('dashboard').kitParts.filter(part => part.kitId === kit.id);
+  assert.deepEqual(parts.map(part => [part.basis, part.perPeople]), [['ACTUAL', 2], ['QUOTA', 1], ['', '']]);
+
+  act('saveDemand', { year, kitId: kit.id, quantity: 3, choices: {} }, role.UNIT);
+  act('saveDemand', { year, unitId: 'unit-west', kitId: kit.id, quantity: 2, choices: {} }, role.PROCUREMENT);
+  const plan = act('savePlan', { year, name: '模擬人數採購', budget: 10000000 }, role.PROCUREMENT);
+  assert.throws(() => act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, quantity: 1 }), /請指定單位/);
+  const imported = act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id });
+  assert.equal(imported.imported, 2);
+  const lines = act('dashboard').planKits.filter(line => line.planId === plan.id);
+  assert.deepEqual(lines.map(line => [line.unitId, line.level, line.quantity]).sort(), [['unit-east', 3, 1], ['unit-west', 2, 1]]);
+  assert.equal(act('importPlanKits', { planId: plan.id, version: imported.version, kitId: kit.id }).imported, 2);
+  assert.equal(act('dashboard').planKits.filter(line => line.planId === plan.id).length, 2);
+  // 頭燈：東區實際 25 人每 2 人 1 支→13、西區實際 10 人→5，共 18；鉤環：東區編制 30×2＝60、西區編制 12×1＝12，共 72；主繩 2＋1＝3。
+  let current = act('dashboard').plans.find(entry => entry.id === plan.id);
+  const pick = (equipmentId, quantity) => { current = act('selectItem', { planId: plan.id, version: current.version, equipmentId, quantity, unitPrice: 1 }); };
+  pick('equipment-light-a', 18);
+  pick('equipment-carabiner', 71);
+  pick('equipment-rope-a', 3);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /繩索救援鉤環」72 個，目前選品 71 個/);
+  pick('equipment-light-a', 17);
+  pick('equipment-carabiner', 72);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /個人照明」18 支，目前選品 17 支/);
+  pick('equipment-light-a', 18);
+  assert.match(act('exportPlan', { planId: plan.id }), /第3級／模擬東區分隊/);
+  assert.equal(act('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard');
+  assert.equal(restored.units.find(unit => unit.id === unitId).staffQuota, 30);
+  assert.equal(restored.kitParts.find(part => part.basis === 'ACTUAL').perPeople, 2);
+  assert.equal(restored.planKits.filter(line => line.unitId).length, 2);
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);

@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', catalogTag: '', data: null, planId: '', quoteId: '', catalog: null, kit: null, optionEditor: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, optionEditor: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -198,11 +198,20 @@
   const targetName = entry => entry.kitId ? kitOf(entry.kitId)?.name || '—' : label(state.data.groups, entry.groupId);
   const targetAmount = (entry, value) => entry.kitId ? levelNames[value] || '—' : amt(value) + ' ' + (state.data.groups.find(group => group.id === entry.groupId)?.measure || '');
   const sameTargetAs = (entry, goal) => entry.groupId === goal.groupId && (entry.kitId || '') === goal.kitId;
-  function kitNeeds(kitId, level, choices) {
+  // 與伺服器相同：依人數配發的列以該單位人數計算，未指定單位以 0 人計。
+  const peopleKey = { QUOTA: 'staffQuota', ACTUAL: 'staffActual' };
+  function partCount(part, level, unitId) {
+    const count = part['q' + level] || 0;
+    if (!part.basis) return count;
+    const people = Number(state.data.units.find(unit => unit.id === unitId)?.[peopleKey[part.basis]]) || 0;
+    return Math.ceil(count * people / (part.perPeople || 1));
+  }
+  const kitHasBasis = kitId => partsOf(kitId).some(part => part.basis);
+  function kitNeeds(kitId, level, choices, unitId) {
     const picked = choiceMap(choices);
     const needs = {};
     for (const part of partsOf(kitId)) {
-      const count = part['q' + level] || 0;
+      const count = partCount(part, level, unitId);
       const add = (groupId, quantity) => { if (quantity) needs[groupId] = (needs[groupId] || 0) + quantity; };
       if (part.groupId) add(part.groupId, count * (part.length || 1));
       else state.data.kitOptionItems.filter(item => item.optionId === picked[part.id]).forEach(item => add(item.groupId, count * item.quantity));
@@ -249,9 +258,24 @@
     if (!part?.length) return '';
     return count ? amt(part.length) + ' ' + measure + ' × ' + amt(count) + ' 條＝' + amt(part.length * count) + ' ' + measure : '—';
   }
+  // 依人數配發：各級填「每 N 人配幾個」，各單位需要量＝數量×人數÷N，無條件進位。
+  const basisNames = { QUOTA: '編制人數', ACTUAL: '實際人數' };
+  function basisNote(part, level, measure) {
+    if (!part?.basis) return '';
+    const count = Number(part['q' + level]) || 0;
+    return '<small class="piece-note basis-note">' + text(count ? '每 ' + amt(part.perPeople || 1) + ' 人 ' + amt(count) + ' ' + measure : '不配發') + '</small>';
+  }
+  function basisFields(part) {
+    return '<label>依人數配發<select name="basis">' + option('不依人數', '', part?.basis || '') + option('依編制人數', 'QUOTA', part?.basis || '') +
+      option('依實際人數', 'ACTUAL', part?.basis || '') + '</select></label>' +
+      '<label class="per-people"' + (part?.basis ? '' : ' hidden') + '>每幾人（算出小數無條件進位）<span class="spec-input"><input name="perPeople" type="number" min="1" max="1000" step="1" value="' +
+      text(part?.perPeople || 1) + '">人</span></label>';
+  }
   function levelDetail(part, level, measure) {
     const count = Number(part?.['q' + level]) || 0;
-    return (part?.length ? '<small class="piece-note">' + text(pieceText(part, count, measure)) + '</small>' : '') + (part?.colorCoded ? codeChips(count) : '');
+    return basisNote(part, level, part?.length ? '條' : measure) +
+      (part?.length ? '<small class="piece-note">' + text(part.basis ? '每條 ' + amt(part.length) + ' ' + measure : pieceText(part, count, measure)) + '</small>' : '') +
+      (part?.colorCoded && !part.basis ? codeChips(count) : '');
   }
   const rowHandle = canEdit => canEdit ? '<button type="button" class="handle row-handle" data-row-drag aria-label="拖曳或用上下鍵調整順序" title="按住拖曳調整順序">⠿</button>' : '';
   function groupRow(part, groupId, canEdit) {
@@ -261,21 +285,27 @@
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + (part?.length ? '條數' : '數量') + '">'
       : '<span class="num">' + amt(part['q' + level]) + (part.length ? ' 條' : '') + '</span>') +
       '<div class="level-detail">' + levelDetail(part, level, measure) + '</div></td>').join('');
-    const shown = Boolean(part?.length || part?.colorCoded);
-    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 設定每條長度／顏色代號</button>') +
+    const shown = Boolean(part?.length || part?.colorCoded || part?.basis);
+    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（每條長度、顏色代號、依人數）</button>') +
       '<div class="row-spec"' + (shown ? '' : ' hidden') + '><label>每條長度<span class="spec-input"><input name="length" type="number" min="1" max="100000" step="1" value="' +
       text(part?.length || '') + '" placeholder="不分條">' + text(measure) + '</span></label>' +
-      '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label></div>'
-      : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '');
+      '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>' + basisFields(part) + '</div>'
+      : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '') +
+        (part.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '');
     const drop = canEdit ? '<span class="row-tools">' + (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') + '</span>' : '';
     return '<tr data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(canEdit) + text(label(state.data.groups, id)) +
       ' <small class="muted">' + text(measure) + '</small>' + spec + drop + '</th>' + cells + '</tr>';
   }
   function choiceRows(part, canEdit) {
     const name = canEdit ? '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如提拉組合" aria-label="組合名稱">' : '<b>' + text(part.name) + '</b>';
-    const cells = canEdit ? levelInputs(part, '組數') : [1, 2, 3].map(level => '<td class="num">' + amt(part['q' + level]) + ' 組</td>').join('');
+    const cells = [1, 2, 3].map(level => '<td data-level="' + level + '">' + (canEdit ? '<input class="level-input" name="q' + level +
+      '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + '組數">'
+      : '<span class="num">' + amt(part['q' + level]) + ' 組</span>') + '<div class="level-detail">' + basisNote(part, level, '組') + '</div></td>').join('');
     const drop = canEdit ? (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') : '';
-    const head = '<tr class="choice-row" data-row data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(canEdit) + name +
+    const spec = canEdit ? (part?.basis ? '' : '<button type="button" class="link-button" data-spec-open>＋ 依人數配發</button>') +
+      '<div class="row-spec"' + (part?.basis ? '' : ' hidden') + '>' + basisFields(part) + '</div>' :
+      (part?.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '');
+    const head = '<tr class="choice-row" data-row data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(canEdit) + name + spec +
       '<span class="row-tools">' + tag('組合：每組擇一') + drop + '</span></th>' + cells + '</tr>';
     if (!part) return head;
     const options = optionsOf(part.id).map(opt => '<tr class="option-row" data-choice="' + text(part.id) + '" data-option="' + text(opt.id) + '"><th scope="row">↳ ' + text(opt.name) +
@@ -305,7 +335,7 @@
       '<button type="button" class="btn" data-add-choice>＋ 加入組合（擇一）</button></div>' : '';
     const open = !closedKits().includes(kit.id);
     return '<details class="panel kit-grid-card" data-kit="' + text(kit.id) + '"' + (open ? ' open' : '') + '><summary><h2>' + text(kit.name) + ' ' +
-      (kit.tag ? tag(kit.tag) : '') + (kit.active ? '' : tag('停用', true)) + '</h2><span class="muted">' + amt(parts.length) + ' 項內容</span></summary>' +
+      tagChips(kit.tag) + (kit.active ? '' : tag('停用', true)) + '</h2><span class="muted">' + amt(parts.length) + ' 項內容</span></summary>' +
       (canEdit ? '<div class="buttons kit-tools">' + action('改名稱', 'editKit', kit.id) + remove('deleteKit', kit.id) + '</div>' : '') +
       form('grid-' + kit.id, '<div class="table-wrap"><table class="grid-table"><thead><tr><th scope="col">配發內容</th><th scope="col">第一級</th><th scope="col">第二級</th><th scope="col">第三級</th>' +
         '</tr></thead><tbody>' + (rows || '<tr class="empty-row"><td colspan="4" class="muted">尚未加入內容，請用下方按鈕加入功能群組或組合。</td></tr>') +
@@ -408,17 +438,19 @@
       });
       // 修改條數、長度或顏色代號時，即時更新該列各級的明細。
       const refreshRow = row => {
-        if (!row.dataset.group) return;
+        if (!row?.matches('tr[data-row]')) return;
         const value = name => row.querySelector('[name="' + name + '"]');
-        const part = { length: Number(value('length').value) || '', colorCoded: value('colorCoded').checked };
+        const part = { basis: value('basis')?.value || '', perPeople: Number(value('perPeople')?.value) || 1 };
+        if (row.dataset.group) Object.assign(part, { length: Number(value('length').value) || '', colorCoded: value('colorCoded').checked });
+        row.querySelector('.per-people')?.toggleAttribute('hidden', !part.basis);
         [1, 2, 3].forEach(level => {
           part['q' + level] = Number(value('q' + level).value) || 0;
-          row.querySelector('td[data-level="' + level + '"] .level-detail').innerHTML = levelDetail(part, level, row.dataset.measure);
+          row.querySelector('td[data-level="' + level + '"] .level-detail').innerHTML = row.dataset.group ? levelDetail(part, level, row.dataset.measure) : basisNote(part, level, '組');
         });
       };
-      grid.addEventListener('change', event => { if (event.target.matches('[name="colorCoded"]')) refreshRow(event.target.closest('tr')); });
+      grid.addEventListener('change', event => { if (event.target.matches('[name="colorCoded"], [name="basis"]')) refreshRow(event.target.closest('tr')); });
       grid.addEventListener('input', event => {
-        if (event.target.closest('tr[data-group]')) refreshRow(event.target.closest('tr'));
+        if (event.target.closest('tr[data-row]')) refreshRow(event.target.closest('tr'));
         const row = event.target.closest('.choice-row');
         if (!row || !row.dataset.part || !event.target.matches('.level-input')) return;
         const level = event.target.name.slice(1);
@@ -439,6 +471,11 @@
             entry.length = length.value ? Number(length.value) : '';
             entry.colorCoded = row.querySelector('[name="colorCoded"]').checked;
           }
+          const basis = row.querySelector('[name="basis"]');
+          if (basis) {
+            entry.basis = basis.value;
+            entry.perPeople = basis.value ? Number(row.querySelector('[name="perPeople"]').value) || 1 : '';
+          }
           return entry;
         });
         return save('saveKitLayout', { kitId, parts }, '大清冊已儲存。');
@@ -450,28 +487,40 @@
     const data = state.data;
     const canEdit = isCataloger();
     const kit = state.kit;
-    const adder = canEdit ? panel(kit ? '修改「' + kit.name + '」' : '新增系統', form('kit-form', group(input('name', '系統名稱（例如繩索救援系統）', kit?.name, 'text', 'required maxlength="120"') +
-      tagField('標籤（選填）', kit?.tag)) +
+    const adder = canEdit ? panel(kit ? '修改「' + kit.name + '」' : '新增系統', form('kit-form', input('name', '系統名稱（例如繩索救援系統）', kit?.name, 'text', 'required maxlength="120"') +
+      tagField('標籤（選填，可複選）', kit?.tag) +
       enabled(kit?.active ?? true) + '<div class="buttons">' + btn(kit ? '儲存' : '新增系統', 'primary') + (kit ? action('取消', 'newKit', '') : '') + '</div>')) : '';
     const guide = help(canEdit ? '每套系統是一張大清冊：每一列是一項配發內容，第一、二、三級並排填數量，按「儲存大清冊」一次存好；點系統名稱可收合或展開。' +
-      '功能群組是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標 A、B、C…。' +
+      '功能群組是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標 A、B、C…；依人數配發的器材可選「依編制人數」或「依實際人數」，各級改填每 N 人配幾個。' +
       '「組合」是可互相替代的器材組合，填每級配幾組，再於下方建立選項，例如提拉組合可選電動上升器組或手動滑輪組。' :
       '各系統依等級配發的內容。組合的每一組可擇一選項，表格列出各級選用該選項時的實際數量；以長度計的器材列出條數與顏色代號。');
-    return stack(guide + adder + (data.kits.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">尚無系統。</p>')));
+    const shown = data.kits.filter(entry => tagMatch(entry.tag));
+    return stack(guide + tagFilterBar() + adder + (shown.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無系統。') + '</p>')));
   }
 
   const groupOf = item => state.data.groups.find(group => group.id === item.groupId);
   const groupTag = item => groupOf(item)?.tag || '';
   const equipmentActive = item => item.active && (!item.groupId || Boolean(groupOf(item)?.active));
-  const tagOptions = () => [...new Set([...state.data.groups, ...state.data.kits].map(entry => entry.tag).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-  // 標籤下拉選單：從已有標籤中選，或選「＋ 新增標籤…」後輸入新名稱。
+  // 標籤可複選，以「、」串接；篩選時符合任一已選標籤即顯示。
+  const tagList = value => String(value || '').split('、').map(item => item.trim()).filter(Boolean);
+  const tagChips = value => tagList(value).map(item => tag(item)).join(' ');
+  const tagOptions = () => [...new Set([...state.data.groups, ...state.data.kits].flatMap(entry => tagList(entry.tag)))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const tagMatch = value => !state.tagFilter.length || tagList(value).some(item => state.tagFilter.includes(item));
+  const targetTags = entry => entry.kitId ? kitOf(entry.kitId)?.tag : state.data.groups.find(group => group.id === entry.groupId)?.tag;
   function tagField(caption, value) {
-    const current = value || '';
-    return '<label>' + text(caption) + '<select name="tagChoice" data-tag-choice>' + option('（不設標籤）', '', current) +
-      tagOptions().map(entry => option(entry, entry, current)).join('') + option('＋ 新增標籤…', '__new__', '') + '</select></label>' +
-      '<label class="tag-new" hidden>輸入新標籤<input name="tagNew" maxlength="60" placeholder="例如繩索救援"></label>';
+    const chosen = tagList(value);
+    return '<fieldset class="tag-picker"><legend>' + text(caption) + '</legend><div class="tag-options">' +
+      tagOptions().map(entry => '<label class="tag-option"><input type="checkbox" name="tags" value="' + text(entry) + '"' + (chosen.includes(entry) ? ' checked' : '') + '>' + text(entry) + '</label>').join('') +
+      '</div><label>新增標籤（多個以「、」分隔）<input name="tagNew" maxlength="200" placeholder="例如繩索救援、高處救援"></label></fieldset>';
   }
-  const readTag = f => f.get('tagChoice') === '__new__' ? String(f.get('tagNew') || '').trim() : f.get('tagChoice') || '';
+  const readTags = f => [...new Set([...f.getAll('tags'), ...String(f.get('tagNew') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean)])];
+  function tagFilterBar() {
+    const tags = tagOptions();
+    if (!tags.length) return '';
+    return '<div class="tag-filter" role="group" aria-label="依標籤篩選"><span class="muted">依標籤篩選：</span>' +
+      tags.map(entry => '<button type="button" class="filter-chip" data-action="toggleTag" data-id="' + text(entry) + '" aria-pressed="' + state.tagFilter.includes(entry) + '">' + text(entry) + '</button>').join('') +
+      (state.tagFilter.length ? action('清除篩選', 'clearTags', '') : '') + '</div>';
+  }
 
   function groupBoard(groups, items) {
     const zone = (id, title, caption, members, idle) => '<section class="zone' + (idle ? ' idle' : '') + '" data-group="' + text(id) + '" data-name="' + text(title) + '">' +
@@ -481,7 +530,7 @@
         '<span>' + text(equipmentLabel(item)) + '</span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
     return '<div class="board" id="group-board">' +
       zone('', '未分組', '尚未歸入功能群組，不能加入採購。', items.filter(item => !item.groupId)) +
-      groups.map(entry => zone(entry.id, entry.name, [entry.tag ? tag(entry.tag) : '', text(entry.measure), entry.active ? '' : tag('停用', true)].filter(Boolean).join(' '),
+      groups.map(entry => zone(entry.id, entry.name, [tagChips(entry.tag), text(entry.measure), entry.active ? '' : tag('停用', true)].filter(Boolean).join(' '),
         items.filter(item => item.groupId === entry.id), !entry.active)).join('') + '</div>';
   }
 
@@ -489,11 +538,9 @@
     const data = state.data;
     const { type = 'Equipment', entry } = state.catalog || {};
     const canEdit = isCataloger();
-    const tags = tagOptions();
-    const filterTag = tags.includes(state.catalogTag) ? state.catalogTag : '';
-    const groupList = [...data.groups].filter(item => !filterTag || item.tag === filterTag)
+    const groupList = [...data.groups].filter(item => tagMatch(item.tag))
       .sort((a, b) => (a.tag || '\uffff').localeCompare(b.tag || '\uffff', 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
-    const itemList = data.equipment.filter(item => !filterTag || groupTag(item) === filterTag);
+    const itemList = data.equipment.filter(item => tagMatch(groupTag(item)));
     const groupField = '<label>功能群組<select name="groupId">' + option('未分組（之後再設定）', '', entry?.groupId || '') +
       activeOptions(data.groups, entry?.groupId).map(([value, title]) => option(title, value, entry?.groupId || '')).join('') + '</select></label>';
     const control = canEdit ? panel(entry ? '編輯' + catalogNames[type] : '新增清冊資料', form('catalog-form',
@@ -501,19 +548,19 @@
       (type === 'Equipment' ? groupField : '') +
       input('name', '名稱', entry?.name, 'text', 'required maxlength="120"') +
       (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') +
-        tagField('標籤（選填）', entry?.tag) : '') +
+        tagField('標籤（選填，可複選）', entry?.tag) : '') +
       (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
         input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
         whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000)) : '') +
       enabled(entry?.active ?? true) + '<div class="buttons">' + btn('儲存', 'primary') + action('新增資料', 'newCatalog', type) + '</div>')) : '';
     const equipment = panel('器材型號', table(['器材', '功能群組', '標籤', '參考單價', '狀態', ...(canEdit ? ['操作'] : [])], itemList.map(item =>
-      [text(equipmentLabel(item)), item.groupId ? text(label(data.groups, item.groupId)) : tag('未分組', true), groupTag(item) ? tag(groupTag(item)) : '—', money(item.price),
+      [text(equipmentLabel(item)), item.groupId ? text(label(data.groups, item.groupId)) : tag('未分組', true), groupTag(item) ? tagChips(groupTag(item)) : '—', money(item.price),
         equipmentActive(item) ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])])));
     const groups = panel('功能群組', table(['群組', '標籤', '計量單位', '狀態', ...(canEdit ? ['操作'] : [])], groupList.map(item =>
-      [text(item.name), item.tag ? tag(item.tag) : '—', text(item.measure), item.active ? tag('啟用') : tag('停用', true),
+      [text(item.name), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.active ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])])));
-    const filter = tags.length ? '<div class="filter">' + select('catalogTag', '依標籤篩選', [['', '全部標籤'], ...tags.map(value => [value, value])], filterTag) + '</div>' : '';
+    const filter = tagFilterBar();
     const board = canEdit ? panel('拖拉設定功能群組', stack(help('按住器材左側的 ⠿ 拖到功能群組，放開即儲存。也可以按「編輯」改功能群組。已加入採購選品的器材不能再換群組。') +
       groupBoard(groupList, itemList))) : '';
     return stack(filter + (canEdit ? grid(control + equipment) : equipment) + board + groups);
@@ -580,8 +627,8 @@
       '<div class="buttons">' + btn('儲存建議量', 'primary') + action('清除表單', 'resetRecommendation', '') + '</div>')) : '';
     const filter = isUnit() ? '' : select('recommendationUnit', '依消防單位篩選',
       [['', '全部單位'], ...data.units.map(unit => [unit.id, unit.name])], state.recommendationUnit);
-    const rows = data.recommendations.filter(entry => !state.recommendationUnit || entry.unitId === state.recommendationUnit);
-    const listing = panel('單位建議配發清單', stack(filter + recommendationTable(rows, canEdit)));
+    const rows = data.recommendations.filter(entry => (!state.recommendationUnit || entry.unitId === state.recommendationUnit) && tagMatch(targetTags(entry)));
+    const listing = panel('單位建議配發清單', stack(tagFilterBar() + filter + recommendationTable(rows, canEdit)));
     return control ? grid(control + listing) : listing;
   }
 
@@ -619,14 +666,15 @@
       '<div id="demand-exception" hidden>' + input('exceptionReason', '超量理由', entry?.exceptionReason, 'text', 'maxlength="500"') + '</div>' +
       input('note', '備註', entry?.note, 'text', 'maxlength="500"') + help('同年度、同單位、同項目會更新原填報。數量填 0 或等級選「不需要」可取消需求。') +
       '<div class="buttons">' + btn('儲存填報', 'primary') + action('清除表單', 'resetDemand', '') + '</div>')) : '';
-    const summary = !isUnit() ? panel('跨單位彙整', summaryTable(data.demandSummary)) : '';
-    return stack((control && summary ? grid(control + summary) : control + summary) + panel('需求明細', demandTable(data.demands, canEdit)));
+    const summary = !isUnit() ? panel('跨單位彙整', summaryTable(data.demandSummary.filter(entry => tagMatch(targetTags(entry))))) : '';
+    return stack(tagFilterBar() + (control && summary ? grid(control + summary) : control + summary) +
+      panel('需求明細', demandTable(data.demands.filter(entry => tagMatch(targetTags(entry))), canEdit)));
   }
 
   function planNeedsOf(planId) {
     const needs = {};
     for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
-      for (const [groupId, count] of Object.entries(kitNeeds(line.kitId, line.level, line.choices))) needs[groupId] = (needs[groupId] || 0) + count * line.quantity;
+      for (const [groupId, count] of Object.entries(kitNeeds(line.kitId, line.level, line.choices, line.unitId))) needs[groupId] = (needs[groupId] || 0) + count * line.quantity;
     }
     return needs;
   }
@@ -636,11 +684,12 @@
     const pieces = {};
     for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
       for (const part of partsOf(line.kitId).filter(item => item.groupId && item.length)) {
-        const count = (part['q' + line.level] || 0) * line.quantity;
+        const each = partCount(part, line.level, line.unitId);
+        const count = each * line.quantity;
         if (!count) continue;
         const slot = ((pieces[part.groupId] ||= {})[part.length] ||= { count: 0, codes: {} });
         slot.count += count;
-        if (part.colorCoded) for (let index = 0; index < (part['q' + line.level] || 0); index++) slot.codes[codeLetter(index)] = (slot.codes[codeLetter(index)] || 0) + line.quantity;
+        if (part.colorCoded) for (let index = 0; index < each; index++) slot.codes[codeLetter(index)] = (slot.codes[codeLetter(index)] || 0) + line.quantity;
       }
     }
     return pieces;
@@ -675,18 +724,22 @@
       const needs = planNeedsOf(plan.id);
       const kits = data.kits.filter(kit => kit.active);
       const draftKit = state.planKitDraft || {};
+      const unitChoice = '<label>單位（依人數配發的系統必填）<select name="unitId">' + option('不指定單位', '', draftKit.unitId || '') +
+        activeOptions(data.units, draftKit.unitId).map(([value, title]) => option(title, value, draftKit.unitId || '')).join('') + '</select></label>';
       const kitForm = editable && kits.length ? form('plan-kit-form', group(select('kitId', '系統', kits.map(kit => [kit.id, kit.name]), draftKit.kitId || '', '選擇系統') +
-        levelSelect('level', '等級', draftKit.level || 1, 1) + whole('quantity', '套數', draftKit.quantity || 1, 1, 100000)) +
+        levelSelect('level', '等級', draftKit.level || 1, 1) + unitChoice + whole('quantity', '套數', draftKit.quantity || 1, 1, 100000)) +
         '<div class="fields" id="plan-kit-choices">' + (draftKit.kitId ? choiceFields(draftKit.kitId, Number(draftKit.level || 1), draftKit.choices || '') : '') + '</div>' +
         help('同一個系統可混用不同等級或組合選項，各存一列；再次儲存相同組合會更新套數。') + '<div>' + btn('儲存系統套數', 'primary') + '</div>') : '';
-      const lineRows = lines.map(line => [text(kitOf(line.kitId)?.name || '—'), text(levelNames[line.level]), text(choiceLabel(line.choices) || '—'),
-        amt(line.quantity) + ' 套', ...(editable ? [remove('removePlanKit', line.id)] : [])]);
-      const combos = editable ? data.demandSummary.filter(entry => entry.kitId && entry.year === plan.year).flatMap(entry =>
-        Object.entries(entry.combos).map(([combo, count]) => {
+      const lineRows = lines.map(line => [text(kitOf(line.kitId)?.name || '—'), text(line.unitId ? label(data.units, line.unitId) : '不指定'), text(levelNames[line.level]),
+        text(choiceLabel(line.choices) || '—'), amt(line.quantity) + ' 套', ...(editable ? [remove('removePlanKit', line.id)] : [])]);
+      // 依當年度需求帶入：每個填報的單位各一列，依人數配發的內容會用各單位人數計算。
+      const combos = editable ? data.demandSummary.filter(entry => entry.kitId && entry.year === plan.year && entry.quantity > 0).map(entry => {
+        const spread = Object.entries(entry.combos).map(([combo, count]) => {
           const [level, ...rest] = combo.split('|');
-          return [text(kitOf(entry.kitId)?.name || '—'), text(comboLabel(Number(level), rest.join('|'))), amt(count) + ' 套',
-            action('帶入', 'useCombo', JSON.stringify({ kitId: entry.kitId, level: Number(level), choices: rest.join('|'), quantity: count }))];
-        })) : [];
+          return comboLabel(Number(level), rest.join('|')) + ' ×' + amt(count);
+        }).join('、');
+        return [text(kitOf(entry.kitId)?.name || '—'), amt(entry.quantity) + ' 個單位', text(spread), action('依需求全部帶入', 'importKit', entry.kitId)];
+      }) : [];
       const pieces = planPieces(plan.id);
       const needRows = Object.entries(needs).map(([groupId, need]) => {
         const picked = items.find(item => item.groupId === groupId);
@@ -699,8 +752,8 @@
           short ? '<span class="need-short">' + (picked ? '數量不足' : '尚未選品') + '</span>' : tag('足夠'),
           ...(editable ? [short ? action('帶入選品', 'fillNeed', groupId) : ''] : [])];
       });
-      const setPanel = lines.length || kitForm ? panel('系統與套數', stack(table(['系統', '等級', '組合選項', '套數', ...(editable ? ['操作'] : [])], lineRows, '尚未加入系統。') +
-        (combos.length ? '<h3>' + plan.year + ' 年度需求</h3>' + table(['系統', '等級與組合', '單位數', '操作'], combos) : '') +
+      const setPanel = lines.length || kitForm ? panel('系統與套數', stack(table(['系統', '單位', '等級', '組合選項', '套數', ...(editable ? ['操作'] : [])], lineRows, '尚未加入系統。') +
+        (combos.length ? '<h3>' + plan.year + ' 年度需求</h3>' + table(['系統', '填報單位', '等級與組合分布', '操作'], combos) : '') +
         (needRows.length ? '<h3>系統需要的器材</h3>' + table(['功能群組', '需要數量', '目前選品', '狀態', ...(editable ? ['操作'] : [])], needRows) +
           help('各功能群組仍在下方「選品與數量」選定一個廠牌型號；確認採購前，選品數量必須達到系統需要的數量。') : '') + kitForm)) : '';
       const available = items.filter(item => item.quantity > countIssued(item.id));
@@ -764,9 +817,13 @@
         '<div class="buttons">' + action('編輯', 'editUser', user.email) +
         (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])));
     const unit = state.unit;
+    const people = (name, caption, value) => input(name, caption, value ?? '', 'number', 'min="0" max="100000" step="1" placeholder="未填"');
     const units = panel('消防單位', form('unit-form', input('name', '單位名稱', unit?.name, 'text', 'required maxlength="120"') +
+      group(people('staffQuota', '編制人數', unit?.staffQuota) + people('staffActual', '實際人數', unit?.staffActual)) +
+      help('系統分級中「依人數配發」的內容，會依這裡的編制或實際人數計算。') +
       enabled(unit?.active ?? true) + '<div class="buttons">' + btn('儲存單位', 'primary') + action('新增單位', 'newUnit', '') + '</div>') +
-      table(['單位', '狀態', '操作'], data.units.map(entry => [text(entry.name), entry.active ? tag('啟用') : tag('停用', true),
+      table(['單位', '編制人數', '實際人數', '狀態', '操作'], data.units.map(entry => [text(entry.name),
+        entry.staffQuota === '' ? '—' : amt(entry.staffQuota), entry.staffActual === '' ? '—' : amt(entry.staffActual), entry.active ? tag('啟用') : tag('停用', true),
         actions(action('編輯', 'editUnit', entry.id), remove('deleteUnit', entry.id))])));
     const backup = panel('備份與搬遷', stack(help('備份包含試算表紀錄及 PDF 檔案。請將備份保存在有存取管控的位置。') +
       '<div>' + action('下載備份 JSON', 'exportBackup', '', 'primary') + '</div>' + form('backup-form',
@@ -847,16 +904,9 @@
 
   function bindScreen() {
     bindBoard();
-    $('[name="catalogTag"]')?.addEventListener('change', event => { state.catalogTag = event.target.value; render(); });
-    bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tag: readTag(f), active: f.has('active') },
+    bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tags: readTags(f), active: f.has('active') },
       '系統已儲存。', () => { state.kit = null; }));
     bindKitGrids();
-    document.querySelectorAll('[data-tag-choice]').forEach(choice => choice.addEventListener('change', () => {
-      const fresh = choice.closest('label').nextElementSibling;
-      fresh.hidden = choice.value !== '__new__';
-      fresh.querySelector('input').required = !fresh.hidden;
-      if (!fresh.hidden) fresh.querySelector('input').focus();
-    }));
     $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
@@ -872,7 +922,7 @@
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tag: readTag(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
+      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tags: readTags(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')) },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });
@@ -965,7 +1015,7 @@
     bind('plan-kit-form', (f, element) => {
       const plan = selectedPlan();
       return save('savePlanKit', { planId: plan.id, version: plan.version, kitId: f.get('kitId'), level: Number(f.get('level')),
-        choices: readChoices(element), quantity: Number(f.get('quantity')) }, '系統套數已儲存。', () => { state.planKitDraft = null; });
+        choices: readChoices(element), unitId: f.get('unitId') || '', quantity: Number(f.get('quantity')) }, '系統套數已儲存。', () => { state.planKitDraft = null; });
     });
     bind('allocate-form', (f, element) => {
       const payload = { planItemId: f.get('planItemId'), unitId: f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date') };
@@ -991,7 +1041,9 @@
     }
     bind('user-form', f => save('saveUser', { email: f.get('email'), role: f.get('role'), active: f.has('active'), unitId: f.get('unitId') },
       '帳號已儲存。', () => { state.user = null; }));
-    bind('unit-form', f => save('saveCatalog', { table: 'Units', id: state.unit?.id, name: f.get('name'), active: f.has('active') },
+    const count = value => value === '' || value === null ? '' : Number(value);
+    bind('unit-form', f => save('saveCatalog', { table: 'Units', id: state.unit?.id, name: f.get('name'), active: f.has('active'),
+      staffQuota: count(f.get('staffQuota')), staffActual: count(f.get('staffActual')) },
       '消防單位已儲存。', () => { state.unit = null; }));
     bind('backup-form', async f => {
       const file = f.get('file');
@@ -1054,11 +1106,9 @@
       const plan = selectedPlan();
       return save('savePlanKit', { planId: plan.id, version: plan.version, lineId: id }, '系統已從採購案移除。');
     },
-    useCombo: value => {
-      state.planKitDraft = JSON.parse(value);
-      render();
-      $('#plan-kit-form [name="quantity"]')?.focus();
-      notify('已帶入需求的系統、等級與組合，確認套數後按「儲存系統套數」。');
+    importKit: id => {
+      const plan = selectedPlan();
+      return save('importPlanKits', { planId: plan.id, version: plan.version, kitId: id }, '已依需求帶入各單位的系統。');
     },
     fillNeed: groupId => {
       const plan = selectedPlan();
@@ -1104,6 +1154,11 @@
     },
     editUser: id => { state.user = state.data.users.find(entry => entry.email === id); render(); $('#user-form select')?.focus(); },
     newUser: () => { state.user = null; render(); },
+    toggleTag: value => {
+      state.tagFilter = state.tagFilter.includes(value) ? state.tagFilter.filter(item => item !== value) : [...state.tagFilter, value];
+      render();
+    },
+    clearTags: () => { state.tagFilter = []; render(); },
     loginResend: async () => {
       await call('loginSend', { email: loginEmail });
       notify('若此信箱在名單上，驗證碼已重新寄出。');
