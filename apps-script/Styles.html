@@ -105,6 +105,11 @@ legend { color: #314644; font-size: .85rem; padding-inline: .3rem; }
 .parts { display: grid; gap: .5rem; margin-bottom: .5rem; }
 .part-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; gap: .5rem; align-items: end; }
 .need-short { color: #97362d; font-weight: 650; }
+.kit-card { border: 1px solid var(--border); border-radius: 10px; padding: .7rem; display: grid; gap: .5rem; }
+.option-line { margin-top: .35rem; padding-left: .6rem; border-left: 3px solid #cddbd8; font-size: .86rem; color: #314644; }
+.option-line .btn { margin-left: .25rem; }
+.kit-card td:first-child { min-width: 220px; }
+.kit-card td:not(:first-child) { white-space: nowrap; }
 @media (max-width: 950px) { .grid { grid-template-columns: 1fr; } }
 @media (max-width: 690px) {
   .layout { display: block; }
