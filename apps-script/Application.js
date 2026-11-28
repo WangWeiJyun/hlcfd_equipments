@@ -8,6 +8,7 @@ function createFEMApp_() {
     moveEquipment: FEM.catalogers,
     saveKit: FEM.catalogers,
     saveKitPart: FEM.catalogers,
+    saveKitLayout: FEM.catalogers,
     saveKitOption: FEM.catalogers,
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
@@ -30,7 +31,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
