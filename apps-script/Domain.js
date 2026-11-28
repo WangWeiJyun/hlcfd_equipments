@@ -5,7 +5,7 @@ const FEM = (() => {
     Groups: ['id', 'name', 'measure', 'active', 'tag'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active'],
     Kits: ['id', 'name', 'active', 'tag'],
-    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3'],
+    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded'],
     KitOptions: ['id', 'partId', 'name', 'active'],
     KitOptionItems: ['optionId', 'groupId', 'quantity'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Groups: ['tag'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'] };
+  const addedColumns = { Groups: ['tag'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'], KitParts: ['length', 'colorCoded'] };
   // 架構版 1 之後新增的資料表；舊試算表缺少時視為空表，第一次寫入時建立工作表。
   const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits'];
   const levels = [1, 2, 3];
@@ -144,22 +144,22 @@ const FEM = (() => {
 
   // 只刪除沒有被其他資料使用的清冊列；已有紀錄的資料請停用，以保留歷史。
   function deleteCatalog(data, context, input) {
-    const fields = { Units: '單位', Groups: '功能群組', Equipment: '器材', Kits: '系統', KitParts: '系統內容', KitOptions: '方案選項' };
+    const fields = { Units: '單位', Groups: '功能群組', Equipment: '器材', Kits: '系統', KitParts: '系統內容', KitOptions: '組合選項' };
     const table = input.table;
     ensure(Object.prototype.hasOwnProperty.call(fields, table), '清冊資料類型有誤。');
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const entry = row(data[table], input.id, fields[table]);
     const references = {
       Units: [['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId']],
-      Groups: [['器材型號', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['方案選項', data.KitOptionItems, 'groupId'],
+      Groups: [['器材型號', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['組合選項', data.KitOptionItems, 'groupId'],
         ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId']],
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
       Kits: [['系統內容', data.KitParts, 'kitId'], ['建議配發量', data.Recommendations, 'kitId'], ['需求填報', data.Demands, 'kitId'], ['採購案', data.PlanKits, 'kitId']],
-      KitParts: [['方案選項', data.KitOptions, 'partId']],
+      KitParts: [['組合選項', data.KitOptions, 'partId']],
       KitOptions: []
     }[table];
     const used = references.filter(([, rows, column]) => rows.some(item => item[column] === entry.id)).map(([name]) => name);
-    // 需求與採購案以 choices 記錄「方案→選項」，被選用的方案或選項不可刪除。
+    // 需求與採購案以 choices 記錄「組合→選項」，被選用的組合或選項不可刪除。
     if (table === 'KitParts' || table === 'KitOptions') {
       const picked = rows => rows.some(item => Object.entries(choiceMap(item.choices)).some(pair => pair.includes(entry.id)));
       if (picked(data.Demands)) used.push('需求填報');
@@ -172,8 +172,8 @@ const FEM = (() => {
     return { id: entry.id };
   }
 
-  // 系統（例如繩索救援系統）分三級，每級列出固定的功能群組數量，以及「方案」（擇一的器材組合，例如提拉方案）的組數。
-  // 方案底下的選項各自列出每組需要的功能群組數量，例如選項一為電動上升器＋電鑽，選項二為滑輪＋咬繩器＋萬向滑輪。
+  // 系統（例如繩索救援系統）分三級，每級列出固定的功能群組數量，以及「組合」（擇一的器材組合，例如提拉組合）的組數。
+  // 組合底下的選項各自列出每組需要的功能群組數量，例如選項一為電動上升器＋電鑽，選項二為滑輪＋咬繩器＋萬向滑輪。
   function saveKit(data, context, input) {
     const old = input.id ? row(data.Kits, input.id, '系統') : null;
     const entry = { id: old ? old.id : context.id(), name: label(input.name, '系統名稱'), active: active(input.active),
@@ -189,13 +189,18 @@ const FEM = (() => {
     ensure(!old || !kitId || old.kitId === kitId, '系統內容不屬於這個系統，請重新載入。');
     const kit = row(data.Kits, old ? old.kitId : kitId || input.kitId, '系統');
     const choice = old ? !old.groupId : !input.groupId;
-    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '' };
+    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false };
     if (choice) {
-      entry.name = label(input.name ?? old?.name, '方案名稱');
-      ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && !item.groupId && item.name === entry.name), '這個系統已有相同名稱的方案。');
+      entry.name = label(input.name ?? old?.name, '組合名稱');
+      ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && !item.groupId && item.name === entry.name), '這個系統已有相同名稱的組合。');
     } else {
       entry.groupId = row(data.Groups, input.groupId || old?.groupId, '功能群組').id;
-      ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && item.groupId === entry.groupId), '這個系統已有此功能群組，請直接調整各級數量。');
+      // 以長度計量的器材（例如主繩以公尺採購）可設每條長度：各級數量改填條數，需要量換算為條數×長度，條數資訊保留給廠商與分隊。
+      const length = input.length ?? old?.length ?? '';
+      entry.length = length === '' || length === null || length === 0 ? '' : integer(length, '每條長度', 1, 100000);
+      entry.colorCoded = (input.colorCoded ?? old?.colorCoded) === true;
+      ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && item.groupId === entry.groupId && (item.length || '') === entry.length),
+        entry.length ? '這個系統已有相同長度的此功能群組，請直接調整各級條數。' : '這個系統已有此功能群組，請直接調整各級數量。');
     }
     for (const level of levels) entry['q' + level] = integer(input['q' + level], '第' + level + '級數量', 0, 10000);
     ensure(levels.some(level => entry['q' + level] > 0), '「' + (entry.name || data.Groups.find(group => group.id === entry.groupId)?.name) + '」請至少為一個等級設定數量。');
@@ -219,11 +224,11 @@ const FEM = (() => {
   }
 
   function saveKitOption(data, context, input) {
-    const old = input.id ? row(data.KitOptions, input.id, '方案選項') : null;
-    const part = row(data.KitParts, old ? old.partId : input.partId, '方案');
-    ensure(!part.groupId, '只有方案可以加入選項。');
+    const old = input.id ? row(data.KitOptions, input.id, '組合選項') : null;
+    const part = row(data.KitParts, old ? old.partId : input.partId, '組合');
+    ensure(!part.groupId, '只有組合可以加入選項。');
     const entry = { id: old ? old.id : context.id(), partId: part.id, name: label(input.name, '選項名稱'), active: active(input.active) };
-    ensure(!data.KitOptions.some(item => item.id !== entry.id && item.partId === part.id && item.name === entry.name), '這個方案已有相同名稱的選項。');
+    ensure(!data.KitOptions.some(item => item.id !== entry.id && item.partId === part.id && item.name === entry.name), '這個組合已有相同名稱的選項。');
     ensure(Array.isArray(input.items) && input.items.length >= 1 && input.items.length <= 30, '每個選項須包含 1 至 30 項器材。');
     const items = input.items.map(item => {
       const group = row(data.Groups, item?.groupId, '功能群組');
@@ -245,7 +250,7 @@ const FEM = (() => {
     } catch { return {}; }
   }
 
-  // 依等級整理需要選擇的方案，回傳固定順序的 JSON，例如 {"提拉方案ID":"選項二ID"}；該級數量為 0 的方案不需選擇。
+  // 依等級整理需要選擇的組合，回傳固定順序的 JSON，例如 {"提拉組合ID":"選項二ID"}；該級數量為 0 的組合不需選擇。
   function resolveChoices(data, kitId, level, input) {
     const given = input && typeof input === 'object' && !Array.isArray(input) ? input : choiceMap(input);
     const result = {};
@@ -263,7 +268,7 @@ const FEM = (() => {
     const add = (groupId, quantity) => { if (quantity) needs[groupId] = (needs[groupId] || 0) + quantity; };
     for (const part of data.KitParts.filter(item => item.kitId === kitId)) {
       const count = part['q' + level] || 0;
-      if (part.groupId) add(part.groupId, count);
+      if (part.groupId) add(part.groupId, count * (part.length || 1));
       else for (const item of data.KitOptionItems.filter(entry => entry.optionId === picked[part.id])) add(item.groupId, count * item.quantity);
     }
     return needs;
@@ -332,7 +337,7 @@ const FEM = (() => {
     const unit = row(data.Units, context.user.role === 'UNIT' ? context.user.unitId : input.unitId, '填報單位');
     const goal = target(data, input);
     ensure(unit.active && goal.active, '單位及填報項目必須為啟用狀態。');
-    // 系統以等級填報（0 為取消），並為該級有數量的方案選擇選項；採購承辦人可改選選項。
+    // 系統以等級填報（0 為取消），並為該級有數量的組合選擇選項；採購承辦人可改選選項。
     const period = year(input.year);
     const quantity = goal.kitId ? integer(input.quantity, '申請等級', 0, 3) : integer(input.quantity, '需求數量', 0, 100000);
     const choices = goal.kitId ? (quantity ? resolveChoices(data, goal.kitId, quantity, input.choices) : '{}') : '';
@@ -423,7 +428,7 @@ const FEM = (() => {
     return plan;
   }
 
-  // 採購案以「系統＋等級＋方案選項」為一列並填套數，同一系統可混用不同等級或選項；系統只決定各功能群組需要量，廠牌型號仍由選品決定。
+  // 採購案以「系統＋等級＋組合選項」為一列並填套數，同一系統可混用不同等級或選項；系統只決定各功能群組需要量，廠牌型號仍由選品決定。
   function savePlanKit(data, context, input) {
     const plan = draft(data, input);
     if (input.lineId) {
