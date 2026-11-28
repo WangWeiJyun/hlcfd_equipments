@@ -285,6 +285,15 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .spec-input input { width: 90px; min-height: 32px; padding: .2rem .4rem; }
 .level-detail { margin-top: .25rem; }
 .piece-note { display: block; color: #435957; font-size: .78rem; font-weight: 400; white-space: normal; }
+/* 已有數量：項目、標準、已有、需補四欄。 */
+.owned-picker { display: grid; gap: .4rem; }
+.owned-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto 6rem auto; gap: .35rem .7rem; align-items: center; }
+.owned-head { color: var(--muted); font-size: .76rem; font-weight: 650; }
+.owned-name { font-weight: 600; font-size: .9rem; }
+.owned-name small { display: block; font-weight: 400; }
+.owned-standard { white-space: nowrap; color: var(--muted); font-size: .88rem; }
+.owned-grid input { min-height: 36px; text-align: right; }
+.owned-need { white-space: nowrap; color: var(--accent); }
 .option-editor { border-top: 1px solid var(--border); margin-top: .8rem; padding-top: .8rem; display: grid; gap: .6rem; }
 .group-table td:first-child { min-width: 7em; }
 

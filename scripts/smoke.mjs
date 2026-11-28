@@ -220,8 +220,14 @@ try {
   assert.equal(await page.locator('#demand-kit').isHidden(), true);
   await demand.locator('[name="level"]').selectOption('3');
   await demand.locator('[name="choice"]').selectOption({ index: 1 });
+  // 系統等級是標準：已有 1 組提拉組合，只需補 1 組。
+  const ownedChoice = demand.getByLabel('提拉組合已有數量');
+  assert.equal(await ownedChoice.getAttribute('max'), '2');
+  await ownedChoice.fill('1');
+  assert.equal(await demand.locator('.owned-need').last().textContent(), '1 組');
   await demand.getByRole('button', { name: '儲存填報' }).click();
   await status('需求已儲存。');
+  await page.getByText('已有：提拉組合 1').waitFor();
   await page.getByRole('cell', { name: '提拉組合：選項二', exact: true }).waitFor();
   // 有耗材的功能群組可只填耗材補充，不受建議配發量限制。
   await demand.locator('[name="target"]').selectOption({ label: '模擬封箱膠帶' });
@@ -353,7 +359,9 @@ try {
   await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();
   const pulleyNeed = page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).filter({ hasText: '尚未選品' });
   await pulleyNeed.getByRole('button', { name: '帶入選品' }).click();
-  assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '4');
+  // 第三級標準 2 組提拉組合，分隊已有 1 組，只需補 1 組：滑輪 2 個（原本 4 個）。
+  assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '2');
+  await page.getByText('扣除已有：提拉組合 1').waitFor();
   await page.locator('#item-form').getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   await page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).getByText('足夠').waitFor();
@@ -366,7 +374,7 @@ try {
   await status('選品已儲存。');
   await page.getByRole('row').filter({ hasText: '繩索救援繩' }).getByText(/紅 1、藍 1、第 3 色 1、第 4 色 1）［型號只設定 2 種顏色］/).waitFor();
   await page.locator('.title-row').getByRole('button', { name: '確認採購' }).click();
-  await page.getByRole('status').getByText(/系統需要「繩索救援鉤環」4 個/).waitFor();
+  await page.getByRole('status').getByText(/系統需要「繩索救援鉤環」2 個/).waitFor();
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
   const phone = await mobile.newPage();
   phone.on('pageerror', error => errors.push(error.message));

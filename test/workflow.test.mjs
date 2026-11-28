@@ -255,6 +255,33 @@ test('以長度計量的器材可設每條長度與顏色代號，採購需要�
   assert.equal(target.act('dashboard').kitParts.find(part => part.length === 50).colorCoded, true);
 });
 
+test('系統等級是配發標準；分隊填已有數量後只申請需補的數量，採購依需補計算', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: 'group-rope', length: 50, q1: 4, q2: 4, q3: 6 },
+    { groupId: 'group-carabiner', q1: 6, q2: 8, q3: 12 }] }, role.INSTRUCTOR);
+  const [rope, carabiner] = act('dashboard').kitParts.filter(part => part.kitId === kit.id);
+  // 一級標準主繩 4 條，已有 2 條只需補 2 條（100 公尺）；鉤環已有 0。
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 5 } }, role.UNIT), /不可超過該級標準/);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { other: 1 } }, role.UNIT), /系統內容有誤/);
+  const demand = act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 2, [carabiner.id]: 0 } }, role.UNIT);
+  assert.equal(demand.owned, JSON.stringify({ [rope.id]: 2 }));
+  let plan = act('savePlan', { year, name: '模擬補足採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id });
+  const line = act('dashboard').planKits.find(entry => entry.planId === plan.id);
+  assert.equal(line.owned, demand.owned);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-carabiner', quantity: 6, unitPrice: 100 });
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-rope-a', quantity: 99, unitPrice: 100 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /繩索救援繩」100 條，目前選品 99 條/);
+  assert.match(act('exportPlan', { planId: plan.id }), /已有：繩索救援繩 2/);
+  // 全部已有時需補為 0；備份還原保留已有數量。
+  act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 4, [carabiner.id]: 6 } }, role.UNIT);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').demands.find(entry => entry.kitId === kit.id).owned, JSON.stringify({ [rope.id]: 4, [carabiner.id]: 6 }));
+});
+
 test('標籤可複選；系統內容可依編制或實際人數配發，採購依各單位人數計算並可依需求帶入', () => {
   const { act } = fresh();
   const group = act('saveCatalog', { table: 'Groups', name: '模擬吊帶', measure: '條', active: true, tags: ['繩索救援', '高處救援', '繩索救援'] }, role.INSTRUCTOR);

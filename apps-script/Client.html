@@ -335,11 +335,18 @@
     return Math.ceil(count * people / (part.perPeople || 1));
   }
   const kitHasBasis = kitId => partsOf(kitId).some(part => part.basis);
-  function kitNeeds(kitId, level, choices, unitId) {
+  // 系統等級是配發標準；已有數量以 {"系統內容ID":數量} 記錄，需補＝標準－已有，最少 0。
+  const ownedOf = (owned, part) => Number(choiceMap(owned)[part.id]) || 0;
+  const partName = part => part.groupId ? label(state.data.groups, part.groupId) : part.name;
+  const ownedLabel = owned => Object.entries(choiceMap(owned)).map(([partId, count]) => {
+    const part = partOf(partId);
+    return (part ? partName(part) : '—') + ' ' + amt(count);
+  }).join('、');
+  function kitNeeds(kitId, level, choices, unitId, owned = '') {
     const picked = choiceMap(choices);
     const needs = {};
     for (const part of partsOf(kitId)) {
-      const count = partCount(part, level, unitId);
+      const count = Math.max(0, partCount(part, level, unitId) - ownedOf(owned, part));
       const add = (groupId, quantity) => { if (quantity) needs[groupId] = (needs[groupId] || 0) + quantity; };
       if (part.groupId) add(part.groupId, count * (part.length || 1));
       else state.data.kitOptionItems.filter(item => item.optionId === picked[part.id]).forEach(item => add(item.groupId, count * item.quantity));
@@ -364,6 +371,21 @@
       optionsOf(part.id).filter(entry => entry.active || entry.id === picked[part.id]).map(entry => option(entry.name + '：' + optionParts(entry.id), entry.id, picked[part.id] || '')).join('') +
       '</select></label>').join('');
   }
+  // 已有數量：列出該級每項內容的標準數量，填已有後即時顯示需補。
+  function ownedFields(kitId, level, unitId, owned) {
+    const rows = partsOf(kitId).map(part => ({ part, standard: partCount(part, level, unitId) })).filter(entry => entry.standard > 0);
+    if (!rows.length) return '';
+    const unitOf = part => part.groupId ? (part.length ? '條' : state.data.groups.find(group => group.id === part.groupId)?.measure || '') : '組';
+    return '<fieldset class="owned-picker"><legend>已有數量（需補＝標準－已有）</legend><div class="owned-grid"><span class="owned-head">項目</span><span class="owned-head">標準</span>' +
+      '<span class="owned-head">已有</span><span class="owned-head">需補</span>' + rows.map(({ part, standard }) => {
+        const have = Math.min(standard, ownedOf(owned, part));
+        return '<span class="owned-name">' + text(partName(part)) + (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(state.data.groups.find(group => group.id === part.groupId)?.measure || '') + '</small>' : '') + '</span>' +
+          '<span class="owned-standard">' + amt(standard) + ' ' + text(unitOf(part)) + '</span>' +
+          '<input name="owned" type="number" min="0" max="' + standard + '" step="1" value="' + have + '" data-part="' + text(part.id) + '" data-standard="' + standard + '" aria-label="' + text(partName(part)) + '已有數量">' +
+          '<b class="owned-need" data-need="' + text(part.id) + '">' + amt(standard - have) + ' ' + text(unitOf(part)) + '</b>';
+      }).join('') + '</div></fieldset>';
+  }
+  const readOwned = scope => Object.fromEntries([...scope.querySelectorAll('[name="owned"]')].map(field => [field.dataset.part, Number(field.value) || 0]));
   const readChoices = scope => Object.fromEntries([...scope.querySelectorAll('[name="choice"]')].map(field => [field.dataset.part, field.value]));
 
   function itemRow(groupId = '', quantity = 1) {
@@ -890,7 +912,7 @@
     const data = state.data;
     return table(['年度', ...(!isUnit() ? ['單位'] : []), '項目', '數量或等級', '組合選項', '填報時建議', '超量理由', '備註', ...(editable ? ['操作'] : [])],
       [...rows].sort((a, b) => b.year - a.year).map(entry => [text(entry.year), ...(!isUnit() ? [text(label(data.units, entry.unitId))] : []),
-        text(targetName(entry)) + scopeTag(entry), text(targetAmount(entry, entry.quantity)), text(choiceLabel(entry.choices) || '—'),
+        text(targetName(entry)) + scopeTag(entry), text(targetAmount(entry, entry.quantity)) + (entry.owned ? '<small class="item-spec">已有：' + text(ownedLabel(entry.owned)) + '</small>' : ''), text(choiceLabel(entry.choices) || '—'),
         entry.recommendedQuantity === '' ? '—' : text(targetAmount(entry, entry.recommendedQuantity)),
         entry.exceptionReason ? tag(entry.kitId ? '高於建議' : '超量', 'warn') + ' ' + text(entry.exceptionReason) : '—', entry.note ? text(entry.note) : '—', ...(editable ? [action('編輯', 'editDemand', entry.id)] : [])]));
   }
@@ -916,6 +938,7 @@
       '<div id="demand-level" hidden>' + levelSelect('level', '申請等級', entry?.kitId ? entry.quantity : 1, 0) + '</div>') +
       '<div id="demand-kit" hidden><div class="fields" id="demand-choices"></div>' +
       help(isUnit() ? '每個組合請擇一；採購承辦人可能依採購需要改用其他選項。' : '可改選其他組合選項，分隊會在需求明細看到更新。') + '</div>' +
+      '<div id="demand-owned" hidden></div>' +
       '<div class="buttons"><p id="demand-guidance" class="help" aria-live="polite"></p>' +
       '<button class="btn small" type="button" id="use-recommendation" hidden>帶入建議</button></div>' +
       '<div id="demand-exception" hidden>' + input('exceptionReason', '超量理由', entry?.exceptionReason, 'text', 'maxlength="500"') + '</div>' +
@@ -929,7 +952,7 @@
   function planNeedsOf(planId) {
     const needs = {};
     for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
-      for (const [groupId, count] of Object.entries(kitNeeds(line.kitId, line.level, line.choices, line.unitId))) needs[groupId] = (needs[groupId] || 0) + count * line.quantity;
+      for (const [groupId, count] of Object.entries(kitNeeds(line.kitId, line.level, line.choices, line.unitId, line.owned))) needs[groupId] = (needs[groupId] || 0) + count * line.quantity;
     }
     return needs;
   }
@@ -939,12 +962,14 @@
     const pieces = {};
     for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
       for (const part of partsOf(line.kitId).filter(item => item.groupId && item.length)) {
+        // 已有的條數視為前幾色，需補的條數從下一色開始。
         const each = partCount(part, line.level, line.unitId);
-        const count = each * line.quantity;
+        const have = Math.min(each, ownedOf(line.owned, part));
+        const count = (each - have) * line.quantity;
         if (!count) continue;
         const slot = ((pieces[part.groupId] ||= {})[part.length] ||= { count: 0, codes: {} });
         slot.count += count;
-        if (part.colorCoded) for (let index = 0; index < each; index++) slot.codes[index] = (slot.codes[index] || 0) + line.quantity;
+        if (part.colorCoded) for (let index = have; index < each; index++) slot.codes[index] = (slot.codes[index] || 0) + line.quantity;
       }
     }
     return pieces;
@@ -988,7 +1013,7 @@
         levelSelect('level', '等級', draftKit.level || 1, 1) + unitChoice + whole('quantity', '套數', draftKit.quantity || 1, 1, 100000)) +
         '<div class="fields" id="plan-kit-choices">' + (draftKit.kitId ? choiceFields(draftKit.kitId, Number(draftKit.level || 1), draftKit.choices || '') : '') + '</div>' +
         help('同一個系統可混用不同等級或組合選項，各存一列；再次儲存相同組合會更新套數。') + '<div>' + btn('儲存系統套數', 'primary') + '</div>') : '';
-      const lineRows = lines.map(line => [text(kitOf(line.kitId)?.name || '—'), text(line.unitId ? label(data.units, line.unitId) : '不指定'), text(levelNames[line.level]),
+      const lineRows = lines.map(line => [text(kitOf(line.kitId)?.name || '—'), text(line.unitId ? label(data.units, line.unitId) : '不指定'), text(levelNames[line.level]) + (line.owned ? '<small class="item-spec">扣除已有：' + text(ownedLabel(line.owned)) + '</small>' : ''),
         text(choiceLabel(line.choices) || '—'), amt(line.quantity) + ' 套', ...(editable ? [remove('removePlanKit', line.id)] : [])]);
       // 依當年度需求帶入：每個填報的單位各一列，依人數配發的內容會用各單位人數計算。
       const combos = editable ? data.demandSummary.filter(entry => entry.kitId && entry.year === plan.year && entry.quantity > 0).map(entry => {
@@ -1267,6 +1292,7 @@
       const reason = demandForm.elements.namedItem('exceptionReason');
       let kept = state.demand?.choices || '';
       let keptScope = state.demand?.scope || '';
+      let keptOwned = state.demand?.owned || '';
       const scopeNow = () => demandForm.elements.namedItem('scope')?.value || '';
       // 建議量以全套計；只買耗材或主件時不比對建議量。
       const recommendation = () => scopeNow() ? null : state.data.recommendations.find(entry =>
@@ -1281,6 +1307,10 @@
         const current = $('#demand-choices').querySelector('[name="choice"]') ? JSON.stringify(readChoices($('#demand-choices'))) : kept;
         $('#demand-choices').innerHTML = isKit ? choiceFields(kitId, Number(level.value), current) : '';
         $('#demand-kit').hidden = !isKit || !$('#demand-choices').innerHTML;
+        const ownedNow = $('#demand-owned').querySelector('[name="owned"]') ? JSON.stringify(readOwned($('#demand-owned'))) : keptOwned;
+        const unitNow = isUnit() ? state.data.user.unitId : unit?.value;
+        $('#demand-owned').innerHTML = isKit && Number(level.value) > 0 ? ownedFields(kitId, Number(level.value), unitNow, ownedNow) : '';
+        $('#demand-owned').hidden = !$('#demand-owned').innerHTML;
         const entry = recommendation();
         const selected = Boolean(goal.value && (isUnit() || unit.value));
         $('#demand-guidance').textContent = !selected ? '' : scopeNow() ? scopeLabel(groupId, scopeNow()) + '，不受建議配發量限制。' :
@@ -1292,7 +1322,15 @@
         reason.required = exceeds;
       };
       unit?.addEventListener('change', update);
-      goal.addEventListener('change', () => { kept = ''; keptScope = ''; $('#demand-choices').innerHTML = ''; $('#demand-scope').innerHTML = ''; update(); });
+      goal.addEventListener('change', () => { kept = ''; keptScope = ''; keptOwned = ''; $('#demand-choices').innerHTML = ''; $('#demand-scope').innerHTML = ''; $('#demand-owned').innerHTML = ''; update(); });
+      $('#demand-owned').addEventListener('input', event => {
+        const field = event.target.closest('[name="owned"]');
+        if (!field) return;
+        const standard = Number(field.dataset.standard);
+        const have = Math.min(standard, Math.max(0, Number(field.value) || 0));
+        const need = $('#demand-owned').querySelector('[data-need="' + CSS.escape(field.dataset.part) + '"]');
+        need.textContent = amt(standard - have) + need.textContent.replace(/^[\d,]+/, '');
+      });
       $('#demand-scope').addEventListener('change', update);
       level.addEventListener('change', update);
       quantity.addEventListener('input', update);
@@ -1306,7 +1344,7 @@
     bind('demand-form', (f, element) => {
       const goal = parseTarget(f.get('target'));
       return save('saveDemand', { unitId: f.get('unitId'), ...goal, year: Number(f.get('year')),
-        quantity: Number(goal.kitId ? f.get('level') : f.get('quantity')), choices: goal.kitId ? readChoices(element) : undefined,
+        quantity: Number(goal.kitId ? f.get('level') : f.get('quantity')), choices: goal.kitId ? readChoices(element) : undefined, owned: goal.kitId ? readOwned(element) : undefined,
         note: f.get('note'), exceptionReason: f.get('exceptionReason'), scope: goal.kitId ? undefined : f.get('scope') || '' }, '需求已儲存。', () => { state.demand = null; });
     });
     const chooser = $('[name="planChooser"]');
