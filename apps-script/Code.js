@@ -135,11 +135,17 @@ function createTables_(config, sheets) {
 
 function read_(config) {
   checkBookBinding_(config);
-  const tables = Object.entries(FEM.schema);
+  // 後來新增的資料表在舊試算表可能尚未建立，視為空表，第一次寫入時再建立。
+  const existing = sheetMap_(workbook_(config));
+  const tables = Object.entries(FEM.schema).filter(([name]) => {
+    FEM.ensure(existing[name] || FEM.addedTables.includes(name), '資料表欄位不符，請聯絡管理員。');
+    return existing[name];
+  });
   // 讀整張工作表再截取已知欄位，避免舊試算表欄數少於目前架構時超出格線範圍。
   const ranges = tables.map(([name]) => "'" + name + "'");
   const response = Sheets.Spreadsheets.Values.batchGet(config.spreadsheet, { ranges, valueRenderOption: 'UNFORMATTED_VALUE' });
-  return Object.fromEntries(tables.map(([name, columns], index) => {
+  const result = Object.fromEntries(Object.keys(FEM.schema).map(name => [name, []]));
+  return Object.assign(result, Object.fromEntries(tables.map(([name, columns], index) => {
     const values = response.valueRanges?.[index]?.values || [];
     const header = (values[0] || []).slice(0, columns.length);
     const required = columns.length - (FEM.addedColumns[name]?.length || 0);
@@ -147,7 +153,7 @@ function read_(config) {
       '資料表欄位不符，請聯絡管理員。');
     const rows = values.slice(1).map(entry => entry.slice(0, columns.length)).filter(entry => entry.some(value => value !== ''));
     return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
-  }));
+  })));
 }
 
 function write_(config, before, data) {
@@ -155,7 +161,16 @@ function write_(config, before, data) {
   if (!changes.length) return;
   const sheets = sheetMap_(workbook_(config));
   const requests = [];
+  const used = new Set(Object.values(sheets).map(sheet => sheet.sheetId));
+  let nextId = 1000;
   for (const [name, columns] of changes) {
+    if (!sheets[name]) {
+      while (used.has(nextId)) nextId++;
+      used.add(nextId);
+      const gridProperties = { rowCount: Math.max(100, data[name].length + 1), columnCount: columns.length, frozenRowCount: 1 };
+      sheets[name] = { sheetId: nextId, title: name, gridProperties };
+      requests.push({ addSheet: { properties: sheets[name] } });
+    }
     const sheet = sheets[name];
     const rowCount = Math.max(before[name].length, data[name].length) + 1;
     if (rowCount > sheet.gridProperties.rowCount) {

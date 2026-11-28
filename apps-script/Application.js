@@ -6,6 +6,8 @@ function createFEMApp_() {
     saveCatalog: FEM.catalogers,
     deleteCatalog: FEM.catalogers,
     moveEquipment: FEM.catalogers,
+    saveKit: FEM.catalogers,
+    saveKitSet: FEM.catalogers,
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
@@ -13,6 +15,7 @@ function createFEMApp_() {
     saveDemand: [...FEM.staff, 'UNIT'],
     savePlan: FEM.staff,
     deletePlan: FEM.staff,
+    savePlanSet: FEM.staff,
     selectItem: FEM.staff,
     confirmPlan: FEM.staff,
     reopenPlan: FEM.staff,
@@ -26,9 +29,9 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitSet: FEM.saveKitSet, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
-    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanSet: FEM.savePlanSet, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
   const backupVersion = 1;
 
@@ -48,10 +51,14 @@ function createFEMApp_() {
       units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,
       groups: scoped ? data.Groups.filter(entry => entry.active || demands.some(demand => demand.groupId === entry.id)) : data.Groups,
       equipment: scoped ? data.Equipment.filter(entry => entry.active && data.Groups.some(group => group.id === entry.groupId && group.active)) : data.Equipment,
+      kits: scoped ? data.Kits.filter(entry => entry.active || demands.some(demand => demand.kitId === entry.id)) : data.Kits,
+      kitSets: scoped ? data.KitSets.filter(entry => entry.active || demands.some(demand => demand.setId === entry.id)) : data.KitSets,
+      kitSetItems: data.KitSetItems,
       users: user.role === 'ADMIN' ? data.Users : [],
       demandSummary: scoped ? [] : FEM.demandSummary(demands),
       plans: canReport ? data.Plans : [],
       items: canReport ? data.PlanItems : [],
+      planSets: canReport ? data.PlanSets : [],
       quotes: staff ? data.Quotes.map(({ driveId, sha256, ...entry }) => ({ ...entry, cleanupPending: Boolean(entry.deletedAt && driveId) })) : [],
       quoteLinks: staff ? data.QuoteEquipment : [],
       audit: user.role === 'ADMIN' ? data.Audit.slice(-50).reverse() : []
@@ -152,6 +159,8 @@ function createFEMApp_() {
 
   // 舊備份缺少後來新增的欄位時補上空白，再進行完整驗證。
   function upgradeTables(data) {
+    if (!data || typeof data !== 'object') return;
+    for (const table of FEM.addedTables) if (!(table in data)) data[table] = [];
     for (const [table, columns] of Object.entries(FEM.addedColumns)) {
       for (const entry of Array.isArray(data?.[table]) ? data[table] : []) {
         for (const column of columns) if (entry && typeof entry === 'object' && !(column in entry)) entry[column] = '';
@@ -161,7 +170,7 @@ function createFEMApp_() {
 
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice'];
-    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId'];
+    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'setId'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -180,11 +189,23 @@ function createFEMApp_() {
         FEM.ensure(data[table].every(entry => /^[a-zA-Z0-9_-]{1,60}$/.test(entry.id) && entry.id !== '__proto__'), '備份識別碼格式有誤。');
       }
     }
-    const maps = Object.fromEntries(['Units', 'Groups', 'Equipment', 'Quotes', 'Plans', 'PlanItems']
+    const maps = Object.fromEntries(['Units', 'Groups', 'Equipment', 'Kits', 'KitSets', 'Quotes', 'Plans', 'PlanItems']
       .map(table => [table, new Map(data[table].map(entry => [entry.id, entry]))]));
     unique(data.Users, entry => entry.email);
-    unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId]));
-    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId]));
+    unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
+    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId]));
+    unique(data.KitSetItems, entry => JSON.stringify([entry.setId, entry.groupId]));
+    unique(data.PlanSets, entry => JSON.stringify([entry.planId, entry.setId]));
+    const targetOk = entry => entry.groupId ? entry.kitId === '' && maps.Groups.has(entry.groupId) : maps.Kits.has(entry.kitId);
+    for (const set of data.KitSets) FEM.ensure(maps.Kits.has(set.kitId), '備份方案缺少功能需求。');
+    for (const item of data.KitSetItems) {
+      FEM.integer(item.quantity, '方案器材數量', 1, 10000);
+      FEM.ensure(maps.KitSets.has(item.setId) && maps.Groups.has(item.groupId), '備份方案器材關聯有誤。');
+    }
+    for (const line of data.PlanSets) {
+      FEM.integer(line.quantity, '方案套數', 1, 100000);
+      FEM.ensure(maps.Plans.has(line.planId) && maps.KitSets.has(line.setId), '備份採購方案關聯有誤。');
+    }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
     unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId]));
     for (const user of data.Users) {
@@ -195,7 +216,7 @@ function createFEMApp_() {
     for (const group of data.Groups) if (group.tag !== '') FEM.label(group.tag, '標籤', 60);
     for (const entry of data.Recommendations) {
       FEM.integer(entry.quantity, '建議配發數量', 0, 100000);
-      FEM.ensure(maps.Groups.has(entry.groupId) && maps.Units.has(entry.unitId), '備份建議配發量缺少單位或功能群組。');
+      FEM.ensure(targetOk(entry) && maps.Units.has(entry.unitId), '備份建議配發量缺少單位或建議項目。');
     }
     for (const demand of data.Demands) {
       FEM.year(demand.year);
@@ -203,7 +224,8 @@ function createFEMApp_() {
       if (demand.recommendedQuantity !== '') FEM.integer(demand.recommendedQuantity, '建議配發數量', 0, 100000);
       const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity;
       FEM.ensure(Boolean(demand.exceptionReason) === exceeds && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
-      FEM.ensure(maps.Groups.has(demand.groupId) && maps.Units.has(demand.unitId), '備份需求缺少單位或功能群組。');
+      FEM.ensure(targetOk(demand) && maps.Units.has(demand.unitId) &&
+        (demand.kitId ? maps.KitSets.get(demand.setId)?.kitId === demand.kitId : demand.setId === ''), '備份需求缺少單位、填報項目或方案。');
     }
     for (const quote of data.Quotes) {
       FEM.quoteName(quote.name);

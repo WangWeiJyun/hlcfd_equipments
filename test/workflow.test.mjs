@@ -115,6 +115,81 @@ test('功能群組可加標籤；器材可先不分組，之後再移入群組',
   assert.equal(older.act('dashboard').groups.find(group => group.id === rope.id).tag, '');
 });
 
+test('功能需求可有多個器材方案：分隊選方案、採購可改方案，採購案可混用方案並檢查數量', () => {
+  const { act } = fresh();
+  assert.throws(() => act('saveKit', { name: '模擬繩索提升系統', active: true }, role.PROCUREMENT), /無權/);
+  const kit = act('saveKit', { name: '模擬繩索提升系統', active: true, tag: '繩索救援' }, role.INSTRUCTOR);
+  assert.throws(() => act('saveKit', { name: '模擬繩索提升系統', active: true }), /相同名稱/);
+  assert.throws(() => act('saveKitSet', { kitId: kit.id, name: '空方案', active: true, items: [] }, role.INSTRUCTOR), /1 至 30/);
+  assert.throws(() => act('saveKitSet', { kitId: kit.id, name: '重複', active: true,
+    items: [{ groupId: 'group-pulley', quantity: 1 }, { groupId: 'group-pulley', quantity: 2 }] }, role.INSTRUCTOR), /不可重複/);
+  const powered = act('saveKitSet', { kitId: kit.id, name: '方案一', active: true,
+    items: [{ groupId: 'group-fan', quantity: 1 }, { groupId: 'group-light', quantity: 1 }] }, role.INSTRUCTOR);
+  const manual = act('saveKitSet', { kitId: kit.id, name: '方案二', active: true,
+    items: [{ groupId: 'group-pulley', quantity: 2 }, { groupId: 'group-carabiner', quantity: 2 }] }, role.INSTRUCTOR);
+  const other = act('saveKit', { name: '模擬其他系統', active: true });
+  const foreign = act('saveKitSet', { kitId: other.id, name: '他案', active: true, items: [{ groupId: 'group-rope', quantity: 1 }] });
+  assert.throws(() => act('saveRecommendation', { unitId, groupId, kitId: kit.id, quantity: 1 }, role.INSTRUCTOR), /一個功能群組或功能需求/);
+  assert.equal(act('saveRecommendation', { unitId, kitId: kit.id, quantity: 1 }, role.INSTRUCTOR).kitId, kit.id);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 1 }, role.UNIT), /方案/);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, setId: foreign.id, quantity: 1 }, role.UNIT), /這個功能需求的啟用方案/);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, setId: manual.id, quantity: 2 }, role.UNIT), /超量理由/);
+  const demand = act('saveDemand', { year, kitId: kit.id, setId: manual.id, quantity: 2, exceptionReason: '模擬雙隊出勤' }, role.UNIT);
+  assert.equal(demand.recommendedQuantity, 1);
+  act('saveDemand', { year, unitId: 'unit-west', kitId: kit.id, setId: powered.id, quantity: 3 }, role.PROCUREMENT);
+  const changed = act('saveDemand', { year, unitId, kitId: kit.id, setId: powered.id, quantity: 2, exceptionReason: '模擬雙隊出勤' }, role.PROCUREMENT);
+  assert.equal(changed.id, demand.id);
+  assert.equal(changed.setId, powered.id);
+  const summary = act('dashboard').demandSummary.find(entry => entry.kitId === kit.id);
+  assert.equal(summary.quantity, 5);
+  assert.equal(summary.sets[powered.id], 5);
+  assert.equal(act('dashboard', {}, role.UNIT).kitSets.length >= 2, true);
+
+  const plan = act('savePlan', { year, name: '模擬方案採購', budget: 500000 }, role.PROCUREMENT);
+  let current = act('savePlanSet', { planId: plan.id, version: plan.version, setId: powered.id, quantity: 3 });
+  current = act('savePlanSet', { planId: plan.id, version: current.version, setId: manual.id, quantity: 2 });
+  assert.throws(() => act('savePlanSet', { planId: plan.id, version: plan.version, setId: manual.id, quantity: 1 }), /已更新/);
+  assert.deepEqual({ ...act('dashboard').planSets.filter(line => line.planId === plan.id).reduce((all, line) => ({ ...all, [line.setId]: line.quantity }), {}) },
+    { [powered.id]: 3, [manual.id]: 2 });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-fan', quantity: 3, unitPrice: 42000 });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-light-a', quantity: 3, unitPrice: 1800 });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-pulley', quantity: 4, unitPrice: 2500 });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-carabiner', quantity: 3, unitPrice: 1200 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /繩索救援鉤環」4 個，目前選品 3 個/);
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-carabiner', quantity: 4, unitPrice: 1200 });
+  const csv = act('exportPlan', { planId: plan.id });
+  assert.match(csv, /"方案：模擬繩索提升系統／方案二","套","2"/);
+  assert.throws(() => act('saveKitSet', { id: manual.id, name: '方案二', active: true, items: [{ groupId: 'group-pulley', quantity: 3 }] }, role.INSTRUCTOR), /已用於採購案/);
+  assert.equal(act('saveKitSet', { id: manual.id, name: '方案二（手動）', active: true,
+    items: [{ groupId: 'group-carabiner', quantity: 2 }, { groupId: 'group-pulley', quantity: 2 }] }, role.INSTRUCTOR).name, '方案二（手動）');
+  assert.throws(() => act('deleteCatalog', { table: 'KitSets', id: manual.id }), /需求填報|採購案/);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: 'group-pulley' }), /功能需求方案/);
+  assert.equal(act('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
+
+  const spare = act('saveKitSet', { kitId: other.id, name: '備用', active: true, items: [{ groupId: 'group-rope', quantity: 2 }] });
+  act('deleteCatalog', { table: 'KitSets', id: spare.id }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').kitSetItems.some(item => item.setId === spare.id), false);
+  const draft = act('savePlan', { year, name: '模擬待刪方案', budget: 1000 });
+  const withSet = act('savePlanSet', { planId: draft.id, version: draft.version, setId: foreign.id, quantity: 1 });
+  act('deletePlan', { planId: draft.id, version: withSet.version });
+  assert.equal(act('dashboard').planSets.some(line => line.planId === draft.id), false);
+
+  const { content } = act('exportBackup');
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content });
+  const restored = target.act('dashboard');
+  assert.equal(restored.kits.length, 2);
+  assert.equal(restored.planSets.length, 2);
+  assert.equal(restored.demands.find(entry => entry.id === demand.id).setId, powered.id);
+  const legacy = JSON.parse(content);
+  for (const table of ['Kits', 'KitSets', 'KitSetItems', 'PlanSets']) delete legacy.data[table];
+  legacy.data.Recommendations = legacy.data.Recommendations.filter(entry => !entry.kitId).map(({ kitId, ...entry }) => entry);
+  legacy.data.Demands = legacy.data.Demands.filter(entry => !entry.kitId).map(({ kitId, setId, ...entry }) => entry);
+  const older = memoryEnvironment({ admin: 'olderadmin@example.invalid' });
+  older.act('restoreBackup', { content: JSON.stringify(legacy) });
+  assert.equal(older.act('dashboard').kits.length, 0);
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);

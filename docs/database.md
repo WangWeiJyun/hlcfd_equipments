@@ -9,16 +9,20 @@
 | `Users` | email, role, unitId, active | `email` 不分大小寫。單位填報人須參照 `Units.id`。刪除帳號只移除此表的列，其他表的 `updatedBy`、`createdBy`、`by` 保留帳號文字，不參照 `Users`。 |
 | `Groups` | id, name, measure, active, tag | `id`。同功能多廠牌的替代關係及共用計量單位。`tag` 為選填的用途標籤，最多 60 字。 |
 | `Equipment` | id, groupId, name, brand, model, price, active | `id`。`groupId` 空白代表未分組，否則參照 `Groups`。同群組（或同為未分組）品牌與型號不可重複。已被 `PlanItems` 使用的器材不可變更 `groupId`。 |
-| `Recommendations` | id, unitId, groupId, quantity, updatedAt, updatedBy | `id`。參照 `Units`、`Groups`；單位與群組組合唯一。 |
-| `Demands` | id, year, unitId, groupId, quantity, recommendedQuantity, exceptionReason, note, updatedAt, updatedBy | `id`。年度、單位與群組組合唯一。保留填報時的建議量快照。空白建議量表示當時沒有設定，整數 0 表示建議不配發。每筆超量需求須有理由。 |
+| `Kits` | id, name, active, tag | `id`。功能需求，以套計；名稱唯一，`tag` 為選填用途標籤。 |
+| `KitSets` | id, kitId, name, active | `id`。功能需求的方案，參照 `Kits`；同功能需求內名稱唯一，所屬功能需求固定。 |
+| `KitSetItems` | setId, groupId, quantity | 複合主鍵 `setId`＋`groupId`，參照 `KitSets`、`Groups`；`quantity` 為每套需要的數量。方案已用於 `PlanSets` 後內容不可更改。 |
+| `Recommendations` | id, unitId, groupId, quantity, updatedAt, updatedBy, kitId | `id`。參照 `Units`，`groupId` 與 `kitId` 二擇一，分別參照 `Groups`、`Kits`；單位與項目組合唯一。 |
+| `Demands` | id, year, unitId, groupId, quantity, recommendedQuantity, exceptionReason, note, updatedAt, updatedBy, kitId, setId | `id`。`groupId` 與 `kitId` 二擇一；填報功能需求時 `setId` 必須是該功能需求的方案，填報功能群組時為空白。年度、單位與項目組合唯一。保留填報時的建議量快照。空白建議量表示當時沒有設定，整數 0 表示建議不配發。每筆超量需求須有理由。 |
 | `Quotes` | id, name, driveId, size, sha256, createdAt, createdBy, deletedAt | `id`。Drive ID 僅供伺服器端使用。軟刪除後保留檔名和稽核資訊。 |
 | `QuoteEquipment` | quoteId, equipmentId | 複合主鍵，參照 `Quotes`、`Equipment`。 |
+| `PlanSets` | id, planId, setId, quantity | `id`。採購案選用的方案及套數，參照 `Plans`、`KitSets`；同採購案同方案唯一，同功能需求可有多個方案。 |
 | `Plans` | id, year, name, budget, status, version, updatedAt | `id`。草稿或已確認。版本號避免覆蓋他人的採購修改。 |
 | `PlanItems` | id, planId, groupId, equipmentId, quantity, unitPrice, itemLabel, measure | `id`。同案同群組唯一。保留採購品項名稱及計量單位。 |
 | `Allocations` | id, planItemId, unitId, quantity, date, unitName, createdAt, createdBy | `id` 同時為重試交易鍵，僅可參照已確認的選品。保留單位名稱。 |
 | `Audit` | id, action, entityId, by, at | `id`。保留主要資料異動時間、動作、資料識別碼及帳號。 |
 
-**欄位新增與搬遷**：架構版 1 之後新增的欄位一律加在表格最後，並列於 `Domain.js` 的 `addedColumns`。讀取舊試算表時，缺少的新增欄位視為空白；該表下次寫入時會自動補上欄名與欄位，不需手動搬遷。匯入舊備份時也會先補上空白欄位再驗證。目前新增的欄位為 `Groups.tag`。
+**欄位新增與搬遷**：架構版 1 之後新增的欄位一律加在表格最後，並列於 `Domain.js` 的 `addedColumns`。讀取舊試算表時，缺少的新增欄位視為空白；該表下次寫入時會自動補上欄名與欄位，不需手動搬遷。匯入舊備份時也會先補上空白欄位再驗證。目前新增的欄位為 `Groups.tag`、`Recommendations.kitId`、`Demands.kitId` 與 `Demands.setId`。後來新增的資料表 `Kits`、`KitSets`、`KitSetItems`、`PlanSets` 列於 `addedTables`：舊試算表沒有這些工作表時視為空表，第一次寫入時自動建立；舊備份缺少時以空表匯入。
 
 介面上的刪除直接移除對應的列，並寫入 `Audit`。清冊列被其他表參照時拒絕刪除；刪除採購案時一併移除其 `PlanItems`。
 
