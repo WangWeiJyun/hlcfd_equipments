@@ -53,6 +53,11 @@
   let signedIn = false;
   let loginShown = false;
   let loginEmail = '';
+  let fresh = null;
+  let dragging = false;
+  let stale = false;
+  let queued = 0;
+  let chain = Promise.resolve();
   const stored = name => { try { return localStorage.getItem(name) || ''; } catch { return ''; } };
   const keep = (name, value) => {
     try {
@@ -112,6 +117,8 @@
       throw new Error(response.error);
     }
     if (name === 'dashboard') signedIn = response.pilot === true;
+    // 異動成功時伺服器一併回傳更新後的畫面資料，省下再讀一次試算表的等待。
+    if (response.board) fresh = response.board;
     return response.value;
   }
 
@@ -123,8 +130,22 @@
   }
 
   async function load() {
+    fresh = null;
     state.data = await call('dashboard');
-    render();
+    show();
+  }
+
+  // 拖曳中不重畫畫面，避免手上的項目被換掉；放開後再補上最新資料。
+  function show() {
+    if (dragging) stale = true;
+    else render();
+  }
+
+  async function refresh() {
+    if (!fresh) return load();
+    state.data = fresh;
+    fresh = null;
+    show();
   }
 
   async function run(task, button) {
@@ -142,6 +163,64 @@
     }
   }
 
+  // 拖曳的存檔依序在背景送出。前一筆還在儲存時仍可繼續拖曳，最後一筆完成後才更新畫面。
+  function enqueue(name, payload, message) {
+    queued++;
+    notify('正在儲存…');
+    chain = chain.then(async () => {
+      try {
+        fresh = null;
+        await call(name, payload);
+        if (queued === 1) {
+          await refresh();
+          notify(message);
+        }
+      } catch (error) {
+        notify(error.message || '系統操作失敗。', true);
+        await load().catch(() => {});
+      } finally {
+        queued--;
+      }
+    });
+  }
+
+  // 拖曳共用：在整個視窗監聽同一根手指或滑鼠，每個畫面最多更新一次位置；停在畫面上下緣時持續捲動。
+  function startDrag(event, onMove, onEnd) {
+    dragging = true;
+    document.body.classList.add('drag-active');
+    let point = event;
+    let frame = 0;
+    const tick = () => {
+      frame = 0;
+      const edge = point.clientY < 70 ? -1 : point.clientY > window.innerHeight - 70 ? 1 : 0;
+      if (edge) window.scrollBy(0, edge * 14);
+      onMove(point);
+      if (edge) frame = requestAnimationFrame(tick);
+    };
+    const move = next => {
+      if (next.pointerId !== event.pointerId) return;
+      point = next;
+      if (!frame) frame = requestAnimationFrame(tick);
+    };
+    const finish = end => {
+      if (end.pointerId !== event.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      if (frame) cancelAnimationFrame(frame);
+      // 補上最後一個尚未處理的位置，放開的位置才會準確。
+      if (end.type === 'pointerup') onMove(end);
+      dragging = false;
+      document.body.classList.remove('drag-active');
+      onEnd(end.type === 'pointerup' ? end : null);
+      if (stale && !queued) render();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    onMove(point);
+  }
+
   function bind(id, handler) {
     const element = $('#' + id);
     if (!element) return;
@@ -152,10 +231,11 @@
   }
 
   async function save(name, payload, message, beforeReload) {
+    fresh = null;
     const result = await call(name, payload);
     if (beforeReload) beforeReload(result);
     try {
-      await load();
+      await refresh();
       notify(message);
     } catch {
       notify(message + ' 畫面更新失敗，請重新載入網頁。', true);
@@ -400,39 +480,33 @@
         return rows;
       };
       const moveBefore = (block, target) => block.forEach(node => body.insertBefore(node, target));
+      // 有尚未儲存的新列時只調整畫面，避免背景存檔重複建立同一列。
       const saveOrder = () => {
-        notify('正在儲存新的順序…');
-        grid.requestSubmit();
+        if ([...body.querySelectorAll('tr[data-row]')].some(row => !row.dataset.part)) {
+          notify('順序已調整，請按「儲存大清冊」連同新加入的列一起儲存。');
+          return;
+        }
+        enqueue('saveKitLayout', { kitId, parts: layoutParts() }, '新的順序已儲存。');
       };
       grid.addEventListener('pointerdown', event => {
         const handle = event.target.closest('[data-row-drag]');
-        if (!handle || state.busy || event.button > 0) return;
+        if (!handle || event.button > 0) return;
         event.preventDefault();
         const head = handle.closest('tr');
         const block = blockOf(head);
         const before = [...body.querySelectorAll('tr[data-row]')].indexOf(head);
         block.forEach(node => node.classList.add('row-dragging'));
-        const move = point => {
-          if (point.clientY < 70) window.scrollBy(0, -14);
-          else if (point.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+        startDrag(event, point => {
           const heads = [...body.querySelectorAll('tr[data-row]')].filter(node => node !== head);
           const target = heads.find(node => { const box = node.getBoundingClientRect(); return point.clientY < box.top + box.height / 2; });
           const last = block[block.length - 1];
           if (target) {
             if (last.nextElementSibling !== target) moveBefore(block, target);
           } else if (body.lastElementChild !== last) block.forEach(node => body.appendChild(node));
-        };
-        // 移動列會讓瀏覽器解除對把手的指標捕捉，因此改在整個視窗監聽移動與放開。
-        const finish = () => {
-          window.removeEventListener('pointermove', move);
-          window.removeEventListener('pointerup', finish);
-          window.removeEventListener('pointercancel', finish);
+        }, () => {
           block.forEach(node => node.classList.remove('row-dragging'));
           if ([...body.querySelectorAll('tr[data-row]')].indexOf(head) !== before) saveOrder();
-        };
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', finish);
-        window.addEventListener('pointercancel', finish);
+        });
       });
       grid.addEventListener('keydown', event => {
         const handle = event.target.closest('[data-row-drag]');
@@ -483,8 +557,7 @@
           optionRow.querySelector('[data-level="' + level + '"]').textContent = optionAtLevel(optionRow.dataset.option, Number(event.target.value) || 0);
         });
       });
-      bind(grid.id, () => {
-        const parts = [...body.querySelectorAll('tr[data-row]')].map(row => {
+      const layoutParts = () => [...body.querySelectorAll('tr[data-row]')].map(row => {
           const value = name => Number(row.querySelector('[name="' + name + '"]').value);
           const entry = { q1: value('q1'), q2: value('q2'), q3: value('q3') };
           if (row.dataset.part) entry.id = row.dataset.part;
@@ -505,8 +578,7 @@
           }
           return entry;
         });
-        return save('saveKitLayout', { kitId, parts }, '大清冊已儲存。');
-      });
+      bind(grid.id, () => save('saveKitLayout', { kitId, parts: layoutParts() }, '大清冊已儲存。'));
     });
   }
 
@@ -645,40 +717,54 @@
   function bindBoard() {
     const board = $('#group-board');
     if (!board) return;
+    const tidy = zone => {
+      const count = zone.querySelectorAll('.chip').length;
+      zone.querySelector('.count').textContent = amt(count);
+      const empty = zone.querySelector('.empty');
+      if (count) empty?.remove();
+      else if (!empty) zone.querySelector('.chips').insertAdjacentHTML('beforeend', '<p class="empty">拖曳器材到這裡</p>');
+    };
+    // 放開後先在畫面上移動，再於背景儲存；儲存失敗時重新讀取，畫面回到實際狀態。
+    const place = (chip, zone) => {
+      const origin = chip.closest('.zone');
+      const id = chip.dataset.equipment;
+      const elsewhere = [...board.querySelectorAll('.chip')].some(other => other !== chip && other.dataset.equipment === id);
+      if (zone.querySelector('.chip[data-equipment="' + CSS.escape(id) + '"]') || (!zone.dataset.group && elsewhere)) chip.remove();
+      else {
+        chip.dataset.group = zone.dataset.group;
+        zone.querySelector('.chips').append(chip);
+      }
+      tidy(origin);
+      tidy(zone);
+    };
     board.addEventListener('pointerdown', event => {
       const handle = event.target.closest('[data-drag]');
-      if (!handle || state.busy || event.button > 0) return;
+      if (!handle || event.button > 0) return;
       event.preventDefault();
       const chip = handle.closest('.chip');
       const ghost = chip.cloneNode(true);
       ghost.classList.add('ghost');
       document.body.append(ghost);
       chip.classList.add('dragging');
+      let over = null;
       const zoneAt = point => document.elementFromPoint(point.clientX, point.clientY)?.closest('#group-board .zone');
-      const move = point => {
-        ghost.style.left = point.clientX + 'px';
-        ghost.style.top = point.clientY + 'px';
+      startDrag(event, point => {
+        ghost.style.transform = 'translate3d(' + (point.clientX - 20) + 'px, ' + point.clientY + 'px, 0) translateY(-50%)';
         const zone = zoneAt(point);
-        board.querySelectorAll('.zone').forEach(entry => entry.classList.toggle('over', entry === zone));
-        if (point.clientY < 70) window.scrollBy(0, -14);
-        else if (point.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
-      };
-      const finish = point => {
-        handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', finish);
-        handle.removeEventListener('pointercancel', finish);
+        if (zone === over) return;
+        over?.classList.remove('over');
+        zone?.classList.add('over');
+        over = zone;
+      }, end => {
         ghost.remove();
         chip.classList.remove('dragging');
-        board.querySelectorAll('.zone').forEach(entry => entry.classList.remove('over'));
-        const zone = point.type === 'pointerup' ? zoneAt(point) : null;
+        over?.classList.remove('over');
+        const zone = end && zoneAt(end);
         if (!zone || zone.dataset.group === chip.dataset.group) return;
-        run(() => save('moveEquipment', { id: chip.dataset.equipment, from: chip.dataset.group, groupId: zone.dataset.group }, '器材已移至「' + zone.dataset.name + '」。'));
-      };
-      handle.setPointerCapture?.(event.pointerId);
-      handle.addEventListener('pointermove', move);
-      handle.addEventListener('pointerup', finish);
-      handle.addEventListener('pointercancel', finish);
-      move(event);
+        const payload = { id: chip.dataset.equipment, from: chip.dataset.group, groupId: zone.dataset.group };
+        place(chip, zone);
+        enqueue('moveEquipment', payload, '器材已移至「' + zone.dataset.name + '」。');
+      });
     });
   }
 
@@ -933,6 +1019,7 @@
   };
 
   function render() {
+    stale = false;
     const { user, environment } = state.data;
     const allowed = Object.keys(tabs).filter(tab => (tab !== 'quotes' || isStaff()) &&
       (tab !== 'settings' || isAdmin()) && (tab !== 'procurement' || (!isUnit() && !isInstructor())) && (tab !== 'history' || !isInstructor()));
@@ -1246,9 +1333,10 @@
     },
     deleteQuote: async id => {
       if (!confirm('確定移除這份估價單？關聯會解除，檔案將移至 Drive 垃圾桶。')) return;
+      fresh = null;
       const status = await call('deleteQuote', { quoteId: id });
       state.quoteId = '';
-      await load();
+      await refresh();
       notify(status.cleanupPending ? '關聯已解除，請重試將檔案移至 Drive 垃圾桶。' : '估價單已移除。', status.cleanupPending);
     },
     editUser: id => { state.user = state.data.users.find(entry => entry.email === id); render(); $('#user-form select')?.focus(); },

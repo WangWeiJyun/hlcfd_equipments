@@ -320,7 +320,8 @@ function createFEMApp_() {
     return JSON.parse(JSON.stringify(data));
   }
 
-  function dispatch(runtime, identity, action, input = {}) {
+  // reply 由呼叫端提供時，異動成功後一併放入更新後的畫面資料，前端不必再讀一次整份試算表。
+  function dispatch(runtime, identity, action, input = {}, reply = {}) {
     FEM.ensure(Object.prototype.hasOwnProperty.call(actions, action), '查無此操作。');
     FEM.ensure(input && typeof input === 'object' && !Array.isArray(input), '請求格式有誤。');
     return runtime.lock(() => {
@@ -331,26 +332,39 @@ function createFEMApp_() {
       if (action === 'exportPlan') return FEM.exportPlan(before, input.planId);
       if (action === 'exportBackup') return exportBackup(runtime, before, context);
       if (action === 'restoreBackup') return restoreBackup(runtime, before, context, input);
-      const data = structuredCopy(before);
-      if (action === 'uploadQuote') return uploadQuote(runtime, before, data, context, input);
-      if (Object.prototype.hasOwnProperty.call(writers, action)) {
-        const result = writers[action](data, context, input);
-        runtime.write(before, data);
-        return result;
-      }
-      const quote = FEM.row(data.Quotes, input.quoteId, '估價單');
-      if (action === 'deleteQuote') return deleteQuote(runtime, before, data, context, quote);
-      FEM.ensure(!quote.deletedAt, '這張估價單已刪除。');
       if (action === 'downloadQuote') {
+        const quote = FEM.row(before.Quotes, input.quoteId, '估價單');
+        FEM.ensure(!quote.deletedAt, '這張估價單已刪除。');
         const bytes = runtime.bytes(quote.driveId);
         FEM.ensure(bytes.length === quote.size && runtime.hash(bytes) === quote.sha256, '估價單內容不符，請檢查 Drive 附件。');
         return { name: quote.name, base64: runtime.encode(bytes) };
       }
-      FEM.quoteLinks(data, quote.id, input.equipmentIds);
-      FEM.audit(data, context, 'LINK_QUOTE', quote.id);
-      runtime.write(before, data);
-      return { id: quote.id };
+      const data = structuredCopy(before);
+      const result = change(runtime, before, data, context, action, input);
+      try {
+        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles), runtime.environment);
+      } catch (error) {
+        // 例如管理員停用自己的帳號：異動已完成，畫面資料改由前端重新讀取並顯示權限訊息。
+        if (error.name !== 'BusinessError') throw error;
+      }
+      return result;
     });
+  }
+
+  function change(runtime, before, data, context, action, input) {
+    if (action === 'uploadQuote') return uploadQuote(runtime, before, data, context, input);
+    if (Object.prototype.hasOwnProperty.call(writers, action)) {
+      const result = writers[action](data, context, input);
+      runtime.write(before, data);
+      return result;
+    }
+    const quote = FEM.row(data.Quotes, input.quoteId, '估價單');
+    if (action === 'deleteQuote') return deleteQuote(runtime, before, data, context, quote);
+    FEM.ensure(!quote.deletedAt, '這張估價單已刪除。');
+    FEM.quoteLinks(data, quote.id, input.equipmentIds);
+    FEM.audit(data, context, 'LINK_QUOTE', quote.id);
+    runtime.write(before, data);
+    return { id: quote.id };
   }
 
   return { dispatch };

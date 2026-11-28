@@ -12,6 +12,8 @@ function googleFixture() {
   let locked = false;
   let batches = 0;
   let bound = '';
+  let reads = 0;
+  const cache = new Map();
   const sheets = new Map([['Sheet1', { properties: { sheetId: 0, title: 'Sheet1' }, entries: [] }]]);
   const iter = items => {
     const values = items.values();
@@ -21,6 +23,7 @@ function googleFixture() {
   function values(range, request) {
     const title = /^'([^']+)'/.exec(range)?.[1].replaceAll("''", "'");
     const sheet = sheets.get(title);
+    if (!sheet) throw new Error('Unable to parse range: ' + range);
     // 與 Sheets API 相同：範圍超出工作表欄數時拒絕讀取。
     const last = /![A-Z]+\d*:([A-Z]+)/.exec(range)?.[1];
     const columns = sheet.properties.gridProperties?.columnCount;
@@ -47,17 +50,32 @@ function googleFixture() {
       createFile: (_name, content) => { bound = content; }
     }) },
     Utilities: { getUuid: randomUUID },
+    CacheService: { getScriptCache: () => ({ get: key => cache.get(key) ?? null, put: (key, value) => cache.set(key, value), remove: key => cache.delete(key) }) },
     Sheets: { Spreadsheets: {
-      get: () => ({ sheets: [...sheets.values()] }),
+      get: () => { reads++; return { sheets: structuredClone([...sheets.values()].map(({ properties }) => ({ properties }))) }; },
       Values: { get: (_id, range, request) => values(range, request),
-        batchGet: (_id, request) => ({ valueRanges: request.ranges.map(range => values(range, request)) }) },
+        batchGet: (_id, request) => { reads++; return { valueRanges: request.ranges.map(range => values(range, request)) }; } },
       batchUpdate: ({ requests }) => {
         assert.equal(locked, true);
+        // 與 Sheets API 相同：任一請求失敗時整批不套用。
+        const snapshot = structuredClone([...sheets]);
+        try {
+          apply(requests);
+        } catch (error) {
+          sheets.clear();
+          for (const [name, sheet] of snapshot) sheets.set(name, sheet);
+          throw error;
+        }
         batches++;
+      }
+    } }
+  };
+  function apply(requests) {
         for (const request of requests) {
           if (request.addSheet) {
             const { properties } = request.addSheet;
-            sheets.set(properties.title, { properties, entries: [] });
+            if (sheets.has(properties.title)) throw new Error('A sheet with the name already exists');
+            sheets.set(properties.title, { properties: structuredClone(properties), entries: [] });
           } else if (request.appendDimension) {
             const { sheetId, length, dimension } = request.appendDimension;
             const sheet = [...sheets.values()].find(entry => entry.properties.sheetId === sheetId);
@@ -66,8 +84,11 @@ function googleFixture() {
             const { start, range, rows } = request.updateCells;
             const { sheetId } = start || range;
             const sheet = [...sheets.values()].find(entry => entry.properties.sheetId === sheetId);
+            if (!sheet) throw new Error('No grid with id: ' + sheetId);
             const rowIndex = start?.rowIndex ?? range.startRowIndex;
             const end = range?.endRowIndex ?? rowIndex + rows.length;
+            const grid = sheet.properties.gridProperties;
+            if (end > grid.rowCount || rows.some(row => row.values.length > grid.columnCount)) throw new Error('Range exceeds grid limits');
             const entries = rows.map(row => row.values.map(cell => {
               const value = cell.userEnteredValue;
               assert.ok(value?.formulaValue === undefined);
@@ -76,13 +97,11 @@ function googleFixture() {
             sheet.entries.splice(rowIndex, end - rowIndex, ...entries);
           }
         }
-      }
-    } }
-  };
+  }
   // Deliberately load the Apps Script files in a different order from clasp.
   const code = ['Code.js', 'Application.js', 'Domain.js'].map(file => readFileSync(new URL('../apps-script/' + file, import.meta.url), 'utf8')).join('\n');
   const { initializeEnvironment, api } = runInNewContext(code + '\n({ initializeEnvironment, api })', context);
-  return { initializeEnvironment, api, sheets, properties, setEmail: value => { email = value; }, countBatches: () => batches };
+  return { initializeEnvironment, api, sheets, properties, setEmail: value => { email = value; }, countBatches: () => batches, countReads: () => reads };
 }
 
 test('Apps Script 介接初始化、環境綁定、Sheets 類型、異動批次及實際入口角色檢查', () => {
@@ -188,4 +207,35 @@ test('舊試算表缺少系統相關工作表與欄位時照常讀取，第一�
   assert.equal(recommendations.properties.gridProperties.columnCount, 7);
   assert.equal(recommendations.entries[0][6], 'kitId');
   assert.equal(api('dashboard').value.recommendations.find(entry => entry.kitId === kit.value.id).quantity, 3);
+});
+
+test('異動回應附上更新後的畫面資料，快取工作表資訊後每次讀寫各只呼叫一次 Sheets API', () => {
+  const { api, initializeEnvironment, sheets, countReads, countBatches } = googleFixture();
+  initializeEnvironment();
+  api('dashboard');
+  let reads = countReads();
+  assert.equal(api('dashboard').board, undefined);
+  assert.equal(countReads() - reads, 1);
+  reads = countReads();
+  let batches = countBatches();
+  const saved = api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩', measure: '條', active: true });
+  assert.equal(saved.ok, true);
+  assert.equal(countReads() - reads, 1);
+  assert.equal(countBatches() - batches, 1);
+  assert.equal(saved.board.groups.find(group => group.id === 'group-rope').name, '模擬主繩');
+  assert.equal(saved.board.user.role, 'ADMIN');
+
+  // 有人手動刪掉工作表的列或整張工作表時快取會過時，重新取得工作表資訊後照常讀寫。
+  const groups = sheets.get('Groups');
+  groups.entries = groups.entries.slice(0, 3);
+  groups.properties.gridProperties.rowCount = 3;
+  sheets.delete('Kits');
+  const board = api('dashboard').value;
+  assert.equal(board.groups.length, 2);
+  assert.equal(board.kits.length, 0);
+  assert.equal(api('saveCatalog', { table: 'Groups', name: '模擬新群組', measure: '個', active: true }).board.groups.length, 3);
+  assert.equal(groups.entries.length, 4);
+  assert.equal(api('saveKit', { name: '模擬系統', active: true }).board.kits.length, 1);
+  assert.equal(sheets.get('Kits').entries.length, 2);
+
 });

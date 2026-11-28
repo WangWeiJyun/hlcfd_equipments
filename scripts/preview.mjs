@@ -66,7 +66,9 @@ export function previewServer({ fresh = false } = {}) {
       }
       const { name, input, role } = JSON.parse(Buffer.concat(chunks).toString());
       const identity = Object.prototype.hasOwnProperty.call(demoRoles, role) ? demoRoles[role] : demoRoles.ADMIN;
-      respond(response, 200, { ok: true, value: session.store.act(name, input, identity) });
+      const reply = {};
+      const value = session.store.act(name, input, identity, reply);
+      respond(response, 200, { ok: true, value, board: reply.board });
     } catch (error) {
       if (error.name === 'BusinessError' || error instanceof SyntaxError) {
         respond(response, 400, { ok: false, error: error.message });

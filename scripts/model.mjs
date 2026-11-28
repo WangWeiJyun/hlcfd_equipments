@@ -40,7 +40,7 @@ export function memoryEnvironment({ seed = false, admin = demoAdmin, environment
     trash: id => { files.get(id).trashed = true; },
     log: () => {}
   };
-  const act = (action, input, identity = admin) => FEMApp.dispatch(runtime, identity, action, input);
+  const act = (action, input, identity = admin, reply) => FEMApp.dispatch(runtime, identity, action, input, reply);
   return { act, files, runtime };
 }
 

@@ -23,8 +23,9 @@ function api(action, input, sessionToken) {
       identity = Session.getActiveUser().getEmail();
     }
     FEM.ensure(identity, '無法辨識登入身分，請使用已授權的 Google 帳號。');
-    return { ok: true, pilot: mailMode,
-      value: createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input) };
+    const reply = {};
+    const value = createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input, reply);
+    return { ok: true, pilot: mailMode, value, board: reply.board };
   } catch (error) {
     if (error.name === 'BusinessError') return { ok: false, error: error.message };
     console.error(error);
@@ -49,6 +50,7 @@ function initializeEnvironment() {
       FEM.ensure(values.every(range => !(range.values || []).length), '請提供空白試算表。');
       bindFolder_(config, true);
       createTables_(config, sheets);
+      keepBook_(config, null);
     } else {
       checkBookBinding_(config);
       bindFolder_(config, false);
@@ -80,6 +82,47 @@ function lock_(run) {
 
 function workbook_(config) {
   return Sheets.Spreadsheets.get(config.spreadsheet, { fields: 'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))' });
+}
+
+// 工作表清單與格線大小很少變動，存在指令碼快取中，讀寫時各省下一次 Sheets API 呼叫。
+// 有人手動刪除工作表或列時快取會過時，Sheets API 拒絕後重新取得再試一次。
+const bookKey_ = config => 'fem-book:' + config.binding;
+
+function cachedBook_(config) {
+  try {
+    const raw = CacheService.getScriptCache().get(bookKey_(config));
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function keepBook_(config, sheets) {
+  try {
+    if (sheets) CacheService.getScriptCache().put(bookKey_(config), JSON.stringify(sheets), 21600);
+    else CacheService.getScriptCache().remove(bookKey_(config));
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function freshBook_(config) {
+  const sheets = sheetMap_(workbook_(config));
+  keepBook_(config, sheets);
+  return sheets;
+}
+
+function withBook_(config, task) {
+  const cached = cachedBook_(config);
+  if (cached) {
+    try {
+      return task(cached);
+    } catch (error) {
+      if (error.name === 'BusinessError') throw error;
+      console.error(error);
+    }
+  }
+  return task(freshBook_(config));
 }
 
 function sheetMap_(book) {
@@ -134,61 +177,71 @@ function createTables_(config, sheets) {
 }
 
 function read_(config) {
-  checkBookBinding_(config);
-  // 後來新增的資料表在舊試算表可能尚未建立，視為空表，第一次寫入時再建立。
-  const existing = sheetMap_(workbook_(config));
-  const tables = Object.entries(FEM.schema).filter(([name]) => {
-    FEM.ensure(existing[name] || FEM.addedTables.includes(name), '資料表欄位不符，請聯絡管理員。');
-    return existing[name];
+  return withBook_(config, existing => {
+    // 後來新增的資料表在舊試算表可能尚未建立，視為空表，第一次寫入時再建立。
+    const tables = Object.entries(FEM.schema).filter(([name]) => {
+      FEM.ensure(existing[name] || FEM.addedTables.includes(name), '資料表欄位不符，請聯絡管理員。');
+      return existing[name];
+    });
+    // 讀整張工作表再截取已知欄位，避免舊試算表欄數少於目前架構時超出格線範圍。
+    // 環境綁定標記與資料表同一次讀取。
+    const ranges = ["'_FEM'!A1:B1", ...tables.map(([name]) => "'" + name + "'")];
+    const response = Sheets.Spreadsheets.Values.batchGet(config.spreadsheet, { ranges, valueRenderOption: 'UNFORMATTED_VALUE' });
+    const marker = response.valueRanges?.[0]?.values || [];
+    FEM.ensure(marker[0]?.[0] === 1 && marker[0]?.[1] === config.binding, '試算表屬於其他環境或資料庫版本不符。');
+    const result = Object.fromEntries(Object.keys(FEM.schema).map(name => [name, []]));
+    return Object.assign(result, Object.fromEntries(tables.map(([name, columns], index) => {
+      const values = response.valueRanges?.[index + 1]?.values || [];
+      const header = (values[0] || []).slice(0, columns.length);
+      const required = columns.length - (FEM.addedColumns[name]?.length || 0);
+      FEM.ensure(header.length >= required && header.length <= columns.length && header.every((column, cell) => column === columns[cell]),
+        '資料表欄位不符，請聯絡管理員。');
+      const rows = values.slice(1).map(entry => entry.slice(0, columns.length)).filter(entry => entry.some(value => value !== ''));
+      return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
+    })));
   });
-  // 讀整張工作表再截取已知欄位，避免舊試算表欄數少於目前架構時超出格線範圍。
-  const ranges = tables.map(([name]) => "'" + name + "'");
-  const response = Sheets.Spreadsheets.Values.batchGet(config.spreadsheet, { ranges, valueRenderOption: 'UNFORMATTED_VALUE' });
-  const result = Object.fromEntries(Object.keys(FEM.schema).map(name => [name, []]));
-  return Object.assign(result, Object.fromEntries(tables.map(([name, columns], index) => {
-    const values = response.valueRanges?.[index]?.values || [];
-    const header = (values[0] || []).slice(0, columns.length);
-    const required = columns.length - (FEM.addedColumns[name]?.length || 0);
-    FEM.ensure(header.length >= required && header.length <= columns.length && header.every((column, cell) => column === columns[cell]),
-      '資料表欄位不符，請聯絡管理員。');
-    const rows = values.slice(1).map(entry => entry.slice(0, columns.length)).filter(entry => entry.some(value => value !== ''));
-    return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
-  })));
 }
 
 function write_(config, before, data) {
   const changes = Object.entries(FEM.schema).filter(([name]) => JSON.stringify(before[name]) !== JSON.stringify(data[name]));
   if (!changes.length) return;
-  const sheets = sheetMap_(workbook_(config));
-  const requests = [];
-  const used = new Set(Object.values(sheets).map(sheet => sheet.sheetId));
-  let nextId = 1000;
-  for (const [name, columns] of changes) {
-    if (!sheets[name]) {
-      while (used.has(nextId)) nextId++;
-      used.add(nextId);
-      const gridProperties = { rowCount: Math.max(100, data[name].length + 1), columnCount: columns.length, frozenRowCount: 1 };
-      sheets[name] = { sheetId: nextId, title: name, gridProperties };
-      requests.push({ addSheet: { properties: sheets[name] } });
+  withBook_(config, cached => {
+    const sheets = JSON.parse(JSON.stringify(cached));
+    const requests = [];
+    const used = new Set(Object.values(sheets).map(sheet => sheet.sheetId));
+    let nextId = 1000;
+    for (const [name, columns] of changes) {
+      if (!sheets[name]) {
+        while (used.has(nextId)) nextId++;
+        used.add(nextId);
+        const gridProperties = { rowCount: Math.max(100, data[name].length + 1), columnCount: columns.length, frozenRowCount: 1 };
+        sheets[name] = { sheetId: nextId, title: name, gridProperties };
+        requests.push({ addSheet: { properties: sheets[name] } });
+      }
+      const sheet = sheets[name];
+      const grid = sheet.gridProperties;
+      const rowCount = Math.max(before[name].length, data[name].length) + 1;
+      if (rowCount > grid.rowCount) {
+        requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'ROWS', length: rowCount - grid.rowCount } });
+        grid.rowCount = rowCount;
+      }
+      if (columns.length > grid.columnCount) {
+        requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'COLUMNS', length: columns.length - grid.columnCount } });
+        grid.columnCount = columns.length;
+      }
+      // 舊試算表可能缺少新增欄位的欄名，寫入資料時一併補齊。
+      requests.push({ updateCells: { start: { sheetId: sheet.sheetId, rowIndex: 0, columnIndex: 0 },
+        rows: values_([Object.fromEntries(columns.map(column => [column, column]))], columns), fields: 'userEnteredValue' } });
+      requests.push({ updateCells: {
+        range: { sheetId: sheet.sheetId, startRowIndex: 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: columns.length },
+        rows: values_(data[name], columns),
+        fields: 'userEnteredValue'
+      } });
     }
-    const sheet = sheets[name];
-    const rowCount = Math.max(before[name].length, data[name].length) + 1;
-    if (rowCount > sheet.gridProperties.rowCount) {
-      requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'ROWS', length: rowCount - sheet.gridProperties.rowCount } });
-    }
-    if (columns.length > sheet.gridProperties.columnCount) {
-      requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'COLUMNS', length: columns.length - sheet.gridProperties.columnCount } });
-    }
-    // 舊試算表可能缺少新增欄位的欄名，寫入資料時一併補齊。
-    requests.push({ updateCells: { start: { sheetId: sheet.sheetId, rowIndex: 0, columnIndex: 0 },
-      rows: values_([Object.fromEntries(columns.map(column => [column, column]))], columns), fields: 'userEnteredValue' } });
-    requests.push({ updateCells: {
-      range: { sheetId: sheet.sheetId, startRowIndex: 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: columns.length },
-      rows: values_(data[name], columns),
-      fields: 'userEnteredValue'
-    } });
-  }
-  Sheets.Spreadsheets.batchUpdate({ requests }, config.spreadsheet);
+    // batchUpdate 全部成功或全部不套用，快取過時被拒絕後可安全重試。
+    Sheets.Spreadsheets.batchUpdate({ requests }, config.spreadsheet);
+    keepBook_(config, sheets);
+  });
 }
 
 function managedFile_(config, id) {
