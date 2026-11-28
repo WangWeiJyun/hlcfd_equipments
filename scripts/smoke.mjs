@@ -33,7 +33,11 @@ try {
 
   await page.goto(url + '/?role=INSTRUCTOR');
   await nav('器材主清冊');
+  // 已有資料時新增區預設收合；表格標題列的「＋ 新增功能群組」一鍵展開並帶入資料類型。
+  assert.equal(await page.locator('#catalog-form').isVisible(), false);
+  await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
   await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  assert.equal(await page.locator('#catalog-form').getByLabel('資料類型').inputValue(), 'Groups');
   await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Groups');
   await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
   await page.locator('#catalog-form').getByLabel('計量單位').fill('個');
@@ -251,7 +255,7 @@ try {
 
   await page.getByLabel('預覽角色').selectOption('ADMIN');
   await nav('器材主清冊');
-  await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  await page.getByRole('heading', { name: '器材型號', exact: true }).waitFor();
   await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
   await page.getByRole('status').getByText(/已用於器材型號.*無法刪除/).waitFor();
   await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).first().getByRole('button', { name: '刪除' }).click();
@@ -334,6 +338,19 @@ try {
   await phone.getByRole('navigation').getByRole('button', { name: '建議配發量' }).click();
   await phone.getByRole('cell', { name: '繩索救援繩', exact: true }).waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  // 版面檢查：每個分頁在手機寬度都不能出現整頁左右捲動；表格改成卡片後不會把中文擠成一字一行。
+  for (const tab of await phone.getByRole('navigation').getByRole('button').allTextContents()) {
+    await phone.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click();
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, tab + ' 出現整頁左右捲動');
+    const squeezed = await phone.locator('.data-table td').evaluateAll(cells => cells.filter(cell => cell.offsetParent && cell.getBoundingClientRect().width < 60).length);
+    assert.equal(squeezed, 0, tab + ' 有表格欄位被擠窄');
+  }
+  await phone.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  await phone.locator('.data-table').first().getByRole('button', { name: '編輯' }).first().click();
+  const editor = phone.locator('tr.edit-row .row-editor');
+  assert.ok((await editor.boundingBox()).width > 300, '手機就地編輯區太窄');
+  await phone.locator('[form="row-edit"][name="name"]').press('Escape');
+  assert.equal(await editor.count(), 0);
 
   // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
   const pilotPage = await desktop.newPage();
