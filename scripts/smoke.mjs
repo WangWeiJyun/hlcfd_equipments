@@ -74,7 +74,7 @@ try {
   await page.locator('#catalog-form [name="model"]').fill('D-1');
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.locator('.zone[data-group=""]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  await page.locator('.zone[data-group=""]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把拖拉區捲到畫面中。
   await page.setViewportSize({ width: 1366, height: 1800 });
   await page.locator('#group-board').evaluate(board => board.scrollIntoView({ block: 'start' }));
@@ -97,15 +97,15 @@ try {
   await page.unroute('**/api');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
   await dragModel.getByRole('button', { name: '編輯' }).click();
   await page.locator('[form="row-edit"][name="groupIds"][value="group-pulley"]').check();
   await page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') }).getByRole('button', { name: '儲存' }).click();
   await status('清冊已儲存。');
   await dragModel.getByText('繩索救援鉤環、繩索救援滑輪').waitFor();
-  await page.locator('.zone[data-group="group-pulley"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
-  await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  await page.locator('.zone[data-group="group-pulley"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
+  await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   await nav('系統分級');
   const kitForm = page.locator('#kit-form');
   await kitForm.locator('[name="name"]').fill('模擬繩索救援系統');
@@ -166,6 +166,30 @@ try {
   await page.keyboard.press('ArrowUp');
   await status('新的順序已儲存。');
   assert.deepEqual(await order(), ['group-rope', 'choice']);
+  // 有耗材的功能群組：一個群組設定主件與耗材，器材另填主件與耗材單價。
+  await nav('器材主清冊');
+  await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
+  const catalogForm = page.locator('#catalog-form');
+  await catalogForm.getByLabel('名稱').fill('模擬封箱膠帶');
+  await catalogForm.getByLabel('計量單位').fill('個');
+  assert.equal(await catalogForm.locator('.refill-area').isHidden(), true);
+  await catalogForm.locator('[name="hasRefill"]').check();
+  await catalogForm.getByLabel('主件', { exact: true }).fill('膠帶台');
+  await catalogForm.getByLabel('耗材', { exact: true }).fill('膠帶');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  await page.getByText('含耗材：膠帶台＋膠帶').waitFor();
+  await page.getByRole('button', { name: '＋ 新增器材型號' }).click();
+  await catalogForm.getByLabel('模擬封箱膠帶').check();
+  await catalogForm.locator('[name="name"]').fill('模擬膠帶組');
+  await catalogForm.locator('[name="brand"]').fill('模擬戊牌');
+  await catalogForm.locator('[name="model"]').fill('T-1');
+  await catalogForm.locator('[name="price"]').fill('300');
+  await catalogForm.locator('[name="basePrice"]').fill('220');
+  await catalogForm.locator('[name="refillPrice"]').fill('80');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  await page.getByText('主件 NT$ 220　耗材 NT$ 80').waitFor();
   await nav('建議配發量');
   const rec = page.locator('#recommendation-form');
   await rec.getByLabel('消防單位').selectOption('unit-east');
@@ -199,6 +223,14 @@ try {
   await demand.getByRole('button', { name: '儲存填報' }).click();
   await status('需求已儲存。');
   await page.getByRole('cell', { name: '提拉組合：選項二', exact: true }).waitFor();
+  // 有耗材的功能群組可只填耗材補充，不受建議配發量限制。
+  await demand.locator('[name="target"]').selectOption({ label: '模擬封箱膠帶' });
+  await demand.locator('[name="scope"]').selectOption('REFILL');
+  await page.getByText('只買耗材：膠帶，不受建議配發量限制。').waitFor();
+  await demand.getByLabel('需求數量').fill('10');
+  await demand.getByRole('button', { name: '儲存填報' }).click();
+  await status('需求已儲存。');
+  await page.locator('.data-table .tag', { hasText: '只買耗材：膠帶' }).first().waitFor();
   assert.equal(await page.getByRole('navigation').getByRole('button', { name: '採購選品' }).count(), 0);
 
   await page.getByLabel('預覽角色').selectOption('PROCUREMENT');
@@ -221,6 +253,16 @@ try {
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   assert.equal(await page.getByRole('cell', { name: '救援繩／模擬甲牌／R-100' }).count(), 0);
+  // 同一功能群組可另選只買耗材，單價自動帶入耗材參考單價。
+  const tapeOption = await item.locator('[name="equipmentId"] option', { hasText: '模擬膠帶組' }).getAttribute('value');
+  await item.locator('[name="equipmentId"]').selectOption(tapeOption);
+  assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '300');
+  await item.locator('[name="scope"]').selectOption('REFILL');
+  assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '80');
+  await item.getByLabel('採購數量').fill('10');
+  await item.getByRole('button', { name: '儲存選品' }).click();
+  await status('選品已儲存。');
+  await page.getByText('模擬膠帶組／模擬戊牌／T-1（只買耗材：膠帶）').waitFor();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: '匯出 CSV' }).click();
   assert.match((await csv).suggestedFilename(), /\.csv$/);
@@ -342,10 +384,20 @@ try {
   for (const tab of await phone.getByRole('navigation').getByRole('button').allTextContents()) {
     await phone.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, tab + ' 出現整頁左右捲動');
-    const squeezed = await phone.locator('.data-table td').evaluateAll(cells => cells.filter(cell => cell.offsetParent && cell.getBoundingClientRect().width < 60).length);
+    // 被擠壓的欄位會又窄又高（中文一字一行）；卡片內並排的短欄位只有一行，不算擠壓。
+    const squeezed = await phone.locator('.data-table td').evaluateAll(cells => cells.filter(cell => {
+      if (!cell.offsetParent) return false;
+      const box = cell.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(cell).lineHeight) || 24;
+      return box.width < 80 && box.height > line * 3;
+    }).length);
     assert.equal(squeezed, 0, tab + ' 有表格欄位被擠窄');
   }
+  // 手機專用排版：導覽在底部且位於畫面內；輸入框字級 16px，iPhone 點選時不會自動放大。
+  const bar = await phone.locator('#navigation').boundingBox();
+  assert.ok(bar.y + bar.height <= 844 && bar.y > 844 - 120, '手機導覽列不在畫面底部');
   await phone.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  assert.equal(await phone.locator('main input, main select').evaluateAll(fields => fields.filter(field => field.offsetParent && field.type !== 'checkbox' && parseFloat(getComputedStyle(field).fontSize) < 16).length), 0);
   await phone.locator('.data-table').first().getByRole('button', { name: '編輯' }).first().click();
   const editor = phone.locator('tr.edit-row .row-editor');
   assert.ok((await editor.boundingBox()).width > 300, '手機就地編輯區太窄');

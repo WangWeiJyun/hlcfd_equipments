@@ -2,25 +2,29 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note'],
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName'],
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice'],
     Kits: ['id', 'name', 'active', 'tag', 'note'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
     KitOptionItems: ['optionId', 'groupId', 'quantity'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId'],
-    Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy', 'kitId', 'choices'],
+    Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy', 'kitId', 'choices', 'scope'],
     Quotes: ['id', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy', 'deletedAt'],
     QuoteEquipment: ['quoteId', 'equipmentId'],
     Plans: ['id', 'year', 'name', 'budget', 'status', 'version', 'updatedAt'],
-    PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure'],
+    PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope'],
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId'],
     Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy'],
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note'], Equipment: ['note', 'tag', 'colors'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'],
-    Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId'] };
+  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice'],
+    Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId'],
+    PlanItems: ['scope'] };
+  // 有耗材的功能群組（例如膠帶台＋膠帶）可分開採購：空白為全套（主件＋耗材），REFILL 只買耗材，BASE 只買主件。
+  const scopes = ['', 'REFILL', 'BASE'];
+  const scopeNames = { '': '全套', REFILL: '只買耗材', BASE: '只買主件' };
   // 依人數配發的基準：編制人數或實際人數。
   const bases = { QUOTA: 'staffQuota', ACTUAL: 'staffActual' };
   // 架構版 1 之後新增的資料表；舊試算表缺少時視為空表，第一次寫入時建立工作表。
@@ -126,6 +130,18 @@ const FEM = (() => {
     return colors.join('、');
   }
 
+  const optionalPrice = (value, field) => value === '' || value === null || value === undefined ? '' : integer(value, field, 0, maxAmount);
+
+  // 購買內容：只有設定主件與耗材的功能群組可選只買耗材或只買主件。
+  function scopeOf(group, value) {
+    const scope = value ?? '';
+    ensure(scopes.includes(scope), '購買內容有誤。');
+    ensure(!scope || group.baseName, '「' + group.name + '」沒有設定耗材，只能採購全套。');
+    return scope;
+  }
+  const scopeLabel = (group, scope) => !group?.baseName ? '' : scope === 'REFILL' ? '只買耗材：' + group.refillName : scope === 'BASE' ? '只買主件：' + group.baseName :
+    '全套：' + group.baseName + '＋' + group.refillName;
+
   const headcount = value => value === '' || value === null || value === undefined ? '' : integer(value, '人數', 0, 100000);
 
   function saveCatalog(data, context, input) {
@@ -139,6 +155,14 @@ const FEM = (() => {
       entry.measure = label(input.measure, '計量單位', 20);
       entry.tag = tagValue(input.tags ?? input.tag);
       entry.note = noteOf(input, old);
+      // 主件與耗材名稱須一起填或一起留白；已有分開採購的需求或選品時不可取消。
+      const baseName = input.baseName ?? old?.baseName ?? '';
+      const refillName = input.refillName ?? old?.refillName ?? '';
+      ensure(!baseName === !refillName, '有耗材的功能群組須同時填寫主件與耗材名稱。');
+      entry.baseName = baseName ? label(baseName, '主件名稱', 40) : '';
+      entry.refillName = refillName ? label(refillName, '耗材名稱', 40) : '';
+      ensure(entry.baseName || !old || ![...data.Demands, ...data.PlanItems].some(item => item.groupId === old.id && item.scope),
+        '已有只買耗材或只買主件的需求或選品，無法取消耗材設定。');
     }
     if (table === 'Units') {
       entry.staffQuota = headcount(input.staffQuota ?? old?.staffQuota);
@@ -146,7 +170,8 @@ const FEM = (() => {
     }
     if (table === 'Equipment') {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount),
-        note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? '') });
+        note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? ''),
+        basePrice: optionalPrice(input.basePrice ?? old?.basePrice ?? '', '主件參考單價'), refillPrice: optionalPrice(input.refillPrice ?? old?.refillPrice ?? '', '耗材參考單價') });
       const ids = input.groupIds ?? (input.groupId === undefined ? groupsOf(old) : [input.groupId].filter(Boolean));
       placeEquipment(data, entry, ids);
     }
@@ -404,15 +429,17 @@ const FEM = (() => {
     const period = year(input.year);
     const quantity = goal.kitId ? integer(input.quantity, '申請等級', 0, 3) : integer(input.quantity, '需求數量', 0, 100000);
     const choices = goal.kitId ? (quantity ? resolveChoices(data, goal.kitId, quantity, input.choices) : '{}') : '';
+    const scope = goal.kitId ? '' : scopeOf(row(data.Groups, goal.groupId, '功能群組'), input.scope);
     const note = input.note ? label(input.note, '備註', 500) : '';
-    const recommendation = data.Recommendations.find(entry => entry.unitId === unit.id && sameTarget(entry, goal));
+    // 建議配發量以全套計；只買耗材或主件的補充需求不受建議量限制。
+    const recommendation = scope ? null : data.Recommendations.find(entry => entry.unitId === unit.id && sameTarget(entry, goal));
     const recommendedQuantity = recommendation ? recommendation.quantity : '';
     const exceeds = recommendation && quantity > recommendation.quantity;
     ensure(!exceeds || input.exceptionReason, goal.kitId ? '申請等級高於建議等級，請填寫理由。' : '需求超過建議配發量，請填寫超量理由。');
     const exceptionReason = exceeds ? label(input.exceptionReason, '超量理由', 500) : '';
-    const old = data.Demands.find(item => item.year === period && item.unitId === unit.id && sameTarget(item, goal));
+    const old = data.Demands.find(item => item.year === period && item.unitId === unit.id && sameTarget(item, goal) && (item.scope || '') === scope);
     const entry = { id: old ? old.id : context.id(), year: period, unitId: unit.id, groupId: goal.groupId, quantity, recommendedQuantity,
-      exceptionReason, note, updatedAt: context.now, updatedBy: context.user.email, kitId: goal.kitId, choices };
+      exceptionReason, note, updatedAt: context.now, updatedBy: context.user.email, kitId: goal.kitId, choices, scope };
     update(data.Demands, entry);
     audit(data, context, 'SAVE_DEMAND', entry.id);
     return entry;
@@ -421,8 +448,8 @@ const FEM = (() => {
   function demandSummary(demands) {
     const totals = new Map();
     for (const demand of demands) {
-      const key = demand.year + '|' + demand.groupId + '|' + (demand.kitId || '');
-      if (!totals.has(key)) totals.set(key, { year: demand.year, groupId: demand.groupId, kitId: demand.kitId || '', quantity: 0, units: 0, exceptions: 0, combos: {} });
+      const key = demand.year + '|' + demand.groupId + '|' + (demand.kitId || '') + '|' + (demand.scope || '');
+      if (!totals.has(key)) totals.set(key, { year: demand.year, groupId: demand.groupId, kitId: demand.kitId || '', scope: demand.scope || '', quantity: 0, units: 0, exceptions: 0, combos: {} });
       const total = totals.get(key);
       // 系統的需求以套計：每個單位一套，依「等級＋選項」分組統計。
       if (demand.kitId) {
@@ -477,14 +504,17 @@ const FEM = (() => {
     const groupId = input.groupId || (memberships.length === 1 ? memberships[0] : '');
     ensure(memberships.includes(groupId), '這個器材屬於多個功能群組，請選擇要用在哪個功能群組。');
     const group = row(data.Groups, groupId, '功能群組');
-    const existing = data.PlanItems.find(item => item.planId === plan.id && item.groupId === group.id);
+    // 同一功能群組、同一購買內容限選一款；有耗材的群組可另選只買耗材或只買主件。
+    const scope = scopeOf(group, input.scope);
+    const existing = data.PlanItems.find(item => item.planId === plan.id && item.groupId === group.id && (item.scope || '') === scope);
     const otherTotal = planTotal(data, plan.id) - (existing ? existing.quantity * existing.unitPrice : 0);
     if (quantity) {
       ensure(group.active && equipment.active, '功能群組及器材必須為啟用狀態。');
       const unitPrice = integer(input.unitPrice, '採購單價', 0, maxAmount);
       ensure(otherTotal + quantity * unitPrice <= plan.budget, '選品超過採購預算。');
       update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id,
-        equipmentId: equipment.id, quantity, unitPrice, itemLabel: [equipment.name, equipment.brand, equipment.model].join('／'), measure: group.measure });
+        equipmentId: equipment.id, quantity, unitPrice, measure: group.measure, scope,
+        itemLabel: [equipment.name, equipment.brand, equipment.model].join('／') + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
     } else {
       ensure(existing && existing.equipmentId === equipment.id, '請選擇目前已選品的器材刪除。');
       data.PlanItems = data.PlanItems.filter(item => item.id !== existing.id);
@@ -556,7 +586,7 @@ const FEM = (() => {
     }
     for (const [groupId, need] of Object.entries(planNeeds(data, plan.id))) {
       const group = row(data.Groups, groupId, '功能群組');
-      const picked = items.find(item => item.groupId === groupId)?.quantity || 0;
+      const picked = items.find(item => item.groupId === groupId && !item.scope)?.quantity || 0;
       ensure(picked >= need, '系統需要「' + group.name + '」' + need + ' ' + group.measure + '，目前選品 ' + picked + ' ' + group.measure + '，請補足後再確認。');
     }
     ensure(planTotal(data, plan.id) <= plan.budget, '選品超過採購預算。');
@@ -678,7 +708,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, addedColumns, addedTables, levels, bases, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

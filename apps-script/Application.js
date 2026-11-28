@@ -173,8 +173,9 @@ function createFEMApp_() {
   }
 
   function validateTables(data) {
-    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople'];
-    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors'];
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice'];
+    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
+      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -197,7 +198,7 @@ function createFEMApp_() {
       .map(table => [table, new Map(data[table].map(entry => [entry.id, entry]))]));
     unique(data.Users, entry => entry.email);
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
-    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId]));
+    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId, entry.scope]));
     unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId]));
     unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId]));
     const targetOk = entry => entry.groupId ? entry.kitId === '' && maps.Groups.has(entry.groupId) : maps.Kits.has(entry.kitId);
@@ -226,7 +227,13 @@ function createFEMApp_() {
         (line.unitId === '' || maps.Units.has(line.unitId)), '備份採購系統有誤。');
     }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
-    unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId]));
+    unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId, entry.scope]));
+    // 只買耗材或只買主件僅限設定主件與耗材名稱的功能群組。
+    const scopeOk = entry => FEM.scopes.includes(entry.scope) && (!entry.scope || (entry.groupId && maps.Groups.get(entry.groupId)?.baseName !== ''));
+    for (const group of data.Groups) {
+      FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40, '備份功能群組的主件與耗材名稱有誤。');
+    }
+    FEM.ensure([...data.Demands, ...data.PlanItems].every(scopeOk), '備份的購買內容有誤。');
     for (const user of data.Users) {
       FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
         (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
@@ -242,7 +249,7 @@ function createFEMApp_() {
       FEM.year(demand.year);
       FEM.integer(demand.quantity, '需求數量', 0, 100000);
       if (demand.recommendedQuantity !== '') FEM.integer(demand.recommendedQuantity, '建議配發數量', 0, 100000);
-      const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity;
+      const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity && !demand.scope;
       FEM.ensure(Boolean(demand.exceptionReason) === exceeds && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
       FEM.ensure(targetOk(demand) && maps.Units.has(demand.unitId) && (demand.kitId
         ? demand.quantity <= 3 && (demand.quantity ? choicesOk(demand.kitId, demand.quantity, demand.choices) : demand.choices === '{}')

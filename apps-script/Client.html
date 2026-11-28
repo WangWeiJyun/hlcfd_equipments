@@ -10,6 +10,19 @@
   const currentYear = Number(today.slice(0, 4));
   const roleLabels = { ADMIN: '系統管理員', INSTRUCTOR: '教官團', PROCUREMENT: '採購承辦人', UNIT: '單位填報人', VIEWER: '唯讀查詢人' };
   const tabs = { overview: '總覽', catalog: '器材主清冊', kits: '系統分級', recommendations: '建議配發量', demands: '需求填報', procurement: '採購選品', quotes: 'PDF 估價單', history: '配發紀錄', settings: '帳號與備份' };
+  // 導覽圖示（手機底部分頁列與桌機側欄共用）。
+  const iconPaths = {
+    overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    catalog: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
+    kits: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5"/>',
+    recommendations: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 13l2 2 4-4"/>',
+    demands: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13 7l4 4"/>',
+    procurement: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11L21 7H6"/>',
+    quotes: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/><path d="M9 13h8M9 17h6"/>',
+    history: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    settings: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M17 4a4 4 0 010 8"/><path d="M22 21c0-3-2-5-4-5.5"/>'
+  };
+  const icon = tab => '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + iconPaths[tab] + '</svg>';
   const catalogNames = { Units: '消防單位', Groups: '功能群組', Equipment: '器材型號' };
   const text = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const amt = value => number.format(value);
@@ -94,6 +107,7 @@
     loginShown = true;
     $('#navigation').replaceChildren();
     $('#identity').replaceChildren();
+    $('#account').replaceChildren();
     const emailForm = form('login-email', input('email', '電子信箱', loginEmail, 'email', 'required maxlength="254" autocomplete="email" inputmode="email"') +
       '<div class="buttons">' + btn('寄送驗證碼', 'primary') + '</div>');
     const codeForm = form('login-code', help('驗證碼已寄到 ' + loginEmail + '，10 分鐘內有效。找不到信時請查看垃圾郵件。') +
@@ -387,6 +401,36 @@
       '<input class="tag-new" name="colorNew" maxlength="200" aria-label="新增顏色（多個以「、」分隔）" placeholder="＋ 新增顏色"' + owner + '></div>' +
       '<small class="muted">依清單順序為第 1、2、3…色，已選的顏色排在前面。</small></div></fieldset>';
   }
+  // 有耗材的功能群組：主件（例如膠帶台）與耗材（例如膠帶）可分開採購。
+  const groupOf = id => state.data.groups.find(group => group.id === id);
+  const hasRefill = id => Boolean(groupOf(id)?.baseName);
+  const scopeNames = { '': '全套', REFILL: '只買耗材', BASE: '只買主件' };
+  const scopeLabel = (groupId, scope) => {
+    const group = groupOf(groupId);
+    if (!group?.baseName) return '';
+    return scope === 'REFILL' ? '只買耗材：' + group.refillName : scope === 'BASE' ? '只買主件：' + group.baseName : '全套：' + group.baseName + '＋' + group.refillName;
+  };
+  const scopeTag = entry => entry.groupId && hasRefill(entry.groupId) ? ' ' + tag(scopeLabel(entry.groupId, entry.scope || ''), entry.scope ? 'kind' : 'set') : '';
+  const scopeSelect = (name, groupId, selected) => '<label>購買內容<select name="' + name + '">' + ['', 'REFILL', 'BASE'].map(scope =>
+    option(scopeLabel(groupId, scope), scope, selected || '')).join('') + '</select></label>';
+  function refillField(group, formId = '') {
+    const owner = formId ? ' form="' + formId + '"' : '';
+    const on = Boolean(group?.baseName);
+    return '<fieldset class="refill-picker"><legend>耗材（選填）</legend><label class="inline"><input type="checkbox" name="hasRefill" data-refill-toggle' + owner + (on ? ' checked' : '') +
+      '>有耗材，主件與耗材可分開採購（例如膠帶台＋膠帶）</label><div class="fields refill-area"' + (on ? '' : ' hidden') + '>' +
+      '<label>主件<input name="baseName" maxlength="40" placeholder="例如膠帶台" value="' + text(group?.baseName || '') + '"' + owner + '></label>' +
+      '<label>耗材<input name="refillName" maxlength="40" placeholder="例如膠帶" value="' + text(group?.refillName || '') + '"' + owner + '></label></div></fieldset>';
+  }
+  const readRefill = f => f.has('hasRefill') ? { baseName: String(f.get('baseName') || '').trim(), refillName: String(f.get('refillName') || '').trim() } : { baseName: '', refillName: '' };
+  const priceValue = value => value === '' || value === null ? '' : Number(value);
+  // 器材屬於有耗材的功能群組時，另填主件與耗材的參考單價（選填）。
+  const refillPrices = (item, formId = '', always = false) => {
+    if (!always && !groupIdsOf(item).some(hasRefill)) return '';
+    const owner = formId ? ' form="' + formId + '"' : '';
+    const field = (name, caption) => '<label>' + caption + '<input class="cell-input" name="' + name + '" type="number" min="0" max="1000000000" step="1" placeholder="未填" value="' +
+      text(item?.[name] ?? '') + '"' + owner + '></label>';
+    return field('basePrice', '主件參考單價（元，選填）') + field('refillPrice', '耗材參考單價（元，選填）');
+  };
   const readColors = f => f.has('hasColors') ? [...new Set([...f.getAll('colors'), ...String(f.get('colorNew') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean)])] : [];
   // 以長度計量的列顯示「50 公尺 × 2 條」，另列總長度。
   function pieceText(part, count, measure) {
@@ -683,7 +727,7 @@
       '<h3>' + text(title) + ' <span class="count">' + amt(members.length) + '</span></h3>' + (caption ? '<p class="help">' + caption + '</p>' : '') +
       '<div class="chips">' + (members.length ? members.map(item => '<div class="chip" data-equipment="' + text(item.id) + '" data-group="' + text(id) + '">' +
         '<button type="button" class="handle" data-drag aria-label="拖曳 ' + text(equipmentLabel(item)) + '" title="按住拖曳到其他功能群組">⠿</button>' +
-        '<span>' + text(equipmentLabel(item)) + '</span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
+        '<span><b>' + text(item.name) + '</b> <small class="muted">' + text(item.brand) + '　' + text(item.model) + '</small></span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
     return '<div id="group-board"><div class="board">' + zone('', '未分組', '尚未歸入功能群組，不能加入採購。', items.filter(item => !groupIdsOf(item).length)) + '</div>' +
       groupsByTag(groups).map(([name, list]) => '<h3 class="board-section">' + text(name) + '</h3><div class="board">' +
         list.map(entry => zone(entry.id, entry.name, [text(entry.measure), entry.active ? '' : tag('停用', true)].filter(Boolean).join(' '),
@@ -703,11 +747,11 @@
       select('table', '資料類型', Object.entries(catalogNames).filter(([key]) => key !== 'Units'), type) +
       (type === 'Equipment' ? groupField : '') +
       input('name', '名稱', entry?.name, 'text', 'required maxlength="120"') +
-      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') : '') +
+      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') + refillField(entry) : '') +
       tagField('標籤（選填，可複選）', entry?.tag) + (type === 'Equipment' ? colorField(entry?.colors) : '') +
       (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
         input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
-        whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000)) : '') +
+        whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000) + refillPrices(entry, '', data.groups.some(group => group.baseName))) : '') +
       input('note', '備註（選填）', entry?.note, 'text', 'maxlength="500"') +
       enabled(entry?.active ?? true) + '<div class="buttons">' + btn(entry ? '儲存' : '新增', 'primary') + (entry ? action('取消', 'newCatalog', type) : '') + '</div>'),
       !data.equipment.length, Boolean(state.catalog)) : '';
@@ -725,26 +769,32 @@
     const itemEditor = item => ({ full: '<div class="row-editor"><h3>編輯器材型號</h3><div class="fields">' +
       cell('name', '名稱', item.name, 'required maxlength="120"') + cell('brand', '品牌', item.brand, 'required maxlength="120"') +
       cell('model', '型號', item.model, 'required maxlength="120"') + cell('price', '參考單價（元）', item.price, 'type="number" min="0" max="1000000000" step="1" required') +
-      cell('note', '備註', item.note, 'maxlength="500"') + '</div>' +
+      cell('note', '備註', item.note, 'maxlength="500"') + refillPrices(item, 'row-edit') + '</div>' +
       '<div class="editor-sides">' + groupChecks(groupIdsOf(item), 'row-edit') +
       '<div class="stack-tight">' + tagField('標籤', item.tag, 'row-edit') + (groupTag(item) ? '<small class="muted">功能群組標籤：' + text(groupTag(item)) + '</small>' : '') +
       colorField(item.colors, 'row-edit') + '</div></div>' + rowButtons + '</div>' });
-    const itemHeaders = ['器材／品牌／型號', '功能群組', '標籤', '顏色', '參考單價', '備註', '狀態', ...(canEdit ? ['操作'] : [])];
+    // 精簡顯示：名稱為主，品牌型號、標籤、顏色與備註以小字附在名稱下方。
+    const itemHeaders = ['器材型號', '功能群組', '參考單價', '狀態', ...(canEdit ? ['操作'] : [])];
+    const itemCell = item => {
+      const chips = [itemTags(item) ? tagChips(item.tag) + (groupTag(item) ? ' <span class="inherited-tags">' + tagChips(groupTag(item)) + '</span>' : '') : '',
+        item.colors ? colorChips(item.colors) : ''].filter(Boolean).join(' ');
+      return '<div class="item-cell"><b class="item-name">' + text(item.name) + '</b><small class="item-spec">' + text(item.brand) + '　' + text(item.model) + '</small>' +
+        (chips ? '<div class="item-chips">' + chips + '</div>' : '') + (item.note ? '<small class="note-line" title="' + text(item.note) + '">' + text(item.note) + '</small>' : '') + '</div>';
+    };
+    const priceCell = item => money(item.price) + (item.basePrice !== '' && item.basePrice !== undefined || item.refillPrice !== '' && item.refillPrice !== undefined ?
+      '<small class="item-spec">' + [item.basePrice !== '' && item.basePrice !== undefined ? '主件 ' + money(item.basePrice) : '', item.refillPrice !== '' && item.refillPrice !== undefined ? '耗材 ' + money(item.refillPrice) : ''].filter(Boolean).join('　') + '</small>' : '');
     const addButton = (caption, command, type) => canEdit ? '<button type="button" class="btn small add" data-action="' + command + '" data-id="' + type + '">＋ ' + text(caption) + '</button>' : '';
     const titled = (title, tools, content) => '<section class="panel"><div class="title-row"><h2>' + text(title) + '</h2>' + tools + '</div>' + content + '</section>';
     const equipment = titled('器材型號', addButton('新增器材型號', 'newCatalog', 'Equipment'), table(itemHeaders, itemList.map(item => editingItem(item.id) ? itemEditor(item) :
-      ['<b class="item-name">' + text(item.name) + '</b><small class="item-spec">' + text(item.brand + '／' + item.model) + '</small>',
-        groupIdsOf(item).length ? text(groupNames(item)) : tag('未分組', 'warn'), itemTags(item) ? tagChips(item.tag) + (groupTag(item) ? ' <span class="inherited-tags">' + tagChips(groupTag(item)) + '</span>' : '') : '—',
-        item.colors ? colorChips(item.colors) : '—', money(item.price),
-        item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', equipmentActive(item) ? tag('啟用') : tag('停用', true),
+      [itemCell(item), groupIdsOf(item).length ? text(groupNames(item)) : tag('未分組', 'warn'), priceCell(item), equipmentActive(item) ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])]), '目前沒有資料。', 'item-table'));
     // 功能群組表依標籤分段；同一群組可能出現在多個標籤下，就地編輯欄位只在第一次出現時顯示，避免表單欄位重複。
     let editShown = false;
     const headers = ['群組', '標籤', '計量單位', '備註', '狀態', ...(canEdit ? ['操作'] : [])];
     const groupRow = item => editingGroup(item.id) && !editShown && (editShown = true) ? { full: '<div class="row-editor"><h3>編輯功能群組</h3><div class="fields">' +
       cell('name', '群組名稱', item.name, 'required maxlength="120"') + cell('measure', '計量單位', item.measure, 'required maxlength="20"') +
-      cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + tagField('標籤', item.tag, 'row-edit') + rowButtons + '</div>' } :
-      [text(item.name), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
+      cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
+      [text(item.name) + (item.baseName ? '<small class="item-spec">含耗材：' + text(item.baseName) + '＋' + text(item.refillName) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])];
     const groups = titled('功能群組', addButton('新增功能群組', 'newCatalog', 'Groups'), (groupList.length ? '<div class="table-wrap"><table class="data-table group-table"><thead><tr>' + headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') +
       '</tr></thead><tbody>' + groupsByTag(groupList).map(([name, list]) => '<tr class="section-row"><th scope="rowgroup" colspan="' + headers.length + '">' + text(name) +
@@ -840,7 +890,7 @@
     const data = state.data;
     return table(['年度', ...(!isUnit() ? ['單位'] : []), '項目', '數量或等級', '組合選項', '填報時建議', '超量理由', '備註', ...(editable ? ['操作'] : [])],
       [...rows].sort((a, b) => b.year - a.year).map(entry => [text(entry.year), ...(!isUnit() ? [text(label(data.units, entry.unitId))] : []),
-        text(targetName(entry)), text(targetAmount(entry, entry.quantity)), text(choiceLabel(entry.choices) || '—'),
+        text(targetName(entry)) + scopeTag(entry), text(targetAmount(entry, entry.quantity)), text(choiceLabel(entry.choices) || '—'),
         entry.recommendedQuantity === '' ? '—' : text(targetAmount(entry, entry.recommendedQuantity)),
         entry.exceptionReason ? tag(entry.kitId ? '高於建議' : '超量', 'warn') + ' ' + text(entry.exceptionReason) : '—', entry.note ? text(entry.note) : '—', ...(editable ? [action('編輯', 'editDemand', entry.id)] : [])]));
   }
@@ -851,7 +901,7 @@
       return comboLabel(Number(level), rest.join('|')) + ' ×' + amt(count);
     }).join('、') || '—';
     return table(['年度', '項目', '總需求量', '等級與組合分布', '填報單位數', '超量填報單位數'], [...rows].sort((a, b) => b.year - a.year).map(entry =>
-      [text(entry.year), text(targetName(entry)), entry.kitId ? amt(entry.quantity) + ' 套' : text(targetAmount(entry, entry.quantity)), text(spread(entry)), amt(entry.units), amt(entry.exceptions)]));
+      [text(entry.year), text(targetName(entry)) + scopeTag(entry), entry.kitId ? amt(entry.quantity) + ' 套' : text(targetAmount(entry, entry.quantity)), text(spread(entry)), amt(entry.units), amt(entry.exceptions)]));
   }
 
   function demands() {
@@ -861,6 +911,7 @@
     const control = canEdit ? panel('填報年度需求', form('demand-form', group(yearField(entry?.year ?? currentYear) +
       (isUnit() ? '' : select('unitId', '填報單位', activeOptions(data.units), entry?.unitId, '選擇消防單位')) +
       targetSelect('target', '項目', targetValue(entry)) +
+      '<div id="demand-scope" hidden></div>' +
       '<div id="demand-quantity">' + whole('quantity', '需求數量', entry?.kitId ? 1 : entry?.quantity ?? 1, 0, 100000) + '</div>' +
       '<div id="demand-level" hidden>' + levelSelect('level', '申請等級', entry?.kitId ? entry.quantity : 1, 0) + '</div>') +
       '<div id="demand-kit" hidden><div class="fields" id="demand-choices"></div>' +
@@ -925,8 +976,8 @@
         data.equipment.filter(item => item.active && groupIdsOf(item).includes(group.id)).map(item =>
           option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, '')).join('')).join('') + '</optgroup>').join('');
       const selector = editable ? panel('選品與數量', form('item-form', group('<label>器材<select name="equipmentId" required>' + option('選擇器材', '', '') + pickOptions + '</select></label>' +
-        whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000)) +
-        help('同一功能群組限選一款。選擇同群組的其他品牌或型號時，會替換原選品。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
+        '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000)) +
+        help('同一功能群組限選一款；有耗材的功能群組可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
       const lines = data.planKits.filter(line => line.planId === plan.id);
       const needs = planNeedsOf(plan.id);
       const kits = data.kits.filter(kit => kit.active);
@@ -949,7 +1000,7 @@
       }) : [];
       const pieces = planPieces(plan.id);
       const needRows = Object.entries(needs).map(([groupId, need]) => {
-        const picked = items.find(item => item.groupId === groupId);
+        const picked = items.find(item => item.groupId === groupId && !item.scope);
         const short = (picked?.quantity || 0) < need;
         const measure = data.groups.find(entry => entry.id === groupId)?.measure || '';
         // 依選定型號的顏色順序把第 1、2、3…色換成實際顏色；型號顏色不足時提醒。
@@ -1071,6 +1122,13 @@
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
     $('#identity').innerHTML = '<b>' + text(roleLabels[user.role]) + '</b>' + text(user.email);
+    $('#account').innerHTML = '<span class="account-role">' + text(roleLabels[user.role]) + '</span><span class="account-email">' + text(user.email) + '</span>' +
+      (signedIn ? '<button type="button" class="btn small" data-logout>登出</button>' : '');
+    $('#account [data-logout]')?.addEventListener('click', event => run(async () => {
+      await call('logout');
+      setSession('');
+      showLogin();
+    }, event.currentTarget));
     if (signedIn) {
       const logout = document.createElement('button');
       logout.className = 'btn small';
@@ -1083,7 +1141,7 @@
       $('#identity').append(logout);
     }
     $('#navigation').innerHTML = allowed.map(tab => '<button type="button" data-tab="' + tab + '"' +
-      (state.tab === tab ? ' aria-current="page"' : '') + '><span class="nav-mark" aria-hidden="true"></span>' + text(tabs[tab]) + '</button>').join('');
+      (state.tab === tab ? ' aria-current="page"' : '') + '>' + icon(tab) + '<span class="nav-text">' + text(tabs[tab]) + '</span></button>').join('');
     // 手機的橫向導覽列重畫後捲回目前的分頁。
     const current = $('#navigation [aria-current]');
     if (current) current.parentElement.scrollLeft = current.offsetLeft - 8;
@@ -1121,6 +1179,22 @@
     return formElement.dataset.operationId;
   }
 
+  // 採購選品：有耗材的功能群組顯示「購買內容」，單價依全套、主件或耗材的參考單價帶入。
+  function itemScope(scope, price = true) {
+    const [groupId] = String($('#item-form [name="equipmentId"]').value).split('|');
+    const box = $('#item-scope');
+    box.innerHTML = hasRefill(groupId) ? scopeSelect('scope', groupId, scope) : '';
+    box.hidden = !box.innerHTML;
+    if (price) itemPrice();
+  }
+  function itemPrice() {
+    const [, equipmentId] = String($('#item-form [name="equipmentId"]').value).split('|');
+    const item = state.data.equipment.find(entry => entry.id === equipmentId);
+    const scope = $('#item-form [name="scope"]')?.value || '';
+    const price = scope === 'REFILL' ? item?.refillPrice : scope === 'BASE' ? item?.basePrice : item?.price;
+    $('#item-form [name="unitPrice"]').value = price ?? '';
+  }
+
   function bindScreen() {
     bindBoard();
     document.querySelectorAll('details[data-fold]').forEach(fold => fold.addEventListener('toggle', () => {
@@ -1133,6 +1207,12 @@
     bindKitGrids();
     document.querySelectorAll('[data-color-toggle]').forEach(toggle => toggle.addEventListener('change', () => {
       toggle.closest('fieldset').querySelector('.color-area').hidden = !toggle.checked;
+    }));
+    document.querySelectorAll('[data-refill-toggle]').forEach(toggle => toggle.addEventListener('change', () => {
+      const area = toggle.closest('fieldset').querySelector('.refill-area');
+      area.hidden = !toggle.checked;
+      area.querySelectorAll('input').forEach(field => { field.required = toggle.checked; });
+      if (toggle.checked) area.querySelector('input').focus();
     }));
     $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
     $('#option-items')?.addEventListener('click', event => {
@@ -1149,15 +1229,16 @@
     bind('row-edit', f => {
       const { table, id } = state.inline;
       const payload = table === 'Groups'
-        ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active') }
+        ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active'), ...readRefill(f) }
         : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), groupIds: f.getAll('groupIds'), price: Number(f.get('price')), note: f.get('note'), active: f.has('active'),
-          tags: readTags(f), colors: readColors(f) };
+          tags: readTags(f), colors: readColors(f), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) };
       return save('saveCatalog', payload, '清冊已儲存。', () => { state.inline = null; });
     });
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupIds: f.getAll('groupIds'), measure: f.get('measure'), tags: readTags(f), colors: readColors(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')), note: f.get('note') },
+      active: f.has('active'), groupIds: f.getAll('groupIds'), measure: f.get('measure'), tags: readTags(f), colors: readColors(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')), note: f.get('note'),
+      ...(f.get('table') === 'Groups' ? readRefill(f) : {}), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });
@@ -1185,18 +1266,25 @@
       const level = demandForm.elements.namedItem('level');
       const reason = demandForm.elements.namedItem('exceptionReason');
       let kept = state.demand?.choices || '';
-      const recommendation = () => state.data.recommendations.find(entry =>
+      let keptScope = state.demand?.scope || '';
+      const scopeNow = () => demandForm.elements.namedItem('scope')?.value || '';
+      // 建議量以全套計；只買耗材或主件時不比對建議量。
+      const recommendation = () => scopeNow() ? null : state.data.recommendations.find(entry =>
         entry.unitId === (isUnit() ? state.data.user.unitId : unit.value) && sameTargetAs(entry, parseTarget(goal.value)));
       const update = () => {
         const isKit = toggleKit(demandForm, 'demand');
-        const { kitId } = parseTarget(goal.value);
+        const { kitId, groupId } = parseTarget(goal.value);
+        const scoped = !isKit && hasRefill(groupId);
+        if (scoped && !demandForm.elements.namedItem('scope')) $('#demand-scope').innerHTML = scopeSelect('scope', groupId, keptScope);
+        if (!scoped) $('#demand-scope').innerHTML = '';
+        $('#demand-scope').hidden = !scoped;
         const current = $('#demand-choices').querySelector('[name="choice"]') ? JSON.stringify(readChoices($('#demand-choices'))) : kept;
         $('#demand-choices').innerHTML = isKit ? choiceFields(kitId, Number(level.value), current) : '';
         $('#demand-kit').hidden = !isKit || !$('#demand-choices').innerHTML;
         const entry = recommendation();
         const selected = Boolean(goal.value && (isUnit() || unit.value));
-        $('#demand-guidance').textContent = !selected ? '' : entry ? '教官團建議' + (isKit ? levelNames[entry.quantity] : '配發量 ' + amt(entry.quantity)) :
-          '教官團尚未設定此項目的建議。';
+        $('#demand-guidance').textContent = !selected ? '' : scopeNow() ? scopeLabel(groupId, scopeNow()) + '，不受建議配發量限制。' :
+          entry ? '教官團建議' + (isKit ? levelNames[entry.quantity] : '配發量 ' + amt(entry.quantity)) : '教官團尚未設定此項目的建議。';
         $('#use-recommendation').hidden = !entry;
         const value = isKit ? Number(level.value) : Number(quantity.value);
         const exceeds = Boolean(entry && value > entry.quantity);
@@ -1204,7 +1292,8 @@
         reason.required = exceeds;
       };
       unit?.addEventListener('change', update);
-      goal.addEventListener('change', () => { kept = ''; $('#demand-choices').innerHTML = ''; update(); });
+      goal.addEventListener('change', () => { kept = ''; keptScope = ''; $('#demand-choices').innerHTML = ''; $('#demand-scope').innerHTML = ''; update(); });
+      $('#demand-scope').addEventListener('change', update);
       level.addEventListener('change', update);
       quantity.addEventListener('input', update);
       $('#use-recommendation').addEventListener('click', () => {
@@ -1218,7 +1307,7 @@
       const goal = parseTarget(f.get('target'));
       return save('saveDemand', { unitId: f.get('unitId'), ...goal, year: Number(f.get('year')),
         quantity: Number(goal.kitId ? f.get('level') : f.get('quantity')), choices: goal.kitId ? readChoices(element) : undefined,
-        note: f.get('note'), exceptionReason: f.get('exceptionReason') }, '需求已儲存。', () => { state.demand = null; });
+        note: f.get('note'), exceptionReason: f.get('exceptionReason'), scope: goal.kitId ? undefined : f.get('scope') || '' }, '需求已儲存。', () => { state.demand = null; });
     });
     const chooser = $('[name="planChooser"]');
     chooser?.addEventListener('change', event => { state.planId = event.target.value; render(); });
@@ -1228,14 +1317,13 @@
         '採購案已儲存。', entry => { state.planId = entry.id; });
     });
     const equipment = $('#item-form [name="equipmentId"]');
-    equipment?.addEventListener('change', event => {
-      $('#item-form [name="unitPrice"]').value = state.data.equipment.find(item => item.id === event.target.value.split('|')[1])?.price ?? '';
-    });
+    equipment?.addEventListener('change', () => itemScope(''));
+    $('#item-scope')?.addEventListener('change', () => itemPrice());
     bind('item-form', f => {
       const plan = selectedPlan();
       const [groupId, equipmentId] = String(f.get('equipmentId')).split('|');
       return save('selectItem', { planId: plan.id, version: plan.version, equipmentId, groupId,
-        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')) }, '選品已儲存。');
+        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '' }, '選品已儲存。');
     });
     const planKitForm = $('#plan-kit-form');
     if (planKitForm) {
@@ -1341,6 +1429,7 @@
       const equipment = $('#item-form [name="equipmentId"]');
       equipment.value = item.groupId + '|' + item.equipmentId;
       if (!equipment.value) throw new Error('此器材已停用，請選擇其他器材或移除原選品。');
+      itemScope(item.scope || '', false);
       $('#item-form [name="quantity"]').value = item.quantity;
       $('#item-form [name="unitPrice"]').value = item.unitPrice;
       $('#item-form [name="quantity"]').focus();
@@ -1357,12 +1446,13 @@
     fillNeed: groupId => {
       const plan = selectedPlan();
       const need = planNeedsOf(plan.id)[groupId] || 0;
-      const picked = state.data.items.find(item => item.planId === plan.id && item.groupId === groupId);
+      const picked = state.data.items.find(item => item.planId === plan.id && item.groupId === groupId && !item.scope);
       const candidates = state.data.equipment.filter(entry => groupIdsOf(entry).includes(groupId) && entry.active);
       const equipment = $('#item-form [name="equipmentId"]');
       const chosen = picked?.equipmentId || candidates[0]?.id;
       equipment.value = chosen ? groupId + '|' + chosen : '';
       if (!equipment.value) throw new Error('「' + label(state.data.groups, groupId) + '」沒有啟用的器材型號，請先到器材主清冊新增。');
+      itemScope('', false);
       $('#item-form [name="quantity"]').value = need;
       $('#item-form [name="unitPrice"]').value = picked?.unitPrice ?? state.data.equipment.find(entry => entry.id === chosen)?.price ?? '';
       equipment.focus();
@@ -1372,7 +1462,7 @@
       if (!confirm('確定移除這項選品？')) return;
       const plan = selectedPlan();
       const item = state.data.items.find(row => row.id === id);
-      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, quantity: 0 }, '選品已移除。');
+      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, quantity: 0, scope: item.scope || '' }, '選品已移除。');
     },
     confirmPlan: id => {
       if (confirm('確認採購後將鎖定預算與選品。確定繼續？')) {
