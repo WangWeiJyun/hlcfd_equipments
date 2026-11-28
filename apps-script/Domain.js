@@ -184,23 +184,38 @@ const FEM = (() => {
     return entry;
   }
 
-  function saveKitPart(data, context, input) {
-    const old = input.id ? row(data.KitParts, input.id, '系統內容') : null;
-    const kit = row(data.Kits, old ? old.kitId : input.kitId, '系統');
+  function placeKitPart(data, context, input, kitId) {
+    const old = input?.id ? row(data.KitParts, input.id, '系統內容') : null;
+    ensure(!old || !kitId || old.kitId === kitId, '系統內容不屬於這個系統，請重新載入。');
+    const kit = row(data.Kits, old ? old.kitId : kitId || input.kitId, '系統');
     const choice = old ? !old.groupId : !input.groupId;
     const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '' };
     if (choice) {
-      entry.name = label(input.name, '方案名稱');
+      entry.name = label(input.name ?? old?.name, '方案名稱');
       ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && !item.groupId && item.name === entry.name), '這個系統已有相同名稱的方案。');
     } else {
-      entry.groupId = row(data.Groups, input.groupId, '功能群組').id;
+      entry.groupId = row(data.Groups, input.groupId || old?.groupId, '功能群組').id;
       ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && item.groupId === entry.groupId), '這個系統已有此功能群組，請直接調整各級數量。');
     }
     for (const level of levels) entry['q' + level] = integer(input['q' + level], '第' + level + '級數量', 0, 10000);
-    ensure(levels.some(level => entry['q' + level] > 0), '請至少為一個等級設定數量。');
+    ensure(levels.some(level => entry['q' + level] > 0), '「' + (entry.name || data.Groups.find(group => group.id === entry.groupId)?.name) + '」請至少為一個等級設定數量。');
     update(data.KitParts, entry);
+    return entry;
+  }
+
+  function saveKitPart(data, context, input) {
+    const entry = placeKitPart(data, context, input);
     audit(data, context, 'SAVE_KIT_PART', entry.id);
     return entry;
+  }
+
+  // 大清冊一次儲存同一系統的所有內容與三級數量；未列出的既有內容保持不變，刪除另以刪除按鈕處理。
+  function saveKitLayout(data, context, input) {
+    const kit = row(data.Kits, input.kitId, '系統');
+    ensure(Array.isArray(input.parts) && input.parts.length <= 100, '系統內容最多 100 項。');
+    const entries = input.parts.map(part => placeKitPart(data, context, part, kit.id));
+    audit(data, context, 'SAVE_KIT_LAYOUT', kit.id);
+    return { kitId: kit.id, parts: entries.length };
   }
 
   function saveKitOption(data, context, input) {
@@ -576,6 +591,6 @@ const FEM = (() => {
   }
 
   return { schema, addedColumns, addedTables, levels, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

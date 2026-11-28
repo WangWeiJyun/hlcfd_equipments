@@ -108,8 +108,29 @@ legend { color: #314644; font-size: .85rem; padding-inline: .3rem; }
 .kit-card { border: 1px solid var(--border); border-radius: 10px; padding: .7rem; display: grid; gap: .5rem; }
 .option-line { margin-top: .35rem; padding-left: .6rem; border-left: 3px solid #cddbd8; font-size: .86rem; color: #314644; }
 .option-line .btn { margin-left: .25rem; }
-.kit-card td:first-child { min-width: 220px; }
-.kit-card td:not(:first-child) { white-space: nowrap; }
+.grid-table th[scope="row"] { position: sticky; left: 0; z-index: 1; background: var(--paper); min-width: 190px; text-align: left; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.grid-table thead th:first-child { position: sticky; left: 0; z-index: 2; }
+.grid-table td { white-space: nowrap; }
+.grid-table .level-input { width: 74px; min-height: 36px; text-align: right; }
+.grid-table .choice-name { width: 100%; min-width: 150px; margin-bottom: .3rem; }
+.grid-table .choice-row th, .grid-table .choice-row td { background: #f3f8f6; }
+.grid-table .option-row th { font-weight: 500; padding-left: 1.2rem; }
+.grid-table .option-row small, .grid-table th small.muted { display: block; font-weight: 400; }
+.grid-table .option-cell { color: #314644; font-size: .86rem; white-space: normal; min-width: 120px; }
+.grid-table .option-row .buttons { margin-top: .3rem; }
+.muted { color: #5b6f6c; }
+.grid-adders { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .6rem 0; }
+.grid-adders label { min-width: 200px; }
+.grid-table .row-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-top: .3rem; font-weight: 400; }
+@media (max-width: 690px) {
+  .grid-table th[scope="row"] { min-width: 0; width: 38vw; max-width: 150px; }
+  .grid-table th, .grid-table td { padding: .45rem .3rem; }
+  .grid-table .level-input { width: 52px; padding: .3rem .35rem; }
+  .grid-table .choice-name { min-width: 0; }
+  .grid-table .option-cell { min-width: 0; font-size: .8rem; }
+  .grid-table .option-row th { padding-left: .5rem; }
+}
+.option-editor { border-top: 1px solid var(--border); margin-top: .8rem; padding-top: .8rem; display: grid; gap: .6rem; }
 @media (max-width: 950px) { .grid { grid-template-columns: 1fr; } }
 @media (max-width: 690px) {
   .layout { display: block; }

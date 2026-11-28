@@ -203,6 +203,31 @@ test('系統分三級，含固定功能群組與擇一方案；分隊依建議�
   assert.equal(older.act('dashboard').kits.length, 0);
 });
 
+test('系統大清冊一次儲存所有內容與三級數量', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬繩索救援系統', active: true }, role.INSTRUCTOR);
+  const other = act('saveKit', { name: '模擬其他系統', active: true });
+  const stray = act('saveKitPart', { kitId: other.id, groupId: 'group-fan', q1: 1, q2: 1, q3: 1 });
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [] }, role.PROCUREMENT), /無權/);
+  assert.equal(act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: 'group-rope', q1: 2, q2: 2, q3: 4 },
+    { groupId: 'group-carabiner', q1: 6, q2: 10, q3: 20 },
+    { name: '提拉方案', q1: 0, q2: 1, q3: 2 }] }, role.INSTRUCTOR).parts, 3);
+  const parts = () => act('dashboard').kitParts.filter(part => part.kitId === kit.id);
+  const rope = parts().find(part => part.groupId === 'group-rope');
+  const lift = parts().find(part => part.name === '提拉方案');
+  act('saveKitLayout', { kitId: kit.id, parts: [{ id: rope.id, q1: 3, q2: 3, q3: 6 }, { id: lift.id, name: '提拉組', q1: 0, q2: 2, q3: 3 },
+    { groupId: 'group-pulley', q1: 0, q2: 0, q3: 1 }] });
+  assert.equal(parts().length, 4);
+  assert.deepEqual([rope.id, lift.id].map(id => { const part = parts().find(entry => entry.id === id); return [part.name, part.q1, part.q2, part.q3]; }),
+    [['', 3, 3, 6], ['提拉組', 0, 2, 3]]);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: stray.id, q1: 1, q2: 1, q3: 1 }] }), /不屬於這個系統/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-rope', q1: 1, q2: 1, q3: 1 }] }), /已有此功能群組/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-light', q1: 0, q2: 0, q3: 0 }] }), /「個人照明」請至少/);
+  assert.equal(parts().some(part => part.groupId === 'group-light'), false);
+  assert.equal(act('dashboard').audit[0].action, 'SAVE_KIT_LAYOUT');
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);
