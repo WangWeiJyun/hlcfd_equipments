@@ -166,3 +166,26 @@ test('舊試算表缺少功能群組標籤欄時照常讀取，寫入時自動�
   assert.equal(api('dashboard').value.groups.find(group => group.id === 'group-rope').tag, '繩索救援');
 });
 
+
+test('舊試算表缺少系統相關工作表與欄位時照常讀取，第一次寫入時自動建立', () => {
+  const { api, initializeEnvironment, sheets } = googleFixture();
+  initializeEnvironment();
+  for (const name of ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits']) sheets.delete(name);
+  const recommendations = sheets.get('Recommendations');
+  recommendations.entries = recommendations.entries.map(row => row.slice(0, 6));
+  recommendations.properties.gridProperties.columnCount = 6;
+  const board = api('dashboard').value;
+  assert.equal(board.kits.length, 0);
+  assert.equal(board.recommendations.every(entry => entry.kitId === ''), true);
+  const kit = api('saveKit', { name: '模擬繩索救援系統', active: true });
+  assert.equal(kit.ok, true);
+  assert.equal(JSON.stringify(sheets.get('Kits').entries[0]), JSON.stringify(['id', 'name', 'active', 'tag']));
+  assert.equal(sheets.get('Kits').entries[1][1], '模擬繩索救援系統');
+  assert.equal(sheets.has('KitParts'), false);
+  assert.equal(api('saveKitPart', { kitId: kit.value.id, groupId: 'group-rope', q1: 2, q2: 2, q3: 4 }).ok, true);
+  assert.equal(JSON.stringify(sheets.get('KitParts').entries[1].slice(4)), JSON.stringify([2, 2, 4]));
+  assert.equal(api('saveRecommendation', { unitId: 'unit-east', kitId: kit.value.id, quantity: 3 }).ok, true);
+  assert.equal(recommendations.properties.gridProperties.columnCount, 7);
+  assert.equal(recommendations.entries[0][6], 'kitId');
+  assert.equal(api('dashboard').value.recommendations.find(entry => entry.kitId === kit.value.id).quantity, 3);
+});
