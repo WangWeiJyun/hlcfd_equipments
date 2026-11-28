@@ -249,10 +249,30 @@
     .map(item => label(state.data.groups, item.groupId) + ' ' + amt(item.quantity * count)).join('、') : '—';
   const levelInputs = (values, kind) => [1, 2, 3].map(level => '<td><input class="level-input" name="q' + level + '" type="number" min="0" max="10000" step="1" required value="' +
     text(values?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + kind + '"></td>').join('');
-  // 顏色代號：每條依序標 A、B、C…，以不同色塊顯示，實際顏色依採購的型號對應。
-  const codeLetter = index => String.fromCharCode(65 + (index % 26));
-  const codeChips = count => count > 0 ? '<span class="chips-line">' + Array.from({ length: Math.min(count, 26) }, (_, index) =>
-    '<span class="code-chip code-' + (index % 8) + '">' + codeLetter(index) + '</span>').join('') + (count > 26 ? '…' : '') + '</span>' : '';
+  // 顏色代號：每條依序標第 1、2、3…色，以不同色塊顯示，實際顏色依採購型號的顏色順序對應。
+  // 大清冊尚未決定型號，以「第 1、2、3…色」表示需要幾種不同顏色；採購時依選定型號的顏色順序對應實際顏色。
+  const codeChips = count => count > 0 ? '<span class="chips-line" title="第 1～' + Math.min(count, 26) + ' 色，依採購型號的顏色順序對應">' +
+    Array.from({ length: Math.min(count, 26) }, (_, index) => '<span class="code-chip code-' + (index % 8) + '">' + (index + 1) + '</span>').join('') +
+    (count > 26 ? '…' : '') + '</span>' : '';
+  // 顏色名稱對應色塊；無法辨識的名稱以灰色顯示。
+  const colorHints = [['螢光', '#c6d81e'], ['粉', '#e891b2'], ['紅', '#c0392b'], ['橘', '#d35400'], ['橙', '#d35400'], ['黃', '#d4ac0d'], ['綠', '#2f7d4f'],
+    ['藍', '#1f5fa8'], ['紫', '#7b3fa0'], ['棕', '#8d5524'], ['咖啡', '#8d5524'], ['黑', '#222'], ['白', '#fff'], ['灰', '#7f8c8d'], ['銀', '#aab2b8']];
+  const colorCss = name => colorHints.find(([key]) => name.includes(key))?.[1] || '#9aa5a3';
+  const colorChip = name => '<span class="color-chip"><i style="background:' + colorCss(name) + '"></i>' + text(name) + '</span>';
+  const colorChips = value => tagList(value).map(colorChip).join(' ');
+  const defaultColors = ['紅', '橘', '黃', '綠', '藍', '紫', '黑', '白', '灰'];
+  function colorField(value, formId = '') {
+    const chosen = tagList(value);
+    const owner = formId ? ' form="' + formId + '"' : '';
+    const palette = [...new Set([...chosen, ...defaultColors, ...state.data.equipment.flatMap(item => tagList(item.colors))])];
+    return '<fieldset class="color-picker"><legend>顏色（選填）</legend><label class="inline"><input type="checkbox" name="hasColors" data-color-toggle' + owner +
+      (chosen.length ? ' checked' : '') + '>這個型號要設定顏色</label><div class="color-area"' + (chosen.length ? '' : ' hidden') + '><div class="tag-options">' +
+      palette.map(name => '<label class="tag-option"><input type="checkbox" name="colors" value="' + text(name) + '"' + owner + (chosen.includes(name) ? ' checked' : '') + '>' +
+        '<i class="swatch" style="background:' + colorCss(name) + '"></i>' + text(name) + '</label>').join('') +
+      '</div><label>新增顏色（多個以「、」分隔）<input name="colorNew" maxlength="200" placeholder="例如螢光綠、橘"' + owner + '></label>' +
+      '<small class="muted">依清單順序為第 1、2、3…色，已選的顏色排在前面。</small></div></fieldset>';
+  }
+  const readColors = f => f.has('hasColors') ? [...new Set([...f.getAll('colors'), ...String(f.get('colorNew') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean)])] : [];
   // 以長度計量的列顯示「50 公尺 × 2 條」，另列總長度。
   function pieceText(part, count, measure) {
     if (!part?.length) return '';
@@ -497,9 +517,9 @@
       tagField('標籤（選填，可複選）', kit?.tag) + input('note', '備註（選填）', kit?.note, 'text', 'maxlength="500"') +
       enabled(kit?.active ?? true) + '<div class="buttons">' + btn(kit ? '儲存' : '新增系統', 'primary') + (kit ? action('取消', 'newKit', '') : '') + '</div>')) : '';
     const guide = help(canEdit ? '每套系統是一張大清冊：每一列是一項配發內容，第一、二、三級並排填數量，按「儲存大清冊」一次存好；點系統名稱可收合或展開。' +
-      '功能群組是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標 A、B、C…；依人數配發的器材可選「依編制人數」或「依實際人數」，各級改填每 N 人配幾個。' +
+      '功能群組是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標第 1、2、3…色，採購時對應選定型號設定的顏色；依人數配發的器材可選「依編制人數」或「依實際人數」，各級改填每 N 人配幾個。' +
       '「組合」是可互相替代的器材組合，填每級配幾組，再於下方建立選項，例如提拉組合可選電動上升器組或手動滑輪組。' :
-      '各系統依等級配發的內容。組合的每一組可擇一選項，表格列出各級選用該選項時的實際數量；以長度計的器材列出條數與顏色代號。');
+      '各系統依等級配發的內容。組合的每一組可擇一選項，表格列出各級選用該選項時的實際數量；以長度計的器材列出條數與第幾色。');
     const shown = data.kits.filter(entry => tagMatch(entry.tag));
     return stack(guide + tagFilterBar() + adder + (shown.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無系統。') + '</p>')));
   }
@@ -510,7 +530,7 @@
   // 標籤可複選，以「、」串接；篩選時符合任一已選標籤即顯示。
   const tagList = value => String(value || '').split('、').map(item => item.trim()).filter(Boolean);
   const tagChips = value => tagList(value).map(item => tag(item)).join(' ');
-  const tagOptions = () => [...new Set([...state.data.groups, ...state.data.kits].flatMap(entry => tagList(entry.tag)))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const tagOptions = () => [...new Set([...state.data.groups, ...state.data.kits, ...state.data.equipment].flatMap(entry => tagList(entry.tag)))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
   const tagMatch = value => !state.tagFilter.length || tagList(value).some(item => state.tagFilter.includes(item));
   const targetTags = entry => entry.kitId ? kitOf(entry.kitId)?.tag : state.data.groups.find(group => group.id === entry.groupId)?.tag;
   function tagField(caption, value, formId = '') {
@@ -547,15 +567,16 @@
     const canEdit = isCataloger();
     const groupList = [...data.groups].filter(item => tagMatch(item.tag))
       .sort((a, b) => (a.tag || '\uffff').localeCompare(b.tag || '\uffff', 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
-    const itemList = data.equipment.filter(item => tagMatch(groupTag(item)));
+    const itemTags = item => [item.tag, groupTag(item)].filter(Boolean).join('、');
+    const itemList = data.equipment.filter(item => tagMatch(itemTags(item)));
     const groupField = '<label>功能群組<select name="groupId">' + option('未分組（之後再設定）', '', entry?.groupId || '') +
       activeOptions(data.groups, entry?.groupId).map(([value, title]) => option(title, value, entry?.groupId || '')).join('') + '</select></label>';
     const control = canEdit ? panel(entry ? '編輯' + catalogNames[type] : '新增清冊資料', form('catalog-form',
       select('table', '資料類型', Object.entries(catalogNames).filter(([key]) => key !== 'Units'), type) +
       (type === 'Equipment' ? groupField : '') +
       input('name', '名稱', entry?.name, 'text', 'required maxlength="120"') +
-      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') +
-        tagField('標籤（選填，可複選）', entry?.tag) : '') +
+      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') : '') +
+      tagField('標籤（選填，可複選）', entry?.tag) + (type === 'Equipment' ? colorField(entry?.colors) : '') +
       (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
         input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
         whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000)) : '') +
@@ -568,15 +589,17 @@
     const rowButtons = actions('<button class="btn small primary" form="row-edit">儲存</button>' + action('取消', 'cancelInline', ''));
     const editingItem = id => canEdit && inline?.table === 'Equipment' && inline.id === id;
     const editingGroup = id => canEdit && inline?.table === 'Groups' && inline.id === id;
-    const equipment = panel('器材型號', table(['器材', '功能群組', '標籤', '參考單價', '備註', '狀態', ...(canEdit ? ['操作'] : [])], itemList.map(item => editingItem(item.id) ? [
+    const equipment = panel('器材型號', table(['器材', '功能群組', '標籤', '顏色', '參考單價', '備註', '狀態', ...(canEdit ? ['操作'] : [])], itemList.map(item => editingItem(item.id) ? [
       '<div class="cell-stack">' + cell('name', item.name, 'required maxlength="120" aria-label="名稱" placeholder="名稱"') + cell('brand', item.brand, 'required maxlength="120" aria-label="品牌" placeholder="品牌"') +
         cell('model', item.model, 'required maxlength="120" aria-label="型號" placeholder="型號"') + rowButtons + '</div>',
       '<select class="cell-input" form="row-edit" name="groupId" aria-label="功能群組">' + option('未分組', '', item.groupId) +
         activeOptions(data.groups, item.groupId).map(([value, title]) => option(title, value, item.groupId)).join('') + '</select>',
-      groupTag(item) ? tagChips(groupTag(item)) : '—',
+      tagField('標籤', item.tag, 'row-edit') + (groupTag(item) ? '<small class="muted">功能群組標籤：' + text(groupTag(item)) + '</small>' : ''),
+      colorField(item.colors, 'row-edit'),
       cell('price', item.price, 'type="number" min="0" max="1000000000" step="1" required aria-label="參考單價"'),
       cell('note', item.note, 'maxlength="500" aria-label="備註" placeholder="備註"'), activeCell(item.active), ''] :
-      [text(equipmentLabel(item)), item.groupId ? text(label(data.groups, item.groupId)) : tag('未分組', true), groupTag(item) ? tagChips(groupTag(item)) : '—', money(item.price),
+      [text(equipmentLabel(item)), item.groupId ? text(label(data.groups, item.groupId)) : tag('未分組', true), itemTags(item) ? tagChips(item.tag) + (groupTag(item) ? ' <span class="inherited-tags">' + tagChips(groupTag(item)) + '</span>' : '') : '—',
+        item.colors ? colorChips(item.colors) : '—', money(item.price),
         item.note ? text(item.note) : '—', equipmentActive(item) ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])])));
     const groups = panel('功能群組', table(['群組', '標籤', '計量單位', '備註', '狀態', ...(canEdit ? ['操作'] : [])], groupList.map(item => editingGroup(item.id) ? [
@@ -714,7 +737,7 @@
         if (!count) continue;
         const slot = ((pieces[part.groupId] ||= {})[part.length] ||= { count: 0, codes: {} });
         slot.count += count;
-        if (part.colorCoded) for (let index = 0; index < each; index++) slot.codes[codeLetter(index)] = (slot.codes[codeLetter(index)] || 0) + line.quantity;
+        if (part.colorCoded) for (let index = 0; index < each; index++) slot.codes[index] = (slot.codes[index] || 0) + line.quantity;
       }
     }
     return pieces;
@@ -770,8 +793,15 @@
         const picked = items.find(item => item.groupId === groupId);
         const short = (picked?.quantity || 0) < need;
         const measure = data.groups.find(entry => entry.id === groupId)?.measure || '';
-        const detail = Object.entries(pieces[groupId] || {}).map(([length, slot]) => amt(length) + ' ' + measure + ' × ' + amt(slot.count) + ' 條' +
-          (Object.keys(slot.codes).length ? '（' + Object.entries(slot.codes).map(([code, count]) => code + ' ' + amt(count)).join('、') + '）' : '')).join('；');
+        // 依選定型號的顏色順序把第 1、2、3…色換成實際顏色；型號顏色不足時提醒。
+        const palette = tagList(data.equipment.find(entry => entry.id === picked?.equipmentId)?.colors);
+        const colorName = index => palette[index] || '第 ' + (Number(index) + 1) + ' 色';
+        const detail = Object.entries(pieces[groupId] || {}).map(([length, slot]) => {
+          const codes = Object.entries(slot.codes);
+          const short = codes.some(([index]) => Number(index) >= palette.length) && picked;
+          return amt(length) + ' ' + measure + ' × ' + amt(slot.count) + ' 條' + (codes.length ? '（' + codes.map(([index, count]) => colorName(index) + ' ' + amt(count)).join('、') + '）' +
+            (short ? '［型號只設定 ' + palette.length + ' 種顏色］' : '') : '');
+        }).join('；');
         return [text(label(data.groups, groupId)) + (detail ? '<small class="piece-note">' + text(detail) + '</small>' : ''), amt(need) + ' ' + text(measure),
           picked ? text(picked.itemLabel) + ' ×' + amt(picked.quantity) : '—',
           short ? '<span class="need-short">' + (picked ? '數量不足' : '尚未選品') + '</span>' : tag('足夠'),
@@ -932,6 +962,9 @@
     bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tags: readTags(f), note: f.get('note'), active: f.has('active') },
       '系統已儲存。', () => { state.kit = null; }));
     bindKitGrids();
+    document.querySelectorAll('[data-color-toggle]').forEach(toggle => toggle.addEventListener('change', () => {
+      toggle.closest('fieldset').querySelector('.color-area').hidden = !toggle.checked;
+    }));
     $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
@@ -948,13 +981,14 @@
       const { table, id } = state.inline;
       const payload = table === 'Groups'
         ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active') }
-        : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), groupId: f.get('groupId'), price: Number(f.get('price')), note: f.get('note'), active: f.has('active') };
+        : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), groupId: f.get('groupId'), price: Number(f.get('price')), note: f.get('note'), active: f.has('active'),
+          tags: readTags(f), colors: readColors(f) };
       return save('saveCatalog', payload, '清冊已儲存。', () => { state.inline = null; });
     });
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tags: readTags(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')), note: f.get('note') },
+      active: f.has('active'), groupId: f.get('groupId'), measure: f.get('measure'), tags: readTags(f), colors: readColors(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')), note: f.get('note') },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });

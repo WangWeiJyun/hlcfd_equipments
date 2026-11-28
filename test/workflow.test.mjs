@@ -328,6 +328,23 @@ test('系統、組合、選項、功能群組與品項都有選填備註', () =>
     restored.kitOptions.find(entry => entry.id === option.id).note, restored.equipment.find(entry => entry.id === item.id).note], ['常年訓練用', '主確保分開／擇一', '需充電', '11 mm']);
 });
 
+test('器材型號可設標籤與顏色清單，顏色依序對應第 1、2、3…色', () => {
+  const { act } = fresh();
+  const item = act('saveCatalog', { table: 'Equipment', groupId: 'group-rope', name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 100, active: true,
+    tags: ['靜力繩', '高處救援'], colors: ['紅', '藍', '黃', '紅', '螢光綠'] }, role.INSTRUCTOR);
+  assert.deepEqual([item.tag, item.colors], ['靜力繩、高處救援', '紅、藍、黃、螢光綠']);
+  const kept = act('saveCatalog', { table: 'Equipment', id: item.id, name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 120, active: true });
+  assert.deepEqual([kept.tag, kept.colors, kept.price], ['靜力繩、高處救援', '紅、藍、黃、螢光綠', 120]);
+  assert.equal(act('saveCatalog', { table: 'Equipment', id: item.id, name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 120, active: true, colors: [] }).colors, '');
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', id: item.id, name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 120, active: true, colors: ['紅、藍'] }), /顏色名稱/);
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', id: item.id, name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 120, active: true, colors: Array.from({ length: 21 }, (_, i) => '色' + i) }), /最多 20 種/);
+  act('saveCatalog', { table: 'Equipment', id: item.id, name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 120, active: true, colors: ['橘', '黑'] });
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard').equipment.find(entry => entry.id === item.id);
+  assert.deepEqual([restored.tag, restored.colors], ['靜力繩、高處救援', '橘、黑']);
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);

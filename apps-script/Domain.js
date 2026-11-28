@@ -3,7 +3,7 @@ const FEM = (() => {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual'],
     Users: ['email', 'role', 'unitId', 'active'],
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note'],
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note'],
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors'],
     Kits: ['id', 'name', 'active', 'tag', 'note'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note'], Equipment: ['note'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note'], Equipment: ['note', 'tag', 'colors'], Recommendations: ['kitId'], Demands: ['kitId', 'choices'],
     Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId'] };
   // 依人數配發的基準：編制人數或實際人數。
   const bases = { QUOTA: 'staffQuota', ACTUAL: 'staffActual' };
@@ -118,6 +118,14 @@ const FEM = (() => {
   // 各層級（系統、組合、選項、功能群組、品項）的選填備註。
   const noteOf = (input, old) => { const value = input.note ?? old?.note ?? ''; return value === '' ? '' : label(value, '備註', 500); };
 
+  // 型號可選填顏色清單（依序為第 1、2、3…色），以「、」串接；可新增任意顏色名稱。
+  function colorValue(input) {
+    const colors = [...new Set((Array.isArray(input) ? input : tagList(input)).map(item => label(item, '顏色', 20)))];
+    ensure(colors.every(item => !item.includes('、')), '顏色名稱不可包含「、」。');
+    ensure(colors.length <= 20, '每個型號最多 20 種顏色。');
+    return colors.join('、');
+  }
+
   const headcount = value => value === '' || value === null || value === undefined ? '' : integer(value, '人數', 0, 100000);
 
   function saveCatalog(data, context, input) {
@@ -138,7 +146,7 @@ const FEM = (() => {
     }
     if (table === 'Equipment') {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount),
-        note: noteOf(input, old) });
+        note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? '') });
       placeEquipment(data, entry, input.groupId);
     }
     update(data[table], entry);
