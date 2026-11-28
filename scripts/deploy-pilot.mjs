@@ -14,18 +14,13 @@ const pilot = join(root, 'config/pilot');
 const validId = value => typeof value === 'string' && /^[\w-]{15,}$/.test(value);
 const url = id => 'https://script.google.com/macros/s/' + id + '/exec';
 
-export function pilotSource(loginId) {
-  if (loginId === undefined) return {
-    'Login.js': read(join(pilot, 'Login.js')),
-    'appsscript.json': JSON.stringify({ timeZone: 'Asia/Taipei', runtimeVersion: 'V8', exceptionLogging: 'STACKDRIVER',
-      oauthScopes: ['https://www.googleapis.com/auth/userinfo.email'], webapp: { access: 'ANYONE', executeAs: 'USER_ACCESSING' } })
-  };
-  if (!validId(loginId)) throw new Error('Google 登入部署識別碼有誤。');
+// 對外網頁允許匿名開啟、以擁有者身分執行，登入改由 Session.js 的信箱驗證碼處理。
+export function pilotSource() {
   const manifest = json(join(app, 'appsscript.json'));
-  manifest.webapp = { access: 'ANYONE', executeAs: 'USER_DEPLOYING' };
+  manifest.webapp = { access: 'ANYONE_ANONYMOUS', executeAs: 'USER_DEPLOYING' };
   const files = Object.fromEntries(['Index.html', 'Styles.html', 'Client.html', 'Code.js', 'Domain.js', 'Application.js']
     .map(name => [name, read(join(app, name))]));
-  files['Session.js'] = 'const pilotLoginUrl_ = ' + JSON.stringify(url(loginId)) + ';\n' + read(join(pilot, 'Session.js'));
+  files['Session.js'] = read(join(pilot, 'Session.js'));
   files['appsscript.json'] = JSON.stringify(manifest);
   return files;
 }
@@ -150,8 +145,7 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
     return verified;
   }
   try {
-    const login = publish(target.signIn, pilotSource());
-    return publish(target.web, pilotSource(login.deploymentId));
+    return publish(target.web, pilotSource());
   } finally {
     restore();
     rmSync(staging, { recursive: true, force: true });
