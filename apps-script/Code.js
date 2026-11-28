@@ -10,7 +10,6 @@ function api(action, input, sessionToken) {
     let identity;
     if (typeof pilotLoginUrl_ !== 'undefined') {
       const config = config_(true);
-      FEM.ensure(config.environment === 'DEV', '教官團試用版僅限 DEV 環境。');
       if (action === 'pilotSignIn') return { ok: true, value: pilotSignIn_(config, input) };
       identity = pilotSession_(sessionToken);
       if (!identity) return pilotStart_();
@@ -32,7 +31,7 @@ function api(action, input, sessionToken) {
 }
 
 function initializeEnvironment() {
-  FEM.ensure(typeof pilotLoginUrl_ === 'undefined', '請由擁有者在私人 DEV 編輯器初始化。');
+  FEM.ensure(typeof pilotLoginUrl_ === 'undefined', '請由擁有者在私人專案編輯器初始化。');
   const actor = FEM.email(Session.getActiveUser().getEmail());
   FEM.ensure(actor === Session.getEffectiveUser().getEmail().toLowerCase(), '僅執行帳號本人可初始化環境。');
   return lock_(() => {

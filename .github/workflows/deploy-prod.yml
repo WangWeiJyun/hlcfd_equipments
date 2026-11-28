@@ -1,0 +1,54 @@
+name: Deploy production
+# 合併到 main 後自動更新擁有者個人 Gmail 的正式版；也可手動重跑。
+# 須先通過檢查、單元測試及瀏覽器流程。尚未設定 FEM_PROD_DEPLOY 時略過部署。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: personal-prod-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FEM_PROD_DEPLOY: ${{ secrets.FEM_PROD_DEPLOY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Run browser workflow
+        env:
+          FEM_CHROMIUM: /usr/bin/google-chrome
+        run: npm run test:browser
+      - name: Check deploy secret
+        id: secret
+        run: |
+          if [ -z "$FEM_PROD_DEPLOY" ]; then
+            echo "::notice::尚未設定 FEM_PROD_DEPLOY，略過正式版部署。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore clasp credentials
+        if: steps.secret.outputs.ready == 'true'
+        run: node scripts/ci-credentials.mjs restore --prod
+      - name: Sync private production project
+        if: steps.secret.outputs.ready == 'true'
+        run: npm run setup:personal-prod -- "$FEM_OWNER" < /dev/null
+      - name: Deploy production web app
+        if: steps.secret.outputs.ready == 'true'
+        run: |
+          npm run deploy:prod -- "$FEM_OWNER" | tee deploy.log
+          { echo "### 正式版已更新"; tail -n 1 deploy.log; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove credentials
+        if: always()
+        run: rm -rf ~/.clasprc.json .personal-dev .personal-prod deploy.log

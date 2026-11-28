@@ -3,16 +3,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { targetFrom, targets } from './targets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const local = join(root, '.personal-dev');
 const read = path => readFileSync(path, 'utf8');
 const json = path => JSON.parse(read(path));
 const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 const app = join(root, 'apps-script');
 const pilot = join(root, 'config/pilot');
-const signInName = 'FEM DEV Google 登入';
-const webName = 'FEM DEV 教官分隊試用';
 const validId = value => typeof value === 'string' && /^[\w-]{15,}$/.test(value);
 const url = id => 'https://script.google.com/macros/s/' + id + '/exec';
 
@@ -67,7 +65,7 @@ function sourceFiles(dir) {
   return files;
 }
 
-export function releasePilot({ staging, project, owner, run = clasp, log = () => {} }) {
+export function releasePilot({ staging, project, owner, run = clasp, log = () => {}, target = targets.DEV }) {
   const original = join(staging, 'original');
   const journal = join(staging, 'restore.json');
   const marker = join(staging, 'project.txt');
@@ -90,7 +88,9 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
     const binding = JSON.parse(/^const personalDev = (.+);$/m.exec(files['Initialize.js'] || '')?.[1] || 'null');
     const web = JSON.parse(files['appsscript.json']).webapp;
     if (binding?.owner !== owner || binding.scriptId !== project.scriptId || binding.sheetId !== project.parentId ||
-        web?.access !== 'MYSELF' || web.executeAs !== 'USER_ACCESSING') throw new Error('遠端原始碼與已綁定的私人 DEV 不符。');
+        web?.access !== 'MYSELF' || web.executeAs !== 'USER_ACCESSING' || (binding.environment || 'DEV') !== target.environment) {
+      throw new Error('遠端原始碼與已綁定的' + target.label + '不符。');
+    }
   };
   mkdirSync(staging, { recursive: true });
   if (readdirSync(staging).length && (!existsSync(marker) || read(marker) !== project.scriptId)) {
@@ -100,13 +100,13 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
     const state = json(journal);
     const backup = sourceFiles(original);
     expectPrivate(backup);
-    if (state.original !== fingerprint(backup)) throw new Error('私人 DEV 原始碼備份檢查失敗。');
+    if (state.original !== fingerprint(backup)) throw new Error(target.label + '原始碼備份檢查失敗。');
     const live = fingerprint(fetchFiles());
     if (live === state.original) return;
     if (!state.allowed.includes(live)) throw new Error('發現其他來源的遠端修改，已保留現場供核對。');
-    log('正在還原私人 DEV 編輯器的原始碼…');
+    log('正在還原' + target.label + '編輯器的原始碼…');
     run(original, ['push', '--force']);
-    if (fingerprint(fetchFiles()) !== state.original) throw new Error('私人 DEV 原始碼還原待確認。');
+    if (fingerprint(fetchFiles()) !== state.original) throw new Error(target.label + '原始碼還原待確認。');
   }
   if (existsSync(journal)) restore();
   rmSync(staging, { recursive: true, force: true });
@@ -150,8 +150,8 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
     return verified;
   }
   try {
-    const login = publish(signInName, pilotSource());
-    return publish(webName, pilotSource(login.deploymentId));
+    const login = publish(target.signIn, pilotSource());
+    return publish(target.web, pilotSource(login.deploymentId));
   } finally {
     restore();
     rmSync(staging, { recursive: true, force: true });
@@ -159,19 +159,22 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
 }
 
 function main() {
-  const owner = (process.argv[2] || '').trim().toLowerCase();
-  if (!/^[^\s@]+@gmail\.com$/.test(owner)) throw new Error('請提供已選定的 DEV 擁有者 Gmail。');
-  if (!existsSync(join(local, 'owner.json'))) throw new Error('請在已完成 Google DEV 初始化的原 Codespace 執行。');
+  const { target, args } = targetFrom(process.argv.slice(2));
+  const local = join(root, target.dir);
+  const owner = (args[0] || '').trim().toLowerCase();
+  if (!/^[^\s@]+@gmail\.com$/.test(owner)) throw new Error('請提供已選定的' + target.label + '擁有者 Gmail。');
+  if (!existsSync(join(local, 'owner.json'))) throw new Error('請先完成' + target.label + '的建立與初始化。');
   const binding = json(join(local, 'owner.json'));
   const project = json(join(local, '.clasp.json'));
   if (binding.owner !== owner || !validId(project.scriptId) || !validId(project.parentId) ||
       binding.scriptId !== project.scriptId || binding.sheetId !== project.parentId || project.rootDir !== 'source') {
-    throw new Error('本機帳號或 DEV 綁定不符。');
+    throw new Error('本機帳號或' + target.label + '綁定不符。');
   }
   const identity = clasp(local, ['show-authorized-user'], true);
   if (!identity.loggedIn || identity.email?.toLowerCase() !== owner) throw new Error('請用已綁定的擁有者帳號登入 clasp fem-dev。');
-  const result = releasePilot({ staging: join(local, 'pilot-release'), project, owner, log: console.log });
-  console.log('教官與分隊試用版 v' + result.versionNumber + ' 已部署。登入網址：\n' + url(result.deploymentId));
+  const result = releasePilot({ staging: join(local, 'pilot-release'), project, owner, log: console.log, target });
+  const name = target.environment === 'PROD' ? '正式版' : '教官與分隊試用版';
+  console.log(name + ' v' + result.versionNumber + ' 已部署。網址：\n' + url(result.deploymentId));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -33,10 +33,10 @@ jobs:
           FEM_DEV_DEPLOY: ${{ secrets.FEM_DEV_DEPLOY }}
         run: node scripts/ci-credentials.mjs restore
       - name: Sync private DEV project
-        run: npm run setup:personal-dev -- "$FEM_DEV_OWNER" < /dev/null
+        run: npm run setup:personal-dev -- "$FEM_OWNER" < /dev/null
       - name: Deploy instructor and unit pilot
         if: inputs.target == 'pilot-and-dev'
-        run: npm run deploy:pilot -- "$FEM_DEV_OWNER"
+        run: npm run deploy:pilot -- "$FEM_OWNER"
       - name: Remove credentials
         if: always()
         run: rm -rf ~/.clasprc.json .personal-dev
