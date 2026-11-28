@@ -33,7 +33,11 @@ try {
 
   await page.goto(url + '/?role=INSTRUCTOR');
   await nav('器材主清冊');
+  // 已有資料時新增區預設收合；表格標題列的「＋ 新增功能群組」一鍵展開並帶入資料類型。
+  assert.equal(await page.locator('#catalog-form').isVisible(), false);
+  await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
   await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  assert.equal(await page.locator('#catalog-form').getByLabel('資料類型').inputValue(), 'Groups');
   await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Groups');
   await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
   await page.locator('#catalog-form').getByLabel('計量單位').fill('個');
@@ -70,7 +74,7 @@ try {
   await page.locator('#catalog-form [name="model"]').fill('D-1');
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.locator('.zone[data-group=""]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  await page.locator('.zone[data-group=""]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把拖拉區捲到畫面中。
   await page.setViewportSize({ width: 1366, height: 1800 });
   await page.locator('#group-board').evaluate(board => board.scrollIntoView({ block: 'start' }));
@@ -93,15 +97,15 @@ try {
   await page.unroute('**/api');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
   await dragModel.getByRole('button', { name: '編輯' }).click();
   await page.locator('[form="row-edit"][name="groupIds"][value="group-pulley"]').check();
   await page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') }).getByRole('button', { name: '儲存' }).click();
   await status('清冊已儲存。');
   await dragModel.getByText('繩索救援鉤環、繩索救援滑輪').waitFor();
-  await page.locator('.zone[data-group="group-pulley"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
-  await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  await page.locator('.zone[data-group="group-pulley"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
+  await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   await nav('系統分級');
   const kitForm = page.locator('#kit-form');
   await kitForm.locator('[name="name"]').fill('模擬繩索救援系統');
@@ -162,6 +166,30 @@ try {
   await page.keyboard.press('ArrowUp');
   await status('新的順序已儲存。');
   assert.deepEqual(await order(), ['group-rope', 'choice']);
+  // 有耗材的功能群組：一個群組設定主件與耗材，器材另填主件與耗材單價。
+  await nav('器材主清冊');
+  await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
+  const catalogForm = page.locator('#catalog-form');
+  await catalogForm.getByLabel('名稱').fill('模擬封箱膠帶');
+  await catalogForm.getByLabel('計量單位').fill('個');
+  assert.equal(await catalogForm.locator('.refill-area').isHidden(), true);
+  await catalogForm.locator('[name="hasRefill"]').check();
+  await catalogForm.getByLabel('主件', { exact: true }).fill('膠帶台');
+  await catalogForm.getByLabel('耗材', { exact: true }).fill('膠帶');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  await page.getByText('含耗材：膠帶台＋膠帶').waitFor();
+  await page.getByRole('button', { name: '＋ 新增器材型號' }).click();
+  await catalogForm.getByLabel('模擬封箱膠帶').check();
+  await catalogForm.locator('[name="name"]').fill('模擬膠帶組');
+  await catalogForm.locator('[name="brand"]').fill('模擬戊牌');
+  await catalogForm.locator('[name="model"]').fill('T-1');
+  await catalogForm.locator('[name="price"]').fill('300');
+  await catalogForm.locator('[name="basePrice"]').fill('220');
+  await catalogForm.locator('[name="refillPrice"]').fill('80');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  await page.getByText('主件 NT$ 220　耗材 NT$ 80').waitFor();
   await nav('建議配發量');
   const rec = page.locator('#recommendation-form');
   await rec.getByLabel('消防單位').selectOption('unit-east');
@@ -192,9 +220,23 @@ try {
   assert.equal(await page.locator('#demand-kit').isHidden(), true);
   await demand.locator('[name="level"]').selectOption('3');
   await demand.locator('[name="choice"]').selectOption({ index: 1 });
+  // 系統等級是標準：已有 1 組提拉組合，只需補 1 組。
+  const ownedChoice = demand.getByLabel('提拉組合已有數量');
+  assert.equal(await ownedChoice.getAttribute('max'), '2');
+  await ownedChoice.fill('1');
+  assert.equal(await demand.locator('.owned-need').last().textContent(), '1 組');
   await demand.getByRole('button', { name: '儲存填報' }).click();
   await status('需求已儲存。');
+  await page.getByText('已有：提拉組合 1').waitFor();
   await page.getByRole('cell', { name: '提拉組合：選項二', exact: true }).waitFor();
+  // 有耗材的功能群組可只填耗材補充，不受建議配發量限制。
+  await demand.locator('[name="target"]').selectOption({ label: '模擬封箱膠帶' });
+  await demand.locator('[name="scope"]').selectOption('REFILL');
+  await page.getByText('只買耗材：膠帶，不受建議配發量限制。').waitFor();
+  await demand.getByLabel('需求數量').fill('10');
+  await demand.getByRole('button', { name: '儲存填報' }).click();
+  await status('需求已儲存。');
+  await page.locator('.data-table .tag', { hasText: '只買耗材：膠帶' }).first().waitFor();
   assert.equal(await page.getByRole('navigation').getByRole('button', { name: '採購選品' }).count(), 0);
 
   await page.getByLabel('預覽角色').selectOption('PROCUREMENT');
@@ -214,9 +256,22 @@ try {
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品超過採購預算。');
   await item.getByLabel('採購數量').fill('3');
+  // 多買 1 條當備品（含在採購數量內）。
+  await item.getByLabel('其中備品（多買的部分）').fill('1');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
+  await page.getByText('其中備品 1', { exact: true }).waitFor();
   assert.equal(await page.getByRole('cell', { name: '救援繩／模擬甲牌／R-100' }).count(), 0);
+  // 同一功能群組可另選只買耗材，單價自動帶入耗材參考單價。
+  const tapeOption = await item.locator('[name="equipmentId"] option', { hasText: '模擬膠帶組' }).getAttribute('value');
+  await item.locator('[name="equipmentId"]').selectOption(tapeOption);
+  assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '300');
+  await item.locator('[name="scope"]').selectOption('REFILL');
+  assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '80');
+  await item.getByLabel('採購數量').fill('10');
+  await item.getByRole('button', { name: '儲存選品' }).click();
+  await status('選品已儲存。');
+  await page.getByText('模擬膠帶組／模擬戊牌／T-1（只買耗材：膠帶）').waitFor();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: '匯出 CSV' }).click();
   assert.match((await csv).suggestedFilename(), /\.csv$/);
@@ -227,8 +282,20 @@ try {
   await allocation.getByLabel('配發單位').selectOption('unit-east');
   await allocation.getByRole('button', { name: '登錄配發' }).click();
   await status('配發已登錄。');
+  // 備品存入局倉庫：不需選分隊，備品去向列出局倉庫現存。
+  const spareOption = await allocation.getByLabel('器材').locator('option', { hasText: 'R-200' }).getAttribute('value');
+  await allocation.getByLabel('器材').selectOption(spareOption);
+  await allocation.getByLabel('用途').selectOption('STORE');
+  assert.equal(await page.locator('#allocate-unit').isHidden(), true);
+  await allocation.getByRole('button', { name: '登錄配發' }).click();
+  await status('配發已登錄。');
+  const spareTrail = page.locator('section.panel', { has: page.getByRole('heading', { name: '備品去向' }) }).getByRole('row').filter({ hasText: 'R-200' });
+  assert.equal(await spareTrail.locator('td').nth(3).textContent(), '局倉庫現存1');
+  assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
   await nav('配發紀錄');
-  await page.getByRole('cell', { name: '模擬瀏覽器採購' }).waitFor();
+  await page.locator('section.panel', { has: page.getByRole('heading', { name: '局倉庫備品庫存' }) }).getByText('1 條').waitFor();
+  await page.getByRole('cell', { name: '局倉庫' }).first().waitFor();
+  await page.getByRole('cell', { name: '模擬瀏覽器採購' }).first().waitFor();
 
   await nav('PDF 估價單');
   const quote = page.locator('#quote-form');
@@ -251,7 +318,7 @@ try {
 
   await page.getByLabel('預覽角色').selectOption('ADMIN');
   await nav('器材主清冊');
-  await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  await page.getByRole('heading', { name: '器材型號', exact: true }).waitFor();
   await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
   await page.getByRole('status').getByText(/已用於器材型號.*無法刪除/).waitFor();
   await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).first().getByRole('button', { name: '刪除' }).click();
@@ -285,9 +352,14 @@ try {
   await status('帳號已刪除。');
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).count(), 0);
   await nav('配發紀錄');
-  await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).click();
-  await status('配發紀錄已刪除。');
+  // 一般配發與備品存入局倉庫各一筆，都刪除後局倉庫庫存也清空。
+  for (let left = 2; left > 0; left--) {
+    const before = await page.locator('[data-action="deleteAllocation"]').count();
+    await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).first().click();
+    await page.waitForFunction(count => document.querySelectorAll('[data-action="deleteAllocation"]').length === count - 1, before);
+  }
   assert.equal(await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).count(), 0);
+  await page.getByText('局倉庫目前沒有備品。').waitFor();
   await nav('採購選品');
   const planChooser = page.locator('[name="planChooser"]');
   await planChooser.selectOption(await planChooser.locator('option', { hasText: '模擬瀏覽器採購' }).getAttribute('value'));
@@ -307,7 +379,9 @@ try {
   await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();
   const pulleyNeed = page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).filter({ hasText: '尚未選品' });
   await pulleyNeed.getByRole('button', { name: '帶入選品' }).click();
-  assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '4');
+  // 第三級標準 2 組提拉組合，分隊已有 1 組，只需補 1 組：滑輪 2 個（原本 4 個）。
+  assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '2');
+  await page.getByText('扣除已有：提拉組合 1').waitFor();
   await page.locator('#item-form').getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   await page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).getByText('足夠').waitFor();
@@ -320,7 +394,7 @@ try {
   await status('選品已儲存。');
   await page.getByRole('row').filter({ hasText: '繩索救援繩' }).getByText(/紅 1、藍 1、第 3 色 1、第 4 色 1）［型號只設定 2 種顏色］/).waitFor();
   await page.locator('.title-row').getByRole('button', { name: '確認採購' }).click();
-  await page.getByRole('status').getByText(/系統需要「繩索救援鉤環」4 個/).waitFor();
+  await page.getByRole('status').getByText(/系統需要「繩索救援鉤環」2 個/).waitFor();
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
   const phone = await mobile.newPage();
   phone.on('pageerror', error => errors.push(error.message));
@@ -334,6 +408,29 @@ try {
   await phone.getByRole('navigation').getByRole('button', { name: '建議配發量' }).click();
   await phone.getByRole('cell', { name: '繩索救援繩', exact: true }).waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  // 版面檢查：每個分頁在手機寬度都不能出現整頁左右捲動；表格改成卡片後不會把中文擠成一字一行。
+  for (const tab of await phone.getByRole('navigation').getByRole('button').allTextContents()) {
+    await phone.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click();
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, tab + ' 出現整頁左右捲動');
+    // 被擠壓的欄位會又窄又高（中文一字一行）；卡片內並排的短欄位只有一行，不算擠壓。
+    const squeezed = await phone.locator('.data-table td').evaluateAll(cells => cells.filter(cell => {
+      if (!cell.offsetParent) return false;
+      const box = cell.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(cell).lineHeight) || 24;
+      return box.width < 80 && box.height > line * 3;
+    }).length);
+    assert.equal(squeezed, 0, tab + ' 有表格欄位被擠窄');
+  }
+  // 手機專用排版：導覽在底部且位於畫面內；輸入框字級 16px，iPhone 點選時不會自動放大。
+  const bar = await phone.locator('#navigation').boundingBox();
+  assert.ok(bar.y + bar.height <= 844 && bar.y > 844 - 120, '手機導覽列不在畫面底部');
+  await phone.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  assert.equal(await phone.locator('main input, main select').evaluateAll(fields => fields.filter(field => field.offsetParent && field.type !== 'checkbox' && parseFloat(getComputedStyle(field).fontSize) < 16).length), 0);
+  await phone.locator('.data-table').first().getByRole('button', { name: '編輯' }).first().click();
+  const editor = phone.locator('tr.edit-row .row-editor');
+  assert.ok((await editor.boundingBox()).width > 300, '手機就地編輯區太窄');
+  await phone.locator('[form="row-edit"][name="name"]').press('Escape');
+  assert.equal(await editor.count(), 0);
 
   // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
   const pilotPage = await desktop.newPage();

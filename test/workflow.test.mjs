@@ -255,6 +255,33 @@ test('以長度計量的器材可設每條長度與顏色代號，採購需要�
   assert.equal(target.act('dashboard').kitParts.find(part => part.length === 50).colorCoded, true);
 });
 
+test('系統等級是配發標準；分隊填已有數量後只申請需補的數量，採購依需補計算', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: 'group-rope', length: 50, q1: 4, q2: 4, q3: 6 },
+    { groupId: 'group-carabiner', q1: 6, q2: 8, q3: 12 }] }, role.INSTRUCTOR);
+  const [rope, carabiner] = act('dashboard').kitParts.filter(part => part.kitId === kit.id);
+  // 一級標準主繩 4 條，已有 2 條只需補 2 條（100 公尺）；鉤環已有 0。
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 5 } }, role.UNIT), /不可超過該級標準/);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { other: 1 } }, role.UNIT), /系統內容有誤/);
+  const demand = act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 2, [carabiner.id]: 0 } }, role.UNIT);
+  assert.equal(demand.owned, JSON.stringify({ [rope.id]: 2 }));
+  let plan = act('savePlan', { year, name: '模擬補足採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id });
+  const line = act('dashboard').planKits.find(entry => entry.planId === plan.id);
+  assert.equal(line.owned, demand.owned);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-carabiner', quantity: 6, unitPrice: 100 });
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-rope-a', quantity: 99, unitPrice: 100 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /繩索救援繩」100 條，目前選品 99 條/);
+  assert.match(act('exportPlan', { planId: plan.id }), /已有：繩索救援繩 2/);
+  // 全部已有時需補為 0；備份還原保留已有數量。
+  act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 4, [carabiner.id]: 6 } }, role.UNIT);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').demands.find(entry => entry.kitId === kit.id).owned, JSON.stringify({ [rope.id]: 4, [carabiner.id]: 6 }));
+});
+
 test('標籤可複選；系統內容可依編制或實際人數配發，採購依各單位人數計算並可依需求帶入', () => {
   const { act } = fresh();
   const group = act('saveCatalog', { table: 'Groups', name: '模擬吊帶', measure: '條', active: true, tags: ['繩索救援', '高處救援', '繩索救援'] }, role.INSTRUCTOR);
@@ -369,6 +396,45 @@ test('一個器材可屬於多個功能群組，採購時指定群組，已採�
   assert.equal(target.act('dashboard').equipment.find(entry => entry.id === item.id).groupId, 'group-rope、group-pulley');
 });
 
+test('有耗材的功能群組可分開採購全套、只買耗材或只買主件', () => {
+  const { act } = fresh();
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', refillName: '' }, role.INSTRUCTOR), /同時填寫主件與耗材/);
+  const tape = act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', refillName: '膠帶' }, role.INSTRUCTOR);
+  const item = act('saveCatalog', { table: 'Equipment', groupIds: [tape.id], name: '封箱膠帶組', brand: '模擬戊牌', model: 'T-1', price: 300, basePrice: 220, refillPrice: 80, active: true }, role.INSTRUCTOR);
+  assert.equal(item.refillPrice, 80);
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', groupIds: [tape.id], name: '封箱膠帶組', brand: '模擬戊牌', model: 'T-2', price: 1, refillPrice: -1, active: true }), /耗材參考單價/);
+  // 同一單位同年可分別填全套與只買耗材；沒有耗材設定的群組不能只買耗材。
+  act('saveRecommendation', { unitId, groupId: tape.id, quantity: 1 }, role.INSTRUCTOR);
+  assert.throws(() => act('saveDemand', { year, groupId: tape.id, quantity: 2 }, role.UNIT), /超量理由/);
+  act('saveDemand', { year, groupId: tape.id, quantity: 1 }, role.UNIT);
+  const refill = act('saveDemand', { year, groupId: tape.id, quantity: 10, scope: 'REFILL' }, role.UNIT);
+  assert.equal(refill.recommendedQuantity, '');
+  act('saveDemand', { year, groupId: tape.id, quantity: 12, scope: 'REFILL' }, role.UNIT);
+  assert.throws(() => act('saveDemand', { year, groupId, quantity: 1, scope: 'REFILL' }, role.UNIT), /沒有設定耗材/);
+  assert.throws(() => act('saveDemand', { year, groupId: tape.id, quantity: 1, scope: 'ALL' }, role.UNIT), /購買內容有誤/);
+  const summary = act('dashboard').demandSummary.filter(entry => entry.groupId === tape.id);
+  assert.equal(JSON.stringify(summary.map(entry => [entry.scope, entry.quantity]).sort()), JSON.stringify([['', 1], ['REFILL', 12]]));
+  // 採購時同一群組可分別選全套、只買耗材與只買主件；系統需要量只計全套。
+  let plan = act('savePlan', { year, name: '模擬耗材採購', budget: 100000 }, role.PROCUREMENT);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 1, unitPrice: 300 });
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 12, unitPrice: 80, scope: 'REFILL' });
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 2, unitPrice: 220, scope: 'BASE' });
+  const items = act('dashboard').items.filter(entry => entry.planId === plan.id);
+  assert.equal(items.length, 3);
+  assert.equal(items.find(entry => entry.scope === 'REFILL').itemLabel, '封箱膠帶組／模擬戊牌／T-1（只買耗材：膠帶）');
+  assert.match(act('exportPlan', { planId: plan.id }), /只買主件：膠帶台/);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: tape.id, name: '模擬膠帶', measure: '個', active: true, baseName: '', refillName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 0, scope: 'BASE' });
+  assert.equal(act('dashboard').items.filter(entry => entry.planId === plan.id).length, 2);
+  // 備份還原保留主件、耗材設定與購買內容。
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard');
+  assert.equal(restored.groups.find(entry => entry.id === tape.id).refillName, '膠帶');
+  assert.equal(restored.equipment.find(entry => entry.id === item.id).basePrice, 220);
+  assert.equal(restored.items.filter(entry => entry.planId === plan.id && entry.scope === 'REFILL').length, 1);
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);
@@ -465,6 +531,47 @@ test('採購配發會防止超發及重複登錄，歷史留存當時名稱', ()
   assert.equal(history.length, 1);
   assert.equal(history[0].unitName, '模擬東區分隊');
   assert.match(history[0].itemLabel, /R-100/);
+});
+
+test('備品可多買，記錄發到分隊或存入局倉庫，倉庫備品可再調撥到分隊', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬備品系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId, q1: 2, q2: 2, q3: 2 }] }, role.INSTRUCTOR);
+  let plan = act('savePlan', { year, name: '模擬備品採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 1, quantity: 1 });
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 3, unitPrice: 100, spare: 4 }), /其中備品數量/);
+  // 系統需要 2 條；採購 3 條其中備品 2 條時，非備品只有 1 條，不足。
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 3, unitPrice: 100, spare: 2 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /目前選品 1 條（已扣除備品）/);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 5, unitPrice: 100, spare: 3 });
+  assert.match(act('exportPlan', { planId: plan.id }), /"500","1000000","999500","3"/);
+  plan = act('confirmPlan', { planId: plan.id, version: plan.version });
+  const item = act('dashboard').items.find(entry => entry.planId === plan.id);
+  const give = (kind, quantity, unit, id) => act('allocate', { planItemId: item.id, kind, unitId: unit, quantity, date, operationId: 'mock-spare-' + id });
+  // 一般配發只能用非備品的 2 條；備品 3 條可發到分隊或存入局倉庫。
+  give('', 2, unitId, 'regular');
+  assert.throws(() => give('', 1, unitId, 'regular-more'), /超過尚可配發數量/);
+  give('SPARE', 1, 'unit-west', 'spare-unit');
+  assert.throws(() => give('TRANSFER', 1, unitId, 'too-early'), /局倉庫現有的備品/);
+  const stored = give('STORE', 2, undefined, 'store');
+  assert.equal(stored.unitId, '');
+  assert.equal(stored.unitName, '局倉庫');
+  assert.throws(() => give('SPARE', 1, unitId, 'spare-more'), /超過這項選品的備品數/);
+  assert.throws(() => give('BORROW', 1, unitId, 'bad'), /配發用途有誤/);
+  // 局倉庫的備品再調撥到東區分隊；有調撥時不能刪除存入紀錄。
+  const transfer = give('TRANSFER', 1, unitId, 'transfer');
+  assert.throws(() => give('TRANSFER', 2, unitId, 'transfer-more'), /局倉庫現有的備品/);
+  assert.throws(() => act('deleteAllocation', { id: stored.id }), /先刪除調撥紀錄/);
+  const unitHistory = act('dashboard', {}, role.UNIT).history;
+  assert.equal(JSON.stringify(unitHistory.map(entry => [entry.kind, entry.quantity]).sort()), JSON.stringify([['', 2], ['TRANSFER', 1]]));
+  // 備份還原保留備品數與配發用途。
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard');
+  assert.equal(restored.items.find(entry => entry.id === item.id).spare, 3);
+  assert.equal(restored.history.find(entry => entry.id === stored.id).unitName, '局倉庫');
+  act('deleteAllocation', { id: transfer.id });
+  assert.equal(act('deleteAllocation', { id: stored.id }).id, stored.id);
 });
 
 test('估價單多對多、檔案檢查、下載和可重試刪除', () => {

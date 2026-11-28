@@ -173,8 +173,9 @@ function createFEMApp_() {
   }
 
   function validateTables(data) {
-    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople'];
-    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors'];
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare'];
+    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
+      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -197,9 +198,16 @@ function createFEMApp_() {
       .map(table => [table, new Map(data[table].map(entry => [entry.id, entry]))]));
     unique(data.Users, entry => entry.email);
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
-    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId]));
+    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId, entry.scope]));
     unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId]));
-    unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId]));
+    unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId, entry.owned]));
+    // 已有數量須對應該系統的內容。單位人數之後可能調整，因此不比對當時的標準，計算需補時最少為 0。
+    const ownedOk = (kitId, owned) => {
+      if (owned === '') return true;
+      const have = FEM.choiceMap(owned);
+      return Object.keys(have).length > 0 && Object.entries(have).every(([partId, count]) =>
+        maps.KitParts.get(partId)?.kitId === kitId && Number.isSafeInteger(count) && count >= 1 && count <= 100000);
+    };
     const targetOk = entry => entry.groupId ? entry.kitId === '' && maps.Groups.has(entry.groupId) : maps.Kits.has(entry.kitId);
     // 選項紀錄須剛好涵蓋該系統該等級需要選擇的組合。
     const choicesOk = (kitId, level, choices) => {
@@ -223,10 +231,16 @@ function createFEMApp_() {
       FEM.integer(line.level, '等級', 1, 3);
       FEM.integer(line.quantity, '套數', 1, 100000);
       FEM.ensure(maps.Plans.has(line.planId) && maps.Kits.has(line.kitId) && choicesOk(line.kitId, line.level, line.choices) &&
-        (line.unitId === '' || maps.Units.has(line.unitId)), '備份採購系統有誤。');
+        (line.unitId === '' || maps.Units.has(line.unitId)) && ownedOk(line.kitId, line.owned), '備份採購系統有誤。');
     }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
-    unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId]));
+    unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId, entry.scope]));
+    // 只買耗材或只買主件僅限設定主件與耗材名稱的功能群組。
+    const scopeOk = entry => FEM.scopes.includes(entry.scope) && (!entry.scope || (entry.groupId && maps.Groups.get(entry.groupId)?.baseName !== ''));
+    for (const group of data.Groups) {
+      FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40, '備份功能群組的主件與耗材名稱有誤。');
+    }
+    FEM.ensure([...data.Demands, ...data.PlanItems].every(scopeOk), '備份的購買內容有誤。');
     for (const user of data.Users) {
       FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
         (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
@@ -242,11 +256,12 @@ function createFEMApp_() {
       FEM.year(demand.year);
       FEM.integer(demand.quantity, '需求數量', 0, 100000);
       if (demand.recommendedQuantity !== '') FEM.integer(demand.recommendedQuantity, '建議配發數量', 0, 100000);
-      const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity;
+      const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity && !demand.scope;
       FEM.ensure(Boolean(demand.exceptionReason) === exceeds && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
       FEM.ensure(targetOk(demand) && maps.Units.has(demand.unitId) && (demand.kitId
         ? demand.quantity <= 3 && (demand.quantity ? choicesOk(demand.kitId, demand.quantity, demand.choices) : demand.choices === '{}')
-        : demand.choices === ''), '備份需求缺少單位、填報項目或組合選項。');
+        : demand.choices === '') && (demand.kitId && demand.quantity ? ownedOk(demand.kitId, demand.owned) : demand.owned === ''),
+        '備份需求缺少單位、填報項目或組合選項。');
     }
     for (const quote of data.Quotes) {
       FEM.quoteName(quote.name);
@@ -264,19 +279,23 @@ function createFEMApp_() {
       FEM.ensure(['DRAFT', 'CONFIRMED'].includes(plan.status) && plan.version >= 1 && FEM.planTotal(data, plan.id) <= plan.budget &&
         (plan.status === 'DRAFT' || data.PlanItems.some(item => item.planId === plan.id)), '備份採購案狀態或預算有誤。');
     }
-    const issued = new Map();
     for (const item of data.PlanItems) {
       FEM.integer(item.quantity, '採購數量', 1, 100000);
+      if (item.spare !== '') FEM.integer(item.spare, '其中備品數量', 0, item.quantity);
       FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && FEM.groupsOf(maps.Equipment.get(item.equipmentId)).includes(item.groupId), '備份選品關聯有誤。');
     }
     for (const allocation of data.Allocations) {
       const item = maps.PlanItems.get(allocation.planItemId);
       FEM.date(allocation.date);
       FEM.integer(allocation.quantity, '配發數量', 1, 100000);
-      FEM.ensure(item && maps.Plans.get(item.planId).status === 'CONFIRMED' && maps.Units.has(allocation.unitId), '備份配發關聯有誤。');
-      const total = (issued.get(item.id) || 0) + allocation.quantity;
-      FEM.ensure(total <= item.quantity, '備份的配發量超過採購量。');
-      issued.set(item.id, total);
+      FEM.ensure(FEM.allocationKinds.includes(allocation.kind) && item && maps.Plans.get(item.planId).status === 'CONFIRMED' &&
+        (allocation.kind === 'STORE' ? allocation.unitId === '' : maps.Units.has(allocation.unitId)), '備份配發關聯有誤。');
+    }
+    // 一般配發不超過非備品數量，備品不超過備品數，局倉庫調撥不超過存入量。
+    for (const item of data.PlanItems) {
+      const totals = FEM.allocationTotals(data, item.id);
+      const spare = item.spare || 0;
+      FEM.ensure(totals.regular <= item.quantity - spare && totals.spare <= spare && totals.transfer <= totals.store, '備份的配發量超過採購量或備品數。');
     }
   }
 
