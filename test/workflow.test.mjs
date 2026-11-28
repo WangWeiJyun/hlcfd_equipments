@@ -533,6 +533,47 @@ test('採購配發會防止超發及重複登錄，歷史留存當時名稱', ()
   assert.match(history[0].itemLabel, /R-100/);
 });
 
+test('備品可多買，記錄發到分隊或存入局倉庫，倉庫備品可再調撥到分隊', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬備品系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId, q1: 2, q2: 2, q3: 2 }] }, role.INSTRUCTOR);
+  let plan = act('savePlan', { year, name: '模擬備品採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 1, quantity: 1 });
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 3, unitPrice: 100, spare: 4 }), /其中備品數量/);
+  // 系統需要 2 條；採購 3 條其中備品 2 條時，非備品只有 1 條，不足。
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 3, unitPrice: 100, spare: 2 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /目前選品 1 條（已扣除備品）/);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 5, unitPrice: 100, spare: 3 });
+  assert.match(act('exportPlan', { planId: plan.id }), /"500","1000000","999500","3"/);
+  plan = act('confirmPlan', { planId: plan.id, version: plan.version });
+  const item = act('dashboard').items.find(entry => entry.planId === plan.id);
+  const give = (kind, quantity, unit, id) => act('allocate', { planItemId: item.id, kind, unitId: unit, quantity, date, operationId: 'mock-spare-' + id });
+  // 一般配發只能用非備品的 2 條；備品 3 條可發到分隊或存入局倉庫。
+  give('', 2, unitId, 'regular');
+  assert.throws(() => give('', 1, unitId, 'regular-more'), /超過尚可配發數量/);
+  give('SPARE', 1, 'unit-west', 'spare-unit');
+  assert.throws(() => give('TRANSFER', 1, unitId, 'too-early'), /局倉庫現有的備品/);
+  const stored = give('STORE', 2, undefined, 'store');
+  assert.equal(stored.unitId, '');
+  assert.equal(stored.unitName, '局倉庫');
+  assert.throws(() => give('SPARE', 1, unitId, 'spare-more'), /超過這項選品的備品數/);
+  assert.throws(() => give('BORROW', 1, unitId, 'bad'), /配發用途有誤/);
+  // 局倉庫的備品再調撥到東區分隊；有調撥時不能刪除存入紀錄。
+  const transfer = give('TRANSFER', 1, unitId, 'transfer');
+  assert.throws(() => give('TRANSFER', 2, unitId, 'transfer-more'), /局倉庫現有的備品/);
+  assert.throws(() => act('deleteAllocation', { id: stored.id }), /先刪除調撥紀錄/);
+  const unitHistory = act('dashboard', {}, role.UNIT).history;
+  assert.equal(JSON.stringify(unitHistory.map(entry => [entry.kind, entry.quantity]).sort()), JSON.stringify([['', 2], ['TRANSFER', 1]]));
+  // 備份還原保留備品數與配發用途。
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard');
+  assert.equal(restored.items.find(entry => entry.id === item.id).spare, 3);
+  assert.equal(restored.history.find(entry => entry.id === stored.id).unitName, '局倉庫');
+  act('deleteAllocation', { id: transfer.id });
+  assert.equal(act('deleteAllocation', { id: stored.id }).id, stored.id);
+});
+
 test('估價單多對多、檔案檢查、下載和可重試刪除', () => {
   const { act, files, runtime } = fresh();
   const payload = { name: '模擬估價單.pdf', base64: demoPdf().toString('base64'), equipmentIds: [equipmentId, 'equipment-rope-b'], operationId: 'mock-attachment-a' };

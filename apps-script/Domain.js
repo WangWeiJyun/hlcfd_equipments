@@ -13,15 +13,18 @@ const FEM = (() => {
     Quotes: ['id', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy', 'deletedAt'],
     QuoteEquipment: ['quoteId', 'equipmentId'],
     Plans: ['id', 'year', 'name', 'budget', 'status', 'version', 'updatedAt'],
-    PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope'],
+    PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare'],
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned'],
-    Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy'],
+    Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind'],
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice'],
     Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
-    PlanItems: ['scope'] };
+    PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
+  // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
+  const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
+  const storeName = '局倉庫';
   // 有耗材的功能群組（例如膠帶台＋膠帶）可分開採購：空白為全套（主件＋耗材），REFILL 只買耗材，BASE 只買主件。
   const scopes = ['', 'REFILL', 'BASE'];
   const scopeNames = { '': '全套', REFILL: '只買耗材', BASE: '只買主件' };
@@ -528,9 +531,11 @@ const FEM = (() => {
     if (quantity) {
       ensure(group.active && equipment.active, '功能群組及器材必須為啟用狀態。');
       const unitPrice = integer(input.unitPrice, '採購單價', 0, maxAmount);
+      // 備品是多買的數量，含在採購數量內；系統需要量只計非備品。
+      const spare = integer(input.spare ?? 0, '其中備品數量', 0, quantity);
       ensure(otherTotal + quantity * unitPrice <= plan.budget, '選品超過採購預算。');
       update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id,
-        equipmentId: equipment.id, quantity, unitPrice, measure: group.measure, scope,
+        equipmentId: equipment.id, quantity, unitPrice, measure: group.measure, scope, spare,
         itemLabel: [equipment.name, equipment.brand, equipment.model].join('／') + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
     } else {
       ensure(existing && existing.equipmentId === equipment.id, '請選擇目前已選品的器材刪除。');
@@ -613,8 +618,9 @@ const FEM = (() => {
     }
     for (const [groupId, need] of Object.entries(planNeeds(data, plan.id))) {
       const group = row(data.Groups, groupId, '功能群組');
-      const picked = items.find(item => item.groupId === groupId && !item.scope)?.quantity || 0;
-      ensure(picked >= need, '系統需要「' + group.name + '」' + need + ' ' + group.measure + '，目前選品 ' + picked + ' ' + group.measure + '，請補足後再確認。');
+      const full = items.find(item => item.groupId === groupId && !item.scope);
+      const picked = full ? full.quantity - (full.spare || 0) : 0;
+      ensure(picked >= need, '系統需要「' + group.name + '」' + need + ' ' + group.measure + '，目前選品 ' + picked + ' ' + group.measure + (full?.spare ? '（已扣除備品）' : '') + '，請補足後再確認。');
     }
     ensure(planTotal(data, plan.id) <= plan.budget, '選品超過採購預算。');
     plan.status = 'CONFIRMED';
@@ -645,8 +651,25 @@ const FEM = (() => {
     return plan;
   }
 
+  // 每項選品的配發統計：一般配發、備品（發到分隊＋存入局倉庫）、局倉庫存入與調撥出去的數量。
+  function allocationTotals(data, itemId) {
+    const totals = { regular: 0, spare: 0, store: 0, transfer: 0 };
+    for (const entry of data.Allocations.filter(item => item.planItemId === itemId)) {
+      const kind = entry.kind || '';
+      if (kind === '') totals.regular += entry.quantity;
+      else if (kind === 'TRANSFER') totals.transfer += entry.quantity;
+      else totals.spare += entry.quantity;
+      if (kind === 'STORE') totals.store += entry.quantity;
+    }
+    return totals;
+  }
+
   function deleteAllocation(data, context, input) {
     const entry = row(data.Allocations, input.id, '配發紀錄');
+    if (entry.kind === 'STORE') {
+      const totals = allocationTotals(data, entry.planItemId);
+      ensure(totals.store - entry.quantity >= totals.transfer, '局倉庫的備品已調撥到分隊，請先刪除調撥紀錄。');
+    }
     data.Allocations = data.Allocations.filter(item => item.id !== entry.id);
     audit(data, context, 'DELETE_ALLOCATION', entry.id);
     return { id: entry.id };
@@ -657,19 +680,26 @@ const FEM = (() => {
     ensure(/^[a-zA-Z0-9_-]{12,60}$/.test(id), '配發交易識別碼格式有誤。');
     const item = row(data.PlanItems, input.planItemId, '採購選品');
     const plan = row(data.Plans, item.planId, '採購案');
-    const unit = row(data.Units, input.unitId, '配發單位');
+    const kind = input.kind ?? '';
+    ensure(allocationKinds.includes(kind), '配發用途有誤。');
+    // 備品存入局倉庫時不指定分隊，其餘用途都要指定配發單位。
+    const unit = kind === 'STORE' ? null : row(data.Units, input.unitId, '配發單位');
     const quantity = integer(input.quantity, '配發數量', 1, 100000);
     const issueDate = date(input.date);
     const previous = data.Allocations.find(entry => entry.id === id);
     if (previous) {
-      ensure(previous.planItemId === item.id && previous.unitId === unit.id && previous.quantity === quantity && previous.date === issueDate &&
-        previous.createdBy === context.user.email, '配發交易已存在，內容須一致。');
+      ensure(previous.planItemId === item.id && previous.unitId === (unit ? unit.id : '') && previous.quantity === quantity && previous.date === issueDate &&
+        (previous.kind || '') === kind && previous.createdBy === context.user.email, '配發交易已存在，內容須一致。');
       return previous;
     }
-    ensure(plan.status === 'CONFIRMED' && unit.active, '採購案須已確認且配發單位須啟用。');
-    const issued = data.Allocations.filter(entry => entry.planItemId === item.id).reduce((total, entry) => total + entry.quantity, 0);
-    ensure(issued + quantity <= item.quantity, '配發數量超過尚可配發數量。');
-    const entry = { id, planItemId: item.id, unitId: unit.id, quantity, date: issueDate, unitName: unit.name, createdAt: context.now, createdBy: context.user.email };
+    ensure(plan.status === 'CONFIRMED' && (!unit || unit.active), '採購案須已確認且配發單位須啟用。');
+    const totals = allocationTotals(data, item.id);
+    const spare = item.spare || 0;
+    if (kind === '') ensure(totals.regular + quantity <= item.quantity - spare, '配發數量超過尚可配發數量（備品請選「備品」用途）。');
+    else if (kind === 'TRANSFER') ensure(totals.transfer + quantity <= totals.store, '調撥數量超過局倉庫現有的備品。');
+    else ensure(totals.spare + quantity <= spare, '備品數量超過這項選品的備品數。');
+    const entry = { id, planItemId: item.id, unitId: unit ? unit.id : '', quantity, date: issueDate, unitName: unit ? unit.name : storeName,
+      createdAt: context.now, createdBy: context.user.email, kind };
     data.Allocations.push(entry);
     audit(data, context, 'ALLOCATE', entry.id);
     return entry;
@@ -699,13 +729,13 @@ const FEM = (() => {
   function exportPlan(data, planId) {
     const plan = row(data.Plans, planId, '採購案');
     const items = data.PlanItems.filter(entry => entry.planId === plan.id);
-    const rows = [['年度', '採購案', '狀態', '器材／品牌／型號', '單位', '數量', '採購單價（元）', '小計（元）', '預算（元）', '預算餘額（元）']];
+    const rows = [['年度', '採購案', '狀態', '器材／品牌／型號', '單位', '數量', '採購單價（元）', '小計（元）', '預算（元）', '預算餘額（元）', '其中備品']];
     const remaining = plan.budget - planTotal(data, plan.id);
     const status = plan.status === 'CONFIRMED' ? '已確認' : '草稿';
     for (const line of data.PlanKits.filter(entry => entry.planId === plan.id)) {
       rows.push([plan.year, plan.name, status, '系統：' + row(data.Kits, line.kitId, '系統').name + '／第' + line.level + '級' + choiceText(data, line.choices) + ownedText(data, line.owned) + (line.unitId ? '／' + (data.Units.find(unit => unit.id === line.unitId)?.name || '—') : ''), '套', line.quantity, '', '', plan.budget, remaining]);
     }
-    for (const item of items) rows.push([plan.year, plan.name, status, item.itemLabel, item.measure, item.quantity, item.unitPrice, item.quantity * item.unitPrice, plan.budget, remaining]);
+    for (const item of items) rows.push([plan.year, plan.name, status, item.itemLabel, item.measure, item.quantity, item.unitPrice, item.quantity * item.unitPrice, plan.budget, remaining, item.spare || 0]);
     if (!items.length) rows.push([plan.year, plan.name, status, '', '', '', '', '', plan.budget, remaining]);
     return csv(rows);
   }
@@ -735,7 +765,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

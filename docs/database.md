@@ -19,13 +19,13 @@
 | `QuoteEquipment` | quoteId, equipmentId | 複合主鍵，參照 `Quotes`、`Equipment`。 |
 | `PlanKits` | id, planId, kitId, level, choices, quantity, unitId, owned | `id`。`owned` 格式同 `Demands.owned`，依需求帶入時複製該單位的已有數量，系統需要量依需補計算；顏色代號視已有的條數為前幾色，需補從下一色開始。採購案選用的系統，參照 `Plans`、`Kits`；`level` 為 1～3，`choices` 格式同 `Demands`，`quantity` 為套數，`unitId` 為選填的單位（含依人數配發內容時必填）。同採購案的「系統＋等級＋選項＋單位＋已有數量」組合唯一。 |
 | `Plans` | id, year, name, budget, status, version, updatedAt | `id`。草稿或已確認。版本號避免覆蓋他人的採購修改。 |
-| `PlanItems` | id, planId, groupId, equipmentId, quantity, unitPrice, itemLabel, measure, scope | `id`。同案、同群組、同購買內容唯一（`scope` 格式同 `Demands`）；系統需要量只計全套選品；`itemLabel` 會附上購買內容，例如「（只買耗材：膠帶）」；`groupId` 必須是該器材所屬的群組之一。保留採購品項名稱及計量單位。 |
-| `Allocations` | id, planItemId, unitId, quantity, date, unitName, createdAt, createdBy | `id` 同時為重試交易鍵，僅可參照已確認的選品。保留單位名稱。 |
+| `PlanItems` | id, planId, groupId, equipmentId, quantity, unitPrice, itemLabel, measure, scope, spare | `id`。`spare` 為其中備品數量（多買的部分），含在 `quantity` 內，0 至 `quantity`；系統需要量只計 `quantity − spare`。同案、同群組、同購買內容唯一（`scope` 格式同 `Demands`）；系統需要量只計全套選品；`itemLabel` 會附上購買內容，例如「（只買耗材：膠帶）」；`groupId` 必須是該器材所屬的群組之一。保留採購品項名稱及計量單位。 |
+| `Allocations` | id, planItemId, unitId, quantity, date, unitName, createdAt, createdBy, kind | `id` 同時為重試交易鍵，僅可參照已確認的選品。保留單位名稱。`kind` 為用途：空白為一般配發（到分隊）、`SPARE` 備品發到分隊、`STORE` 備品存入局倉庫（`unitId` 空白、`unitName` 為「局倉庫」）、`TRANSFER` 局倉庫備品調撥到分隊。每項選品的一般配發不超過 `quantity − spare`，`SPARE`＋`STORE` 不超過 `spare`，`TRANSFER` 不超過 `STORE`；已有調撥時，存入紀錄不可刪到少於調撥量。 |
 | `Audit` | id, action, entityId, by, at | `id`。保留主要資料異動時間、動作、資料識別碼及帳號。 |
 
 `Groups`、`Equipment`、`Kits`、`KitParts`、`KitOptions` 的 `note` 為選填備註，最多 500 字。
 
-**欄位新增與搬遷**：架構版 1 之後新增的欄位一律加在表格最後，並列於 `Domain.js` 的 `addedColumns`。讀取舊試算表時，缺少的新增欄位視為空白；該表下次寫入時會自動補上欄名與欄位，不需手動搬遷。匯入舊備份時也會先補上空白欄位再驗證。目前新增的欄位為各層級的 `note`、`Equipment.tag`、`Equipment.colors`、`Equipment.basePrice`、`Equipment.refillPrice`、`Groups.baseName`、`Groups.refillName`、`Demands.scope`、`PlanItems.scope`、`Demands.owned`、`PlanKits.owned`、`Units.staffQuota`、`Units.staffActual`、`Groups.tag`、`KitParts.basis`、`KitParts.perPeople`、`PlanKits.unitId`、`KitParts.length`、`KitParts.colorCoded`、`Recommendations.kitId`、`Demands.kitId` 與 `Demands.choices`。後來新增的資料表 `Kits`、`KitParts`、`KitOptions`、`KitOptionItems`、`PlanKits` 列於 `addedTables`：舊試算表沒有這些工作表時視為空表，第一次寫入時自動建立；舊備份缺少時以空表匯入。
+**欄位新增與搬遷**：架構版 1 之後新增的欄位一律加在表格最後，並列於 `Domain.js` 的 `addedColumns`。讀取舊試算表時，缺少的新增欄位視為空白；該表下次寫入時會自動補上欄名與欄位，不需手動搬遷。匯入舊備份時也會先補上空白欄位再驗證。目前新增的欄位為各層級的 `note`、`Equipment.tag`、`Equipment.colors`、`Equipment.basePrice`、`Equipment.refillPrice`、`Groups.baseName`、`Groups.refillName`、`Demands.scope`、`PlanItems.scope`、`Demands.owned`、`PlanKits.owned`、`PlanItems.spare`、`Allocations.kind`、`Units.staffQuota`、`Units.staffActual`、`Groups.tag`、`KitParts.basis`、`KitParts.perPeople`、`PlanKits.unitId`、`KitParts.length`、`KitParts.colorCoded`、`Recommendations.kitId`、`Demands.kitId` 與 `Demands.choices`。後來新增的資料表 `Kits`、`KitParts`、`KitOptions`、`KitOptionItems`、`PlanKits` 列於 `addedTables`：舊試算表沒有這些工作表時視為空表，第一次寫入時自動建立；舊備份缺少時以空表匯入。
 
 介面上的刪除直接移除對應的列，並寫入 `Audit`。清冊列被其他表參照時拒絕刪除；刪除採購案時一併移除其 `PlanItems`。
 

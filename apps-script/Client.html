@@ -74,7 +74,21 @@
   const remove = (command, id) => action('刪除', command, id, 'small danger');
   const actions = (...items) => '<div class="buttons">' + items.join('') + '</div>';
   const selectedPlan = () => state.data.plans.find(plan => plan.id === state.planId);
-  const countIssued = id => state.data.history.filter(entry => entry.planItemId === id).reduce((sum, entry) => sum + entry.quantity, 0);
+  // 配發統計：一般配發、備品（發到分隊＋存入局倉庫）、局倉庫存入與調撥。調撥只是把倉庫的備品移到分隊，不另外消耗採購數量。
+  function allocTotals(id) {
+    const totals = { regular: 0, spare: 0, store: 0, transfer: 0 };
+    for (const entry of state.data.history.filter(item => item.planItemId === id)) {
+      const kind = entry.kind || '';
+      if (kind === '') totals.regular += entry.quantity;
+      else if (kind === 'TRANSFER') totals.transfer += entry.quantity;
+      else totals.spare += entry.quantity;
+      if (kind === 'STORE') totals.store += entry.quantity;
+    }
+    return totals;
+  }
+  const countIssued = id => { const totals = allocTotals(id); return totals.regular + totals.spare; };
+  const kindNames = { '': '一般配發', SPARE: '備品', STORE: '備品存入局倉庫', TRANSFER: '局倉庫調撥' };
+  const kindTag = kind => tag(kindNames[kind || ''], kind === 'STORE' ? 'warn' : kind === 'TRANSFER' ? 'label' : kind === 'SPARE' ? 'kind' : '');
 
   // 信箱驗證碼登入。登入狀態存在本機瀏覽器，最長 30 天；瀏覽器不允許儲存時只保留在目前分頁。
   let sessionToken = '';
@@ -992,8 +1006,13 @@
     if (plan) {
       const metrics = '<div class="metrics">' + [['核列預算', plan.budget], ['選品總額', total], ['預算餘額', plan.budget - total]].map(([name, value]) =>
         '<div class="metric"><span>' + text(name) + '</span><b>' + money(value) + '</b></div>').join('') + '</div>';
-      const rows = items.map(item => [text(item.itemLabel), amt(item.quantity) + ' ' + text(item.measure), money(item.unitPrice),
-        money(item.quantity * item.unitPrice), ...(canAllocate ? [amt(item.quantity - countIssued(item.id))] : []),
+      const remaining = item => {
+        const totals = allocTotals(item.id);
+        const spare = item.spare || 0;
+        return { regular: item.quantity - spare - totals.regular, spare: spare - totals.spare, store: totals.store - totals.transfer };
+      };
+      const rows = items.map(item => [text(item.itemLabel), amt(item.quantity) + ' ' + text(item.measure) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''), money(item.unitPrice),
+        money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
         ...(editable ? ['<div class="buttons">' + action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
       // 選品以「功能群組｜器材」為選項；同一器材屬於多個群組時分別列出，值為「群組ID|器材ID」。
       const activeGroups = data.groups.filter(group => group.active);
@@ -1001,7 +1020,9 @@
         data.equipment.filter(item => item.active && groupIdsOf(item).includes(group.id)).map(item =>
           option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, '')).join('')).join('') + '</optgroup>').join('');
       const selector = editable ? panel('選品與數量', form('item-form', group('<label>器材<select name="equipmentId" required>' + option('選擇器材', '', '') + pickOptions + '</select></label>' +
-        '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000)) +
+        '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000) +
+        whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
+        help('備品含在採購數量內，例如採購 10 條其中備品 2 條；系統需要量只計非備品，備品配發時另外記錄去向。') +
         help('同一功能群組限選一款；有耗材的功能群組可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
       const lines = data.planKits.filter(line => line.planId === plan.id);
       const needs = planNeedsOf(plan.id);
@@ -1026,7 +1047,7 @@
       const pieces = planPieces(plan.id);
       const needRows = Object.entries(needs).map(([groupId, need]) => {
         const picked = items.find(item => item.groupId === groupId && !item.scope);
-        const short = (picked?.quantity || 0) < need;
+        const short = (picked ? picked.quantity - (picked.spare || 0) : 0) < need;
         const measure = data.groups.find(entry => entry.id === groupId)?.measure || '';
         // 依選定型號的顏色順序把第 1、2、3…色換成實際顏色；型號顏色不足時提醒。
         const palette = tagList(data.equipment.find(entry => entry.id === picked?.equipmentId)?.colors);
@@ -1038,7 +1059,7 @@
             (short ? '［型號只設定 ' + palette.length + ' 種顏色］' : '') : '');
         }).join('；');
         return [text(label(data.groups, groupId)) + (detail ? '<small class="piece-note">' + text(detail) + '</small>' : ''), amt(need) + ' ' + text(measure),
-          picked ? text(picked.itemLabel) + ' ×' + amt(picked.quantity) : '—',
+          picked ? text(picked.itemLabel) + ' ×' + amt(picked.quantity) + (picked.spare ? '（含備品 ' + amt(picked.spare) + '）' : '') : '—',
           short ? tag(picked ? '數量不足' : '尚未選品', 'danger') : tag('足夠'),
           ...(editable ? [short ? action('帶入選品', 'fillNeed', groupId) : ''] : [])];
       });
@@ -1046,17 +1067,33 @@
         (combos.length ? '<h3>' + plan.year + ' 年度需求</h3>' + table(['系統', '填報單位', '等級與組合分布', '操作'], combos) : '') +
         (needRows.length ? '<h3>系統需要的器材</h3>' + table(['功能群組', '需要數量', '目前選品', '狀態', ...(editable ? ['操作'] : [])], needRows) +
           help('各功能群組仍在下方「選品與數量」選定一個廠牌型號；確認採購前，選品數量必須達到系統需要的數量。') : '') + kitForm)) : '';
-      const available = items.filter(item => item.quantity > countIssued(item.id));
+      // 配發用途：一般配發、備品發到分隊、備品存入局倉庫、局倉庫調撥到分隊。
+      const available = items.filter(item => { const left = remaining(item); return left.regular > 0 || left.spare > 0 || left.store > 0; });
+      const leftText = item => {
+        const left = remaining(item);
+        return [left.regular > 0 ? '一般 ' + amt(left.regular) : '', left.spare > 0 ? '備品 ' + amt(left.spare) : '', left.store > 0 ? '局倉庫 ' + amt(left.store) : ''].filter(Boolean).join('、');
+      };
       const allocation = canAllocate && available.length ? panel('新增配發', form('allocate-form', group(
-        select('planItemId', '器材', available.map(item => [item.id, item.itemLabel + '（尚可配發 ' + amt(item.quantity - countIssued(item.id)) + '）']), '', '選擇器材') +
-        select('unitId', '配發單位', activeOptions(data.units), '', '選擇消防單位') +
+        select('planItemId', '器材', available.map(item => [item.id, item.itemLabel + '（可配發：' + leftText(item) + '）']), '', '選擇器材') +
+        '<label>用途<select name="kind">' + Object.entries(kindNames).map(([value, name]) => option(value === 'SPARE' ? '備品發到分隊' : value === 'TRANSFER' ? '局倉庫備品調撥到分隊' : name, value, '')).join('') + '</select></label>' +
+        '<div id="allocate-unit">' + select('unitId', '配發單位', activeOptions(data.units), '', '選擇消防單位') + '</div>' +
         whole('quantity', '配發數量', 1, 1, 100000) + input('date', '配發日期', today, 'date', 'required')) +
-        '<div>' + btn('登錄配發', 'primary') + '</div>')) : '';
+        help('多買的備品請選「備品」：可直接發到分隊，或存入局倉庫，之後再從局倉庫調撥到分隊。') + '<div>' + btn('登錄配發', 'primary') + '</div>')) : '';
+      // 備品去向：每項有備品的選品，列出發到哪些分隊、局倉庫現存與尚未分配的數量。
+      const spareItems = plan.status === 'CONFIRMED' ? items.filter(item => item.spare) : [];
+      const spareRows = spareItems.map(item => {
+        const totals = allocTotals(item.id);
+        const units = {};
+        for (const entry of data.history.filter(row => row.planItemId === item.id && (row.kind === 'SPARE' || row.kind === 'TRANSFER'))) units[entry.unitName] = (units[entry.unitName] || 0) + entry.quantity;
+        const spread = Object.entries(units).map(([name, count]) => name + ' ' + amt(count)).join('、');
+        return [text(item.itemLabel), amt(item.spare) + ' ' + text(item.measure), spread ? text(spread) : '—', amt(totals.store - totals.transfer), amt(item.spare - totals.spare)];
+      });
+      const sparePanel = spareRows.length ? panel('備品去向', table(['器材', '備品數', '已發分隊', '局倉庫現存', '尚未分配'], spareRows)) : '';
       detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
         action('匯出 CSV', 'exportPlan', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
-        '</section>' + setPanel + selector + allocation;
+        '</section>' + setPanel + selector + allocation + sparePanel;
     }
     return stack(panel('採購案', stack(planForm)) + detail);
   }
@@ -1084,13 +1121,26 @@
   }
 
   function historyTable(rows, editable = false) {
-    return table(['配發日期', '消防單位', '採購案', '器材', '數量', ...(editable ? ['操作'] : [])], rows.map(entry =>
-      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure),
+    return table(['配發日期', '消防單位', '採購案', '器材', '數量', '用途', ...(editable ? ['操作'] : [])], rows.map(entry =>
+      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure), kindTag(entry.kind),
         ...(editable ? [remove('deleteAllocation', entry.id)] : [])]), '尚無配發紀錄。');
   }
 
+  // 局倉庫備品庫存：存入減去調撥，依採購選品列出。
+  function storeTable() {
+    const stock = new Map();
+    for (const entry of state.data.history.filter(row => row.kind === 'STORE' || row.kind === 'TRANSFER')) {
+      const slot = stock.get(entry.planItemId) || { entry, count: 0 };
+      slot.count += entry.kind === 'STORE' ? entry.quantity : -entry.quantity;
+      stock.set(entry.planItemId, slot);
+    }
+    const rows = [...stock.values()].filter(slot => slot.count > 0).map(({ entry, count }) => [text(entry.itemLabel), text(entry.planName), amt(count) + ' ' + text(entry.measure)]);
+    return table(['器材', '採購案', '現存數量'], rows, '局倉庫目前沒有備品。');
+  }
+
   function history() {
-    return panel('配發明細', historyTable([...state.data.history].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), isStaff()));
+    const listing = panel('配發明細', historyTable([...state.data.history].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), isStaff()));
+    return isUnit() ? listing : stack(panel('局倉庫備品庫存', storeTable()) + listing);
   }
 
   function settings() {
@@ -1361,7 +1411,7 @@
       const plan = selectedPlan();
       const [groupId, equipmentId] = String(f.get('equipmentId')).split('|');
       return save('selectItem', { planId: plan.id, version: plan.version, equipmentId, groupId,
-        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '' }, '選品已儲存。');
+        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '', spare: Number(f.get('spare')) || 0 }, '選品已儲存。');
     });
     const planKitForm = $('#plan-kit-form');
     if (planKitForm) {
@@ -1379,8 +1429,16 @@
       return save('savePlanKit', { planId: plan.id, version: plan.version, kitId: f.get('kitId'), level: Number(f.get('level')),
         choices: readChoices(element), unitId: f.get('unitId') || '', quantity: Number(f.get('quantity')) }, '系統套數已儲存。', () => { state.planKitDraft = null; });
     });
+    // 備品存入局倉庫時不需選分隊。
+    const kindField = $('#allocate-form [name="kind"]');
+    kindField?.addEventListener('change', () => {
+      const store = kindField.value === 'STORE';
+      $('#allocate-unit').hidden = store;
+      $('#allocate-unit select').required = !store;
+    });
     bind('allocate-form', (f, element) => {
-      const payload = { planItemId: f.get('planItemId'), unitId: f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date') };
+      const kind = f.get('kind') || '';
+      const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date') };
       return save('allocate', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '配發已登錄。');
     });
     bind('quote-form', async (f, element) => {
@@ -1470,6 +1528,7 @@
       itemScope(item.scope || '', false);
       $('#item-form [name="quantity"]').value = item.quantity;
       $('#item-form [name="unitPrice"]').value = item.unitPrice;
+      $('#item-form [name="spare"]').value = item.spare || 0;
       $('#item-form [name="quantity"]').focus();
     },
     removePlanKit: id => {
@@ -1491,7 +1550,8 @@
       equipment.value = chosen ? groupId + '|' + chosen : '';
       if (!equipment.value) throw new Error('「' + label(state.data.groups, groupId) + '」沒有啟用的器材型號，請先到器材主清冊新增。');
       itemScope('', false);
-      $('#item-form [name="quantity"]').value = need;
+      $('#item-form [name="quantity"]').value = need + (picked?.spare || 0);
+      $('#item-form [name="spare"]').value = picked?.spare || 0;
       $('#item-form [name="unitPrice"]').value = picked?.unitPrice ?? state.data.equipment.find(entry => entry.id === chosen)?.price ?? '';
       equipment.focus();
       notify('已帶入「' + label(state.data.groups, groupId) + '」需要的數量，請確認型號與單價後儲存選品。');

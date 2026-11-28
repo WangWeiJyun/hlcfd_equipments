@@ -173,9 +173,9 @@ function createFEMApp_() {
   }
 
   function validateTables(data) {
-    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice'];
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned'];
+      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -279,19 +279,23 @@ function createFEMApp_() {
       FEM.ensure(['DRAFT', 'CONFIRMED'].includes(plan.status) && plan.version >= 1 && FEM.planTotal(data, plan.id) <= plan.budget &&
         (plan.status === 'DRAFT' || data.PlanItems.some(item => item.planId === plan.id)), '備份採購案狀態或預算有誤。');
     }
-    const issued = new Map();
     for (const item of data.PlanItems) {
       FEM.integer(item.quantity, '採購數量', 1, 100000);
+      if (item.spare !== '') FEM.integer(item.spare, '其中備品數量', 0, item.quantity);
       FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && FEM.groupsOf(maps.Equipment.get(item.equipmentId)).includes(item.groupId), '備份選品關聯有誤。');
     }
     for (const allocation of data.Allocations) {
       const item = maps.PlanItems.get(allocation.planItemId);
       FEM.date(allocation.date);
       FEM.integer(allocation.quantity, '配發數量', 1, 100000);
-      FEM.ensure(item && maps.Plans.get(item.planId).status === 'CONFIRMED' && maps.Units.has(allocation.unitId), '備份配發關聯有誤。');
-      const total = (issued.get(item.id) || 0) + allocation.quantity;
-      FEM.ensure(total <= item.quantity, '備份的配發量超過採購量。');
-      issued.set(item.id, total);
+      FEM.ensure(FEM.allocationKinds.includes(allocation.kind) && item && maps.Plans.get(item.planId).status === 'CONFIRMED' &&
+        (allocation.kind === 'STORE' ? allocation.unitId === '' : maps.Units.has(allocation.unitId)), '備份配發關聯有誤。');
+    }
+    // 一般配發不超過非備品數量，備品不超過備品數，局倉庫調撥不超過存入量。
+    for (const item of data.PlanItems) {
+      const totals = FEM.allocationTotals(data, item.id);
+      const spare = item.spare || 0;
+      FEM.ensure(totals.regular <= item.quantity - spare && totals.spare <= spare && totals.transfer <= totals.store, '備份的配發量超過採購量或備品數。');
     }
   }
 

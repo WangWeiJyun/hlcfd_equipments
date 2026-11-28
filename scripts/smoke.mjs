@@ -256,8 +256,11 @@ try {
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品超過採購預算。');
   await item.getByLabel('採購數量').fill('3');
+  // 多買 1 條當備品（含在採購數量內）。
+  await item.getByLabel('其中備品（多買的部分）').fill('1');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
+  await page.getByText('其中備品 1', { exact: true }).waitFor();
   assert.equal(await page.getByRole('cell', { name: '救援繩／模擬甲牌／R-100' }).count(), 0);
   // 同一功能群組可另選只買耗材，單價自動帶入耗材參考單價。
   const tapeOption = await item.locator('[name="equipmentId"] option', { hasText: '模擬膠帶組' }).getAttribute('value');
@@ -279,8 +282,20 @@ try {
   await allocation.getByLabel('配發單位').selectOption('unit-east');
   await allocation.getByRole('button', { name: '登錄配發' }).click();
   await status('配發已登錄。');
+  // 備品存入局倉庫：不需選分隊，備品去向列出局倉庫現存。
+  const spareOption = await allocation.getByLabel('器材').locator('option', { hasText: 'R-200' }).getAttribute('value');
+  await allocation.getByLabel('器材').selectOption(spareOption);
+  await allocation.getByLabel('用途').selectOption('STORE');
+  assert.equal(await page.locator('#allocate-unit').isHidden(), true);
+  await allocation.getByRole('button', { name: '登錄配發' }).click();
+  await status('配發已登錄。');
+  const spareTrail = page.locator('section.panel', { has: page.getByRole('heading', { name: '備品去向' }) }).getByRole('row').filter({ hasText: 'R-200' });
+  assert.equal(await spareTrail.locator('td').nth(3).textContent(), '局倉庫現存1');
+  assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
   await nav('配發紀錄');
-  await page.getByRole('cell', { name: '模擬瀏覽器採購' }).waitFor();
+  await page.locator('section.panel', { has: page.getByRole('heading', { name: '局倉庫備品庫存' }) }).getByText('1 條').waitFor();
+  await page.getByRole('cell', { name: '局倉庫' }).first().waitFor();
+  await page.getByRole('cell', { name: '模擬瀏覽器採購' }).first().waitFor();
 
   await nav('PDF 估價單');
   const quote = page.locator('#quote-form');
@@ -337,9 +352,14 @@ try {
   await status('帳號已刪除。');
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).count(), 0);
   await nav('配發紀錄');
-  await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).click();
-  await status('配發紀錄已刪除。');
+  // 一般配發與備品存入局倉庫各一筆，都刪除後局倉庫庫存也清空。
+  for (let left = 2; left > 0; left--) {
+    const before = await page.locator('[data-action="deleteAllocation"]').count();
+    await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).first().click();
+    await page.waitForFunction(count => document.querySelectorAll('[data-action="deleteAllocation"]').length === count - 1, before);
+  }
   assert.equal(await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).count(), 0);
+  await page.getByText('局倉庫目前沒有備品。').waitFor();
   await nav('採購選品');
   const planChooser = page.locator('[name="planChooser"]');
   await planChooser.selectOption(await planChooser.locator('option', { hasText: '模擬瀏覽器採購' }).getAttribute('value'));
