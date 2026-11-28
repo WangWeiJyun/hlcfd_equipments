@@ -53,7 +53,7 @@ function createFEMApp_() {
       recommendations: scoped ? data.Recommendations.filter(entry => entry.unitId === user.unitId) : data.Recommendations,
       units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,
       groups: scoped ? data.Groups.filter(entry => entry.active || demands.some(demand => demand.groupId === entry.id)) : data.Groups,
-      equipment: scoped ? data.Equipment.filter(entry => entry.active && data.Groups.some(group => group.id === entry.groupId && group.active)) : data.Equipment,
+      equipment: scoped ? data.Equipment.filter(entry => entry.active && FEM.groupsOf(entry).some(id => data.Groups.some(group => group.id === id && group.active))) : data.Equipment,
       kits: scoped ? data.Kits.filter(entry => entry.active || demands.some(demand => demand.kitId === entry.id)) : data.Kits,
       kitParts: data.KitParts,
       kitOptions: data.KitOptions,
@@ -231,7 +231,7 @@ function createFEMApp_() {
       FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
         (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
     }
-    for (const item of data.Equipment) FEM.ensure(item.groupId === '' || maps.Groups.has(item.groupId), '備份器材的功能群組有誤。');
+    for (const item of data.Equipment) FEM.ensure(FEM.groupsOf(item).every(id => maps.Groups.has(id)), '備份器材的功能群組有誤。');
     for (const group of data.Groups) if (group.tag !== '') FEM.label(group.tag, '標籤', 60);
     for (const entry of data.Recommendations) {
       if (entry.kitId) FEM.integer(entry.quantity, '建議等級', 1, 3);
@@ -267,7 +267,7 @@ function createFEMApp_() {
     const issued = new Map();
     for (const item of data.PlanItems) {
       FEM.integer(item.quantity, '採購數量', 1, 100000);
-      FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && maps.Equipment.get(item.equipmentId)?.groupId === item.groupId, '備份選品關聯有誤。');
+      FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && FEM.groupsOf(maps.Equipment.get(item.equipmentId)).includes(item.groupId), '備份選品關聯有誤。');
     }
     for (const allocation of data.Allocations) {
       const item = maps.PlanItems.get(allocation.planItemId);

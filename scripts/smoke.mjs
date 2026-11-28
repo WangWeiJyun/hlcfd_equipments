@@ -40,13 +40,20 @@ try {
   await page.locator('#catalog-form [name="tagNew"]').fill('繩索救援、高處救援');
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  const spareRow = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '計量單位' }) }).getByRole('row').filter({ hasText: '模擬備用鉤環' });
+  // 有兩個標籤的群組會同時出現在「繩索救援」與「高處救援」兩段。
+  const groupTable = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '計量單位' }) });
+  const spareRows = groupTable.getByRole('row').filter({ hasText: '模擬備用鉤環' });
+  const spareRow = spareRows.first();
+  assert.equal(await spareRows.count(), 2);
+  assert.deepEqual(await groupTable.locator('.section-row').allTextContents().then(rows => rows.map(row => row.replace(/\s*\d+$/, ''))).then(names => names.filter(name => /救援/.test(name))),
+    ['高處救援', '繩索救援']);
   await spareRow.getByText('高處救援', { exact: true }).waitFor();
   await page.locator('.tag-filter').getByRole('button', { name: '高處救援' }).click();
-  const groupRows = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '計量單位' }) }).locator('tbody tr');
-  assert.equal(await groupRows.count(), 1);
+  const groupRows = groupTable.locator('tbody tr:not(.section-row)');
+  assert.equal(await groupRows.count(), 2);
+  assert.equal((await groupRows.allTextContents()).every(row => row.includes('模擬備用鉤環')), true);
   await page.getByRole('button', { name: '清除篩選' }).click();
-  assert.equal(await groupRows.count() > 1, true);
+  assert.equal(await groupRows.count() > 2, true);
   await spareRow.getByRole('button', { name: '編輯' }).click();
   const editRow = page.locator('tr', { has: page.locator('[form="row-edit"][name="measure"]') });
   await editRow.locator('[name="measure"]').fill('組');
@@ -57,7 +64,7 @@ try {
   await spareRow.getByRole('cell', { name: '組', exact: true }).waitFor();
   await spareRow.getByText('高處救援', { exact: true }).waitFor();
   await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Equipment');
-  assert.equal(await page.locator('#catalog-form [name="groupId"]').inputValue(), '');
+  assert.equal(await page.locator('#catalog-form [name="groupIds"]:checked').count(), 0);
   await page.locator('#catalog-form [name="name"]').fill('模擬拖曳器材');
   await page.locator('#catalog-form [name="brand"]').fill('模擬己牌');
   await page.locator('#catalog-form [name="model"]').fill('D-1');
@@ -75,6 +82,14 @@ try {
   await page.mouse.up();
   await status('器材已移至「繩索救援鉤環」。');
   await page.setViewportSize({ width: 1366, height: 900 });
+  await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
+  const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
+  await dragModel.getByRole('button', { name: '編輯' }).click();
+  await page.locator('[form="row-edit"][name="groupIds"][value="group-pulley"]').check();
+  await page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') }).getByRole('button', { name: '儲存' }).click();
+  await status('清冊已儲存。');
+  await dragModel.getByText('繩索救援鉤環、繩索救援滑輪').waitFor();
+  await page.locator('.zone[data-group="group-pulley"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
   await page.locator('.zone[data-group="group-carabiner"]').getByText('模擬拖曳器材／模擬己牌／D-1').waitFor();
   await nav('系統分級');
   const kitForm = page.locator('#kit-form');
@@ -179,11 +194,11 @@ try {
   await plan.getByRole('button', { name: '建立採購案' }).click();
   await status('採購案已儲存。');
   const item = page.locator('#item-form');
-  await item.locator('[name="equipmentId"]').selectOption('equipment-rope-a');
+  await item.locator('[name="equipmentId"]').selectOption('group-rope|equipment-rope-a');
   await item.getByLabel('採購數量').fill('2');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
-  await item.locator('[name="equipmentId"]').selectOption('equipment-rope-b');
+  await item.locator('[name="equipmentId"]').selectOption('group-rope|equipment-rope-b');
   await item.getByLabel('採購數量').fill('4');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品超過採購預算。');
@@ -228,7 +243,7 @@ try {
   await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
   await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
   await page.getByRole('status').getByText(/已用於器材型號.*無法刪除/).waitFor();
-  await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).getByRole('button', { name: '刪除' }).click();
+  await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).first().getByRole('button', { name: '刪除' }).click();
   await status('功能群組已刪除。');
   assert.equal(await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).count(), 0);
   const ropeModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'R-100' });
@@ -287,7 +302,7 @@ try {
   await page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).getByText('足夠').waitFor();
   await page.getByRole('row').filter({ hasText: '繩索救援鉤環' }).getByText('尚未選品').waitFor();
   await page.getByRole('row').filter({ hasText: '繩索救援繩' }).filter({ hasText: '尚未選品' }).getByRole('button', { name: '帶入選品' }).click();
-  assert.equal(await page.locator('#item-form [name="equipmentId"]').inputValue(), 'equipment-rope-a');
+  assert.equal(await page.locator('#item-form [name="equipmentId"]').inputValue(), 'group-rope|equipment-rope-a');
   assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '200');
   await page.locator('#item-form [name="unitPrice"]').fill('100');
   await page.locator('#item-form').getByRole('button', { name: '儲存選品' }).click();

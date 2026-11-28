@@ -147,7 +147,8 @@ const FEM = (() => {
     if (table === 'Equipment') {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount),
         note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? '') });
-      placeEquipment(data, entry, input.groupId);
+      const ids = input.groupIds ?? (input.groupId === undefined ? groupsOf(old) : [input.groupId].filter(Boolean));
+      placeEquipment(data, entry, ids);
     }
     update(data[table], entry);
     audit(data, context, 'SAVE_' + table.toUpperCase(), entry.id);
@@ -155,23 +156,32 @@ const FEM = (() => {
   }
 
   // 器材可先不設功能群組，之後再歸入群組；已用於採購選品的器材群組固定，以保留採購紀錄。
-  function placeEquipment(data, entry, groupId) {
-    const group = groupId ? row(data.Groups, groupId, '功能群組') : null;
-    const target = group ? group.id : '';
-    if (entry.groupId !== target) {
-      ensure(!data.PlanItems.some(item => item.equipmentId === entry.id), '器材已用於採購選品，無法變更功能群組，請另建器材。');
-    }
-    ensure(!entry.active || !group || group.active, '請先啟用對應功能群組，或將器材停用。');
-    ensure(!data.Equipment.some(item => item.id !== entry.id && item.groupId === target && item.brand === entry.brand && item.model === entry.model),
-      target ? '該功能群組已有相同品牌及型號。' : '未分組器材已有相同品牌及型號。');
-    entry.groupId = target;
+  // 一個器材可屬於多個功能群組，groupId 以「、」串接群組識別碼；空白代表未分組。
+  const groupsOf = entry => tagList(entry?.groupId);
+
+  // 已用於採購選品的功能群組不可移除，以保留採購紀錄；加入其他群組不受影響。
+  function placeEquipment(data, entry, ids) {
+    ensure(Array.isArray(ids) && ids.length <= 20, '每個器材最多屬於 20 個功能群組。');
+    const groups = [...new Set(ids)].map(id => row(data.Groups, id, '功能群組'));
+    const target = groups.map(group => group.id);
+    const removed = groupsOf(entry).filter(id => !target.includes(id));
+    const locked = data.PlanItems.find(item => item.equipmentId === entry.id && removed.includes(item.groupId));
+    ensure(!locked, '器材已用於採購選品，無法移出「' + (data.Groups.find(group => group.id === locked?.groupId)?.name || '') + '」，請另建器材。');
+    ensure(!entry.active || groups.every(group => group.active), '請先啟用對應功能群組，或將器材停用。');
+    const clash = item => item.id !== entry.id && item.brand === entry.brand && item.model === entry.model &&
+      (target.length ? groupsOf(item).some(id => target.includes(id)) : !groupsOf(item).length);
+    ensure(!data.Equipment.some(clash), target.length ? '該功能群組已有相同品牌及型號。' : '未分組器材已有相同品牌及型號。');
+    entry.groupId = target.join('、');
     return entry;
   }
 
+  // 拖拉分組：指定 from 時把器材從該群組移到目標群組（目標空白代表移出）；未指定 from 時以目標群組取代全部群組。
   function moveEquipment(data, context, input) {
     const entry = row(data.Equipment, input.id, '器材');
     const from = entry.groupId;
-    placeEquipment(data, entry, input.groupId);
+    const current = groupsOf(entry);
+    const ids = input.from !== undefined ? [...current.filter(id => id !== input.from), input.groupId].filter(Boolean) : [input.groupId].filter(Boolean);
+    placeEquipment(data, entry, ids);
     if (entry.groupId !== from) audit(data, context, 'MOVE_EQUIPMENT', entry.id);
     return entry;
   }
@@ -192,7 +202,7 @@ const FEM = (() => {
       KitParts: [['組合選項', data.KitOptions, 'partId']],
       KitOptions: []
     }[table];
-    const used = references.filter(([, rows, column]) => rows.some(item => item[column] === entry.id)).map(([name]) => name);
+    const used = references.filter(([, rows, column]) => rows.some(item => tagList(String(item[column] ?? '')).includes(entry.id))).map(([name]) => name);
     // 需求與採購案以 choices 記錄「組合→選項」，被選用的組合或選項不可刪除。
     if (table === 'KitParts' || table === 'KitOptions') {
       const picked = rows => rows.some(item => Object.entries(choiceMap(item.choices)).some(pair => pair.includes(entry.id)));
@@ -462,8 +472,11 @@ const FEM = (() => {
     const plan = draft(data, input);
     const quantity = integer(input.quantity, '採購數量', 0, 100000);
     const equipment = row(data.Equipment, input.equipmentId, '器材');
-    ensure(equipment.groupId, '請先將器材歸入功能群組，再加入採購。');
-    const group = row(data.Groups, equipment.groupId, '功能群組');
+    const memberships = groupsOf(equipment);
+    ensure(memberships.length, '請先將器材歸入功能群組，再加入採購。');
+    const groupId = input.groupId || (memberships.length === 1 ? memberships[0] : '');
+    ensure(memberships.includes(groupId), '這個器材屬於多個功能群組，請選擇要用在哪個功能群組。');
+    const group = row(data.Groups, groupId, '功能群組');
     const existing = data.PlanItems.find(item => item.planId === plan.id && item.groupId === group.id);
     const otherTotal = planTotal(data, plan.id) - (existing ? existing.quantity * existing.unitPrice : 0);
     if (quantity) {
@@ -665,7 +678,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, addedColumns, addedTables, levels, bases, tagList, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { schema, addedColumns, addedTables, levels, bases, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

@@ -8,7 +8,7 @@
 | `Units` | id, name, active, staffQuota, staffActual | `id`。停用以保留歷史。`staffQuota`、`staffActual` 為選填的編制與實際人數（0 至 100000），供依人數配發計算。 |
 | `Users` | email, role, unitId, active | `email` 不分大小寫。單位填報人須參照 `Units.id`。刪除帳號只移除此表的列，其他表的 `updatedBy`、`createdBy`、`by` 保留帳號文字，不參照 `Users`。 |
 | `Groups` | id, name, measure, active, tag, note | `id`。同功能多廠牌的替代關係及共用計量單位。`tag` 為選填標籤，可複選，以「、」串接，每個最多 60 字、最多 10 個。 |
-| `Equipment` | id, groupId, name, brand, model, price, active, note, tag, colors | `id`。`groupId` 空白代表未分組，否則參照 `Groups`。同群組（或同為未分組）品牌與型號不可重複。已被 `PlanItems` 使用的器材不可變更 `groupId`。。`tag` 為型號自己的標籤（格式同 `Groups.tag`），篩選時與所屬功能群組的標籤合併；`colors` 為選填顏色清單，以「、」串接、最多 20 種，順序即第 1、2、3…色。 |
+| `Equipment` | id, groupId, name, brand, model, price, active, note, tag, colors | `id`。`groupId` 為所屬功能群組，可多個，以「、」串接；空白代表未分組。共用任一群組（或同為未分組）的器材品牌與型號不可重複。`PlanItems` 已使用的群組不可從該器材移除。。`tag` 為型號自己的標籤（格式同 `Groups.tag`），篩選時與所屬功能群組的標籤合併；`colors` 為選填顏色清單，以「、」串接、最多 20 種，順序即第 1、2、3…色。 |
 | `Kits` | id, name, active, tag, note | `id`。系統，例如繩索救援系統；名稱唯一，`tag` 為選填用途標籤。固定分三級。 |
 | `KitParts` | id, kitId, groupId, name, q1, q2, q3, length, colorCoded, basis, perPeople, note | `id`。系統內容，參照 `Kits`；工作表中的列順序即大清冊的顯示順序。`groupId` 有值時為固定功能群組（`name` 空白）；空白時為組合（`name` 為組合名稱，同系統不重複）。`q1`～`q3` 為第一至三級的數量（組合為組數，設 `length` 時為條數），0 至 10000，至少一級大於 0。`length` 為選填的每條長度（以功能群組計量單位計，1 至 100000），需要量為條數×長度；同系統同功能群組以長度區分不可重複。`colorCoded` 為布林值，表示各條依序以第 1、2、3…色區分；組合列不使用長度與顏色。`basis` 為空白、`QUOTA`（編制人數）或 `ACTUAL`（實際人數），設定時各級數量為每 `perPeople` 人的數量，單位需要量無條件進位；功能群組與組合列皆可使用。 |
 | `KitOptions` | id, partId, name, active, note | `id`。組合的選項，參照 `KitParts` 中的組合列；同組合內名稱唯一。 |
@@ -19,7 +19,7 @@
 | `QuoteEquipment` | quoteId, equipmentId | 複合主鍵，參照 `Quotes`、`Equipment`。 |
 | `PlanKits` | id, planId, kitId, level, choices, quantity, unitId | `id`。採購案選用的系統，參照 `Plans`、`Kits`；`level` 為 1～3，`choices` 格式同 `Demands`，`quantity` 為套數，`unitId` 為選填的單位（含依人數配發內容時必填）。同採購案的「系統＋等級＋選項＋單位」組合唯一。 |
 | `Plans` | id, year, name, budget, status, version, updatedAt | `id`。草稿或已確認。版本號避免覆蓋他人的採購修改。 |
-| `PlanItems` | id, planId, groupId, equipmentId, quantity, unitPrice, itemLabel, measure | `id`。同案同群組唯一。保留採購品項名稱及計量單位。 |
+| `PlanItems` | id, planId, groupId, equipmentId, quantity, unitPrice, itemLabel, measure | `id`。同案同群組唯一；`groupId` 必須是該器材所屬的群組之一。保留採購品項名稱及計量單位。 |
 | `Allocations` | id, planItemId, unitId, quantity, date, unitName, createdAt, createdBy | `id` 同時為重試交易鍵，僅可參照已確認的選品。保留單位名稱。 |
 | `Audit` | id, action, entityId, by, at | `id`。保留主要資料異動時間、動作、資料識別碼及帳號。 |
 
