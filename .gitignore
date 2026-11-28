@@ -1,0 +1,10 @@
+node_modules/
+.clasp*.json
+.clasprc*
+!*.example.json
+.env*
+coverage/
+test-results/
+*.log
+backup-*.json
+.personal-dev/

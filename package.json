@@ -1,0 +1,22 @@
+{
+  "name": "fire-equipment-management",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "dev": "node scripts/preview.mjs",
+    "setup:personal-dev": "node scripts/personal-dev.mjs",
+    "deploy:pilot": "flock -n . node scripts/deploy-pilot.mjs",
+    "ci:export-deploy": "node scripts/ci-credentials.mjs export",
+    "clasp": "node scripts/clasp.mjs",
+    "test:browser": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@google/clasp": "3.4.1",
+    "playwright-core": "1.59.1"
+  }
+}

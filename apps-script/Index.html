@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <base target="_top">
+  <title>消防局器材需求管理系統</title>
+  <?!= styles ?>
+</head>
+<body>
+  <a class="skip" href="#main" target="_self">跳至主要內容</a>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span><div><strong>器材需求管理</strong><small>消防局</small></div></div>
+      <nav id="navigation" aria-label="主要功能"></nav>
+      <div class="identity" id="identity"></div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div id="environment" class="environment" hidden></div>
+      <div id="demo-switch" hidden></div>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <div id="screen"><p class="loading">正在載入器材需求管理系統…</p></div>
+    </main>
+  </div>
+  <?!= client ?>
+</body>
+</html>

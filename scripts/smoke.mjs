@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { once } from 'node:events';
+import { chromium } from 'playwright-core';
+import { demoPdf } from './model.mjs';
+import { previewServer } from './preview.mjs';
+
+async function open(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+const source = previewServer();
+const target = previewServer({ fresh: true });
+let browser;
+try {
+  const [url, emptyUrl] = await Promise.all([open(source), open(target)]);
+  const executablePath = process.env.FEM_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+  // 未設定 UTF-8 語系時，Chromium 會把中文下載檔名改成 download，因此預設使用 C.UTF-8。
+  const utf8 = /utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || '');
+  const env = utf8 ? process.env : { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+  browser = await chromium.launch({ executablePath, env, args: ['--no-sandbox'] });
+  const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 }, acceptDownloads: true });
+  const page = await desktop.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', dialog => dialog.accept());
+  const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  const status = message => page.getByRole('status').getByText(message, { exact: true }).waitFor();
+
+  await page.goto(url + '/?role=INSTRUCTOR');
+  await nav('器材主清冊');
+  await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Groups');
+  await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
+  await page.locator('#catalog-form').getByLabel('計量單位').fill('個');
+  await page.locator('#catalog-form').getByRole('button', { name: '儲存', exact: true }).click();
+  await status('清冊已儲存。');
+  await nav('建議配發量');
+  const rec = page.locator('#recommendation-form');
+  await rec.getByLabel('消防單位').selectOption('unit-east');
+  await rec.getByLabel('功能群組').selectOption('group-rope');
+  await rec.getByLabel('建議配發量').fill('3');
+  await rec.getByRole('button', { name: '儲存建議量' }).click();
+  await status('建議配發量已儲存。');
+  assert.equal(await page.getByRole('button', { name: '帳號與備份' }).count(), 0);
+
+  await page.getByLabel('預覽角色').selectOption('UNIT');
+  await nav('需求填報');
+  const demand = page.locator('#demand-form');
+  await demand.getByLabel('功能群組').selectOption('group-rope');
+  await page.getByText('教官團建議配發量 3', { exact: true }).waitFor();
+  await demand.getByRole('button', { name: '帶入建議量' }).click();
+  assert.equal(await demand.getByLabel('需求數量').inputValue(), '3');
+  await demand.getByLabel('需求數量').fill('4');
+  assert.equal(await demand.getByLabel('超量理由').getAttribute('required'), '');
+  await demand.getByLabel('超量理由').fill('模擬額外演訓');
+  await demand.getByRole('button', { name: '儲存填報' }).click();
+  await status('需求已儲存。');
+  await page.getByText('模擬額外演訓', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('navigation').getByRole('button', { name: '採購選品' }).count(), 0);
+
+  await page.getByLabel('預覽角色').selectOption('PROCUREMENT');
+  await nav('採購選品');
+  const plan = page.locator('#plan-form');
+  await plan.getByLabel('採購案名稱').fill('模擬瀏覽器採購');
+  await plan.getByLabel('預算金額（元）').fill('40000');
+  await plan.getByRole('button', { name: '建立採購案' }).click();
+  await status('採購案已儲存。');
+  const item = page.locator('#item-form');
+  await item.locator('[name="equipmentId"]').selectOption('equipment-rope-a');
+  await item.getByLabel('採購數量').fill('2');
+  await item.getByRole('button', { name: '儲存選品' }).click();
+  await status('選品已儲存。');
+  await item.locator('[name="equipmentId"]').selectOption('equipment-rope-b');
+  await item.getByLabel('採購數量').fill('4');
+  await item.getByRole('button', { name: '儲存選品' }).click();
+  await status('選品超過採購預算。');
+  await item.getByLabel('採購數量').fill('3');
+  await item.getByRole('button', { name: '儲存選品' }).click();
+  await status('選品已儲存。');
+  assert.equal(await page.getByRole('cell', { name: '救援繩／模擬甲牌／R-100' }).count(), 0);
+  const csv = page.waitForEvent('download');
+  await page.getByRole('button', { name: '匯出 CSV' }).click();
+  assert.match((await csv).suggestedFilename(), /\.csv$/);
+  await page.getByRole('button', { name: '確認採購' }).click();
+  await status('採購案已確認，可開始配發。');
+  const allocation = page.locator('#allocate-form');
+  await allocation.getByLabel('器材').selectOption({ index: 1 });
+  await allocation.getByLabel('配發單位').selectOption('unit-east');
+  await allocation.getByRole('button', { name: '登錄配發' }).click();
+  await status('配發已登錄。');
+  await nav('配發紀錄');
+  await page.getByRole('cell', { name: '模擬瀏覽器採購' }).waitFor();
+
+  await nav('PDF 估價單');
+  const quote = page.locator('#quote-form');
+  const filename = '模擬瀏覽器估價單.pdf';
+  await quote.locator('input[type="file"]').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: demoPdf() });
+  await quote.getByLabel('救援繩／模擬甲牌／R-100').check();
+  await quote.getByLabel('救援繩／模擬乙牌／R-200').check();
+  await quote.getByRole('button', { name: '上傳並關聯' }).click();
+  await status('估價單已上傳並關聯器材。');
+  const row = page.getByRole('row').filter({ hasText: filename });
+  await row.getByRole('button', { name: '編輯關聯' }).click();
+  await quote.getByLabel('救援繩／模擬乙牌／R-200').uncheck();
+  await quote.getByRole('button', { name: '儲存關聯' }).click();
+  await status('估價單關聯已儲存。');
+  const pdf = page.waitForEvent('download');
+  await row.getByRole('button', { name: '下載 PDF' }).click();
+  assert.equal((await pdf).suggestedFilename(), filename);
+  await row.getByRole('button', { name: '刪除' }).click();
+  await status('估價單已移除。');
+
+  await page.getByLabel('預覽角色').selectOption('ADMIN');
+  await nav('器材主清冊');
+  await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
+  await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
+  await page.getByRole('status').getByText(/已用於器材型號.*無法刪除/).waitFor();
+  await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).getByRole('button', { name: '刪除' }).click();
+  await status('功能群組已刪除。');
+  assert.equal(await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).count(), 0);
+  await nav('帳號與備份');
+  const backup = page.waitForEvent('download');
+  await page.getByRole('button', { name: '下載備份 JSON' }).click();
+  const backupFile = await (await backup).path();
+  const accounts = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '所屬單位' }) });
+  assert.equal(await accounts.getByRole('row').filter({ hasText: 'admin@example.invalid' }).getByRole('button', { name: '刪除' }).count(), 0);
+  await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).getByRole('button', { name: '刪除' }).click();
+  await status('帳號已刪除。');
+  assert.equal(await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).count(), 0);
+  await nav('配發紀錄');
+  await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).click();
+  await status('配發紀錄已刪除。');
+  assert.equal(await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).count(), 0);
+  await nav('採購選品');
+  const planChooser = page.locator('[name="planChooser"]');
+  await planChooser.selectOption(await planChooser.locator('option', { hasText: '模擬瀏覽器採購' }).getAttribute('value'));
+  await page.getByRole('button', { name: '退回草稿' }).click();
+  await status('採購案已退回草稿。');
+  await page.locator('#item-form').waitFor();
+  await page.locator('.title-row').getByRole('button', { name: '刪除' }).click();
+  await status('採購案已刪除。');
+  assert.equal(await planChooser.locator('option', { hasText: '模擬瀏覽器採購' }).count(), 0);
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
+  const phone = await mobile.newPage();
+  phone.on('pageerror', error => errors.push(error.message));
+  phone.on('dialog', dialog => dialog.accept());
+  await phone.goto(emptyUrl);
+  await phone.getByRole('navigation').getByRole('button', { name: '帳號與備份' }).click();
+  const restore = phone.locator('#backup-form');
+  await restore.locator('input[type="file"]').setInputFiles(backupFile);
+  await restore.getByRole('button', { name: '驗證並還原' }).click();
+  await phone.getByRole('status').getByText('備份已還原。', { exact: true }).waitFor();
+  await phone.getByRole('navigation').getByRole('button', { name: '建議配發量' }).click();
+  await phone.getByRole('cell', { name: '繩索救援繩', exact: true }).waitFor();
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+
+  // 模擬 Apps Script 的 RPC 介面，驗證試用版登入、重新整理與登出。
+  const pilotPage = await desktop.newPage();
+  const loginUrl = 'https://script.google.com/macros/s/mock-pilot-login/exec';
+  const session = 'a'.repeat(64);
+  const code = 'b'.repeat(32);
+  const dashboard = await page.evaluate(async () => {
+    const response = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: 'dashboard', role: 'INSTRUCTOR'})});
+    return (await response.json()).value;
+  });
+  let signedIn = false;
+  await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
+    if (name === 'pilotSignIn' && input.request === code) { signedIn = true; return {ok: true, value: session}; }
+    if (!signedIn || token !== session) return {ok: false, loginUrl, request: code, error: '請使用自己的 Google 帳號登入。'};
+    if (name === 'pilotSignOut') signedIn = false;
+    return {ok: true, pilot: true, value: dashboard};
+  });
+  await pilotPage.addInitScript(() => {
+    window.google = {script: {run: {withSuccessHandler: done => ({
+      withFailureHandler: fail => ({api: (...args) => window.mockPilotApi(...args).then(done, fail)})
+    })}}};
+  });
+  await pilotPage.goto(url);
+  assert.equal(await pilotPage.getByRole('link', {name: '使用 Google 帳號登入'}).getAttribute('href'), loginUrl);
+  await pilotPage.getByRole('button', {name: '完成登入'}).click();
+  await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
+  await pilotPage.reload();
+  await pilotPage.getByRole('button', {name: '登出系統'}).click();
+  await pilotPage.getByRole('button', {name: '完成登入'}).waitFor();
+  assert.equal(await pilotPage.getByRole('button', {name: '器材主清冊'}).count(), 0);
+
+  const forged = await fetch(url + '/api', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: 'fem-demo=' + randomBytes(18).toString('hex') },
+    body: JSON.stringify({ name: 'dashboard' })
+  });
+  assert.equal(forged.status, 401);
+  assert.deepEqual(errors, []);
+  console.log('Chromium 桌機與 390px 手機流程通過，含教官團、超量填報、採購、配發、PDF 與跨預覽備份還原。');
+} finally {
+  await browser?.close();
+  source.close();
+  target.close();
+}

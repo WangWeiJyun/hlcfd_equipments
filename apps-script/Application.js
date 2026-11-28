@@ -1,0 +1,302 @@
+function createFEMApp_() {
+  const readRoles = FEM.roles;
+  const admin = ['ADMIN'];
+  const actions = {
+    dashboard: readRoles,
+    saveCatalog: FEM.catalogers,
+    deleteCatalog: FEM.catalogers,
+    saveRecommendation: FEM.catalogers,
+    deleteRecommendation: FEM.catalogers,
+    saveUser: admin,
+    deleteUser: admin,
+    saveDemand: [...FEM.staff, 'UNIT'],
+    savePlan: FEM.staff,
+    deletePlan: FEM.staff,
+    selectItem: FEM.staff,
+    confirmPlan: FEM.staff,
+    reopenPlan: FEM.staff,
+    allocate: FEM.staff,
+    deleteAllocation: FEM.staff,
+    exportPlan: FEM.report,
+    uploadQuote: FEM.staff,
+    linkQuote: FEM.staff,
+    downloadQuote: FEM.staff,
+    deleteQuote: FEM.staff,
+    exportBackup: admin,
+    restoreBackup: admin
+  };
+  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+    saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
+  const backupVersion = 1;
+
+  function dashboard(data, user, environment) {
+    const scoped = user.role === 'UNIT';
+    const staff = FEM.staff.includes(user.role);
+    const canReport = FEM.report.includes(user.role);
+    const demands = scoped ? data.Demands.filter(entry => entry.unitId === user.unitId) : data.Demands;
+    const allocations = scoped ? data.Allocations.filter(entry => entry.unitId === user.unitId) : canReport ? data.Allocations : [];
+    const history = allocations.map(entry => {
+      const item = FEM.row(data.PlanItems, entry.planItemId, '採購選品');
+      const plan = FEM.row(data.Plans, item.planId, '採購案');
+      return { ...entry, year: plan.year, planName: plan.name, itemLabel: item.itemLabel, measure: item.measure };
+    });
+    return { environment, user, history, demands,
+      recommendations: scoped ? data.Recommendations.filter(entry => entry.unitId === user.unitId) : data.Recommendations,
+      units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,
+      groups: scoped ? data.Groups.filter(entry => entry.active || demands.some(demand => demand.groupId === entry.id)) : data.Groups,
+      equipment: scoped ? data.Equipment.filter(entry => entry.active && data.Groups.some(group => group.id === entry.groupId && group.active)) : data.Equipment,
+      users: user.role === 'ADMIN' ? data.Users : [],
+      demandSummary: scoped ? [] : FEM.demandSummary(demands),
+      plans: canReport ? data.Plans : [],
+      items: canReport ? data.PlanItems : [],
+      quotes: staff ? data.Quotes.map(({ driveId, sha256, ...entry }) => ({ ...entry, cleanupPending: Boolean(entry.deletedAt && driveId) })) : [],
+      quoteLinks: staff ? data.QuoteEquipment : [],
+      audit: user.role === 'ADMIN' ? data.Audit.slice(-50).reverse() : []
+    };
+  }
+
+  function pdf(runtime, base64) {
+    FEM.ensure(typeof base64 === 'string' && base64.length <= Math.ceil(FEM.pdfLimit / 3) * 4 &&
+      /^[A-Za-z0-9+/]+={0,2}$/.test(base64) && base64.length % 4 === 0, 'PDF 內容格式有誤或超過 3 MiB。');
+    const bytes = runtime.decode(base64);
+    const signature = [37, 80, 68, 70, 45];
+    FEM.ensure(bytes.length > signature.length && bytes.length <= FEM.pdfLimit &&
+      signature.every((value, index) => bytes[index] === value), '僅接受含 PDF 檔頭的檔案，上限為 3 MiB。');
+    return { bytes, sha256: runtime.hash(bytes) };
+  }
+
+  function cleanUnlinked(runtime, created) {
+    try {
+      const linked = new Set(runtime.read().Quotes.map(quote => quote.driveId));
+      for (const id of created) {
+        if (!linked.has(id)) {
+          try { runtime.trash(id); } catch (error) { runtime.log(error); }
+        }
+      }
+    } catch (error) {
+      runtime.log(error);
+    }
+  }
+
+  function uploadQuote(runtime, before, data, context, input) {
+    const name = FEM.quoteName(input.name);
+    const content = pdf(runtime, input.base64);
+    const id = FEM.label(input.operationId, '上傳交易識別碼', 60);
+    FEM.ensure(/^[a-zA-Z0-9_-]{12,60}$/.test(id), '上傳交易識別碼格式有誤。');
+    const prior = data.Quotes.find(entry => entry.id === id);
+    if (prior) {
+      const links = data.QuoteEquipment.filter(link => link.quoteId === id).map(link => link.equipmentId).sort();
+      FEM.ensure(Array.isArray(input.equipmentIds) && !prior.deletedAt && prior.createdBy === context.user.email &&
+        prior.name === name && prior.sha256 === content.sha256 &&
+        JSON.stringify(links) === JSON.stringify([...new Set(input.equipmentIds)].sort()), '上傳交易已存在，內容須一致。');
+      return { id };
+    }
+    FEM.quoteLinks(data, id, input.equipmentIds);
+    const driveId = runtime.create(name, content.bytes);
+    try {
+      data.Quotes.push({ id, name, driveId, size: content.bytes.length, sha256: content.sha256, createdAt: context.now, createdBy: context.user.email, deletedAt: '' });
+      FEM.audit(data, context, 'UPLOAD_QUOTE', id);
+      runtime.write(before, data);
+    } catch (error) {
+      cleanUnlinked(runtime, [driveId]);
+      throw error;
+    }
+    return { id };
+  }
+
+  function deleteQuote(runtime, before, data, context, quote) {
+    if (!quote.deletedAt) {
+      quote.deletedAt = context.now;
+      data.QuoteEquipment = data.QuoteEquipment.filter(link => link.quoteId !== quote.id);
+      FEM.audit(data, context, 'DELETE_QUOTE', quote.id);
+      runtime.write(before, data);
+    }
+    if (!quote.driveId) return { cleanupPending: false };
+    try {
+      runtime.trash(quote.driveId);
+      const cleanupBefore = structuredCopy(data);
+      quote.driveId = '';
+      runtime.write(cleanupBefore, data);
+      return { cleanupPending: false };
+    } catch (error) {
+      runtime.log(error);
+      return { cleanupPending: true };
+    }
+  }
+
+  function exportBackup(runtime, data, context) {
+    const contents = structuredCopy(data);
+    const files = {};
+    let total = 0;
+    for (const quote of contents.Quotes) {
+      if (!quote.deletedAt) {
+        total += quote.size;
+        FEM.ensure(total <= FEM.backupLimit, '附件總量超過單次備份上限。');
+        const bytes = runtime.bytes(quote.driveId);
+        FEM.ensure(bytes.length === quote.size && runtime.hash(bytes) === quote.sha256, '估價單內容不符，請先檢查 Drive 附件。');
+        files[quote.id] = runtime.encode(bytes);
+      }
+      quote.driveId = '';
+    }
+    const content = JSON.stringify({ version: backupVersion, environment: runtime.environment, createdAt: context.now, data: contents, files });
+    FEM.ensure(runtime.byteLength(content) <= FEM.backupLimit, '備份 JSON 超過 10 MiB。');
+    return { filename: 'backup-' + runtime.environment.toLowerCase() + '-' + context.now.slice(0, 10) + '.json', content };
+  }
+
+  function unique(rows, key) {
+    FEM.ensure(new Set(rows.map(key)).size === rows.length, '備份資料包含重複鍵值。');
+  }
+
+  function validateTables(data) {
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice'];
+    const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason'];
+    FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
+    for (const [table, columns] of Object.entries(FEM.schema)) {
+      FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
+      for (const entry of data[table]) {
+        FEM.ensure(entry && Object.keys(entry).length === columns.length, '備份資料欄位數量有誤。');
+        for (const column of columns) {
+          const value = entry[column];
+          if (optional.includes(column) && value === '') continue;
+          if (numeric.includes(column) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
+          else if (column === 'active') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
+          else FEM.label(value, column, 600);
+        }
+      }
+      if (columns.includes('id')) {
+        unique(data[table], entry => entry.id);
+        FEM.ensure(data[table].every(entry => /^[a-zA-Z0-9_-]{1,60}$/.test(entry.id) && entry.id !== '__proto__'), '備份識別碼格式有誤。');
+      }
+    }
+    const maps = Object.fromEntries(['Units', 'Groups', 'Equipment', 'Quotes', 'Plans', 'PlanItems']
+      .map(table => [table, new Map(data[table].map(entry => [entry.id, entry]))]));
+    unique(data.Users, entry => entry.email);
+    unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId]));
+    unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId]));
+    unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
+    unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId]));
+    for (const user of data.Users) {
+      FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
+        (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
+    }
+    for (const item of data.Equipment) FEM.ensure(maps.Groups.has(item.groupId), '備份器材缺少功能群組。');
+    for (const entry of data.Recommendations) {
+      FEM.integer(entry.quantity, '建議配發數量', 0, 100000);
+      FEM.ensure(maps.Groups.has(entry.groupId) && maps.Units.has(entry.unitId), '備份建議配發量缺少單位或功能群組。');
+    }
+    for (const demand of data.Demands) {
+      FEM.year(demand.year);
+      FEM.integer(demand.quantity, '需求數量', 0, 100000);
+      if (demand.recommendedQuantity !== '') FEM.integer(demand.recommendedQuantity, '建議配發數量', 0, 100000);
+      const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity;
+      FEM.ensure(Boolean(demand.exceptionReason) === exceeds && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
+      FEM.ensure(maps.Groups.has(demand.groupId) && maps.Units.has(demand.unitId), '備份需求缺少單位或功能群組。');
+    }
+    for (const quote of data.Quotes) {
+      FEM.quoteName(quote.name);
+      FEM.ensure(quote.driveId === '' && /^[a-f0-9]{64}$/.test(quote.sha256), '備份估價單資料有誤。');
+      FEM.integer(quote.size, '附件大小', 6, FEM.pdfLimit);
+      const links = data.QuoteEquipment.filter(link => link.quoteId === quote.id).length;
+      FEM.ensure(quote.deletedAt ? links === 0 : links > 0 && links <= 100, '備份估價單關聯數量有誤。');
+    }
+    for (const link of data.QuoteEquipment) {
+      const quote = maps.Quotes.get(link.quoteId);
+      FEM.ensure(quote && !quote.deletedAt && maps.Equipment.has(link.equipmentId), '備份估價單關聯有誤。');
+    }
+    for (const plan of data.Plans) {
+      FEM.year(plan.year);
+      FEM.ensure(['DRAFT', 'CONFIRMED'].includes(plan.status) && plan.version >= 1 && FEM.planTotal(data, plan.id) <= plan.budget &&
+        (plan.status === 'DRAFT' || data.PlanItems.some(item => item.planId === plan.id)), '備份採購案狀態或預算有誤。');
+    }
+    const issued = new Map();
+    for (const item of data.PlanItems) {
+      FEM.integer(item.quantity, '採購數量', 1, 100000);
+      FEM.ensure(maps.Plans.has(item.planId) && maps.Equipment.get(item.equipmentId)?.groupId === item.groupId, '備份選品關聯有誤。');
+    }
+    for (const allocation of data.Allocations) {
+      const item = maps.PlanItems.get(allocation.planItemId);
+      FEM.date(allocation.date);
+      FEM.integer(allocation.quantity, '配發數量', 1, 100000);
+      FEM.ensure(item && maps.Plans.get(item.planId).status === 'CONFIRMED' && maps.Units.has(allocation.unitId), '備份配發關聯有誤。');
+      const total = (issued.get(item.id) || 0) + allocation.quantity;
+      FEM.ensure(total <= item.quantity, '備份的配發量超過採購量。');
+      issued.set(item.id, total);
+    }
+  }
+
+  function restoreBackup(runtime, before, context, input) {
+    const fresh = Object.keys(FEM.schema).every(table => table === 'Users' ? before.Users.length === 1 : before[table].length === 0);
+    FEM.ensure(fresh, '請將備份還原至同環境類型的全新空白專案。');
+    FEM.ensure(typeof input.content === 'string' && input.content.length <= FEM.backupLimit &&
+      runtime.byteLength(input.content) <= FEM.backupLimit, '備份 JSON 超過 10 MiB 或格式有誤。');
+    let bundle;
+    try { bundle = JSON.parse(input.content); } catch { FEM.ensure(false, '無法解析備份 JSON。'); }
+    FEM.ensure(bundle && bundle.version === backupVersion && bundle.environment === runtime.environment, '備份版本或環境類型不符。');
+    validateTables(bundle.data);
+    const available = bundle.data.Quotes.filter(quote => !quote.deletedAt);
+    FEM.ensure(bundle.files && Object.keys(bundle.files).length === available.length, '備份附件數量有誤。');
+    const contents = available.map(quote => {
+      FEM.ensure(Object.prototype.hasOwnProperty.call(bundle.files, quote.id), '備份缺少估價單附件。');
+      const content = pdf(runtime, bundle.files[quote.id]);
+      FEM.ensure(content.bytes.length === quote.size && content.sha256 === quote.sha256, '備份估價單檔案驗證失敗。');
+      return { quote, bytes: content.bytes };
+    });
+    const data = bundle.data;
+    const users = data.Users.filter(entry => entry.email !== context.user.email);
+    data.Users = [...users, context.user];
+    FEM.audit(data, context, 'RESTORE_BACKUP', runtime.environment);
+    const created = [];
+    try {
+      for (const { quote, bytes } of contents) {
+        quote.driveId = runtime.create(quote.name, bytes);
+        created.push(quote.driveId);
+      }
+      runtime.write(before, data);
+    } catch (error) {
+      cleanUnlinked(runtime, created);
+      throw error;
+    }
+    return { attachments: created.length };
+  }
+
+  function structuredCopy(data) {
+    return JSON.parse(JSON.stringify(data));
+  }
+
+  function dispatch(runtime, identity, action, input = {}) {
+    FEM.ensure(Object.prototype.hasOwnProperty.call(actions, action), '查無此操作。');
+    FEM.ensure(input && typeof input === 'object' && !Array.isArray(input), '請求格式有誤。');
+    return runtime.lock(() => {
+      const before = runtime.read();
+      const user = FEM.authorize(before, identity, actions[action]);
+      const context = { user, now: runtime.now(), id: runtime.id };
+      if (action === 'dashboard') return dashboard(before, user, runtime.environment);
+      if (action === 'exportPlan') return FEM.exportPlan(before, input.planId);
+      if (action === 'exportBackup') return exportBackup(runtime, before, context);
+      if (action === 'restoreBackup') return restoreBackup(runtime, before, context, input);
+      const data = structuredCopy(before);
+      if (action === 'uploadQuote') return uploadQuote(runtime, before, data, context, input);
+      if (Object.prototype.hasOwnProperty.call(writers, action)) {
+        const result = writers[action](data, context, input);
+        runtime.write(before, data);
+        return result;
+      }
+      const quote = FEM.row(data.Quotes, input.quoteId, '估價單');
+      if (action === 'deleteQuote') return deleteQuote(runtime, before, data, context, quote);
+      FEM.ensure(!quote.deletedAt, '這張估價單已刪除。');
+      if (action === 'downloadQuote') {
+        const bytes = runtime.bytes(quote.driveId);
+        FEM.ensure(bytes.length === quote.size && runtime.hash(bytes) === quote.sha256, '估價單內容不符，請檢查 Drive 附件。');
+        return { name: quote.name, base64: runtime.encode(bytes) };
+      }
+      FEM.quoteLinks(data, quote.id, input.equipmentIds);
+      FEM.audit(data, context, 'LINK_QUOTE', quote.id);
+      runtime.write(before, data);
+      return { id: quote.id };
+    });
+  }
+
+  return { dispatch };
+}

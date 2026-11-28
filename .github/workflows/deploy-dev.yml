@@ -1,0 +1,42 @@
+name: Deploy personal DEV
+# 僅供手動觸發，部署擁有者個人 Gmail 的 DEV 專案及教官分隊試用版。不得用於 PROD。
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 部署範圍
+        type: choice
+        default: pilot-and-dev
+        options:
+          - pilot-and-dev
+          - dev-only
+permissions:
+  contents: read
+concurrency:
+  group: personal-dev-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Restore clasp credentials
+        env:
+          FEM_DEV_DEPLOY: ${{ secrets.FEM_DEV_DEPLOY }}
+        run: node scripts/ci-credentials.mjs restore
+      - name: Sync private DEV project
+        run: npm run setup:personal-dev -- "$FEM_DEV_OWNER" < /dev/null
+      - name: Deploy instructor and unit pilot
+        if: inputs.target == 'pilot-and-dev'
+        run: npm run deploy:pilot -- "$FEM_DEV_OWNER"
+      - name: Remove credentials
+        if: always()
+        run: rm -rf ~/.clasprc.json .personal-dev
