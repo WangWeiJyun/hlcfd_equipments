@@ -14,6 +14,14 @@
 - **Claude Code** 可在已安裝並登入 Claude Code 的終端機使用同一儲存庫。支援 GitHub 的 Claude Code 網頁版也可選擇同一儲存庫。專案的 [CLAUDE.md](CLAUDE.md) 匯入相同的協作指引。
 - 多人或多代理同時改程式時，各自從同一基準提交開分支，用 PR 合併。跨裝置接續時，推送自己的分支並在下一台裝置切換到該分支。
 
+### 讓 Claude Code 接手
+
+在 Claude Code 開啟 `WangWeiJyun/hlcfd_equipments`，選擇 `feat/fire-equipment-mvp` 作為開發基準。也可以在已有 Claude Code 的終端機從本專案根目錄執行 `claude`。在 Claude Code 輸入 `/fem-handoff` 可整理目前進度。將工作交給另一個工具時，把目前的 PR 網址與待辦一起交給它。下列指令可直接貼給 Claude Code：
+
+> 請讀 CLAUDE.md、AGENTS.md、目前 PR 的差異與 docs/test-results.md。核對 PR 的最新提交後，從該提交開自己的工作分支。先接手 PR 交接欄中的下一項工作，用模擬資料執行專案測試。交回時附上基準與最新提交、測試結果和仍待 Google 實機驗證的項目。
+
+同一個 Codespace 需要同時開 Codex 和 Claude Code 時，可用 `git worktree add ../hlcfd-claude -b claude/工作名稱 HEAD` 建立另一份工作目錄，讓兩者各自修改自己的分支。後續功能 PR 指向目前整合分支；發版紀錄另外註明已上線的版本，方便追查與回復。
+
 個人 Gmail 可在 Codespaces 以 `npm run setup:personal-dev -- 你的Gmail地址` 建立限擁有者使用的 Google 開發環境。[個人 Gmail 設定](docs/environment.md#個人-gmail-的-dev-設定)
 
 ## 啟動模擬預覽
