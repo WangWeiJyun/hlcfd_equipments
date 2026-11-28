@@ -254,7 +254,7 @@ const FEM = (() => {
     return needs;
   }
 
-  // 建議量與需求的對象為功能群組或功能需求其中之一。
+  // 建議量與需求的對象為功能群組或系統其中之一。
   function target(data, input) {
     ensure(Boolean(input.groupId) !== Boolean(input.kitId), '請選擇一個功能群組或系統。');
     if (input.kitId) {
