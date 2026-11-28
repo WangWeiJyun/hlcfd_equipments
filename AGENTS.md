@@ -8,4 +8,4 @@
 - 保持開發與正式 Apps Script 專案、試算表、Drive 資料夾及部署分離。正式環境部署或變更須有使用者明確授權。
 - 先查閱 [需求規格](docs/requirements.md) 與 [資料庫架構](docs/database.md)。資料權限在伺服器端執行。教官團維護器材型號、功能群組及單位建議配發量，管理員也可維護這些資料。管理員管理帳號與消防單位。
 - 優先修改既有功能。涉及資料表欄位、鍵值或備份格式的變更，同步更新架構文件、驗證與搬遷方式。
-- 交付前執行 `npm ci`、`npm run check`、`npm test` 與 `npm run test:browser`，更新 [測試紀錄](docs/test-results.md)。GitHub Actions 只執行驗證。
+- 交付前執行 `npm ci`、`npm run check`、`npm test` 與 `npm run test:browser`，更新 [測試紀錄](docs/test-results.md)。GitHub Actions 自動執行驗證；部署只限手動觸發的 `Deploy personal DEV` 工作流程，對象是擁有者的個人 Gmail DEV 及試用版，不得部署 PROD。

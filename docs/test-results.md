@@ -43,3 +43,10 @@ GitHub Actions 固定使用 Ubuntu 24.04 執行環境及其內建的 Chrome。�
 
 這些操作與其他編輯相同，透過 `write_` 以 Sheets API 寫回試算表。尚待在個人 DEV 以實際 Google Sheets 確認刪除後的列已清空，以及網址更新到新版本後按鈕出現。
 
+同日新增 GitHub Actions 手動部署。`scripts/ci-credentials.mjs` 在 Codespace 只匯出 `clasp fem-dev` 授權與個人 DEV 綁定，在 Actions 還原後沿用既有的 `setup:personal-dev` 與 `deploy:pilot` 指令。
+
+| 測試 | 結果 | 驗證範圍 |
+| --- | --- | --- |
+| `npm test` | 18 項通過 | 新增：匯出時排除其他 clasp 帳號及短效權杖、缺少設定或授權時拒絕、還原後授權檔權限為 600，且 clasp 3.4.1 可讀取還原的 `fem-dev` 授權。 |
+| `Deploy personal DEV` 工作流程 | YAML 語法檢查通過，待實際執行 | 需擁有者設定 `FEM_DEV_DEPLOY`，且工作流程須存在於預設分支才能手動觸發。 |
+

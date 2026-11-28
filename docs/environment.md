@@ -49,6 +49,26 @@
 
 服務內部使用同一 Apps Script 專案的兩個版本。登入版本以存取者身分從 Google 取得實際信箱，以 Google 提供的專案內使用者識別鍵，將結果綁定至同一人發起的一次性登入要求。主系統版本以擁有者身分存取資料，每次業務操作核對成員名單、角色及單位。首次使用如受 Google 帳號或網域政策限制，請由擁有者核對同意畫面與政策。
 
+## 從 GitHub 部署個人 DEV（手機可用）
+
+完成上面的個人 DEV 設定後，可改由 GitHub Actions 的 `Deploy personal DEV` 工作流程同步私人 DEV，並更新教官與分隊試用版。網址與在 Codespace 執行 `npm run deploy:pilot` 相同。工作流程只能手動觸發，會先通過 `npm run check` 與 `npm test` 才部署。
+
+**一次性設定**（在原 Codespace 執行，需已能成功執行 `npm run deploy:pilot`）：
+
+1. 匯出部署設定。內容包含 DEV 擁有者、專案 ID，以及 `clasp fem-dev` 的 Google 長效授權；只會取 `fem-dev` 這組授權，不含其他 clasp 帳號。
+
+   ```sh
+   npm run ci:export-deploy
+   ```
+
+2. 開啟 `.personal-dev/github-secret.txt`，複製整行內容。
+3. 在 GitHub 儲存庫的 **Settings → Secrets and variables → Actions → New repository secret**，名稱填 `FEM_DEV_DEPLOY`，貼上內容後儲存。
+4. 刪除 `.personal-dev/github-secret.txt`。
+
+**部署**：在 GitHub 網頁或 GitHub 手機 App 開啟 **Actions → Deploy personal DEV → Run workflow**，選擇分支及部署範圍。`pilot-and-dev` 同步私人 DEV 並更新試用版；`dev-only` 只同步私人 DEV。完成後，記錄中的最後一行是試用版網址。
+
+**安全與撤銷**：這份授權可存取 DEV 帳號的 Apps Script、試算表與雲端硬碟，請只用於專門開發用的 Gmail。能修改此儲存庫工作流程的人都能使用這個 Secret，新增協作者前請先評估。不再使用或懷疑外流時，到該帳號的 [Google 帳號第三方存取權](https://myaccount.google.com/connections) 移除 clasp 的授權，並刪除 `FEM_DEV_DEPLOY`。在 Codespace 重新登入 clasp 後，可重做一次性設定。
+
 ## Google Workspace 網域的 DEV 設定
 
 本機與 Codespaces 模擬預覽可以直接啟動。如需驗證 Google 服務，使用有測試權限的 Google Workspace 帳號及模擬資料執行下列步驟：

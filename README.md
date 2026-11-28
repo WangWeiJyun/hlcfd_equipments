@@ -26,6 +26,8 @@
 
 已完成個人 DEV 初始化後，在原 Codespace 以 `npm run deploy:pilot -- 你的Gmail地址` 發布教官團與分隊的固定試用網址。擁有者管理名單，成員使用自己的 Gmail 登入；後續更新沿用同一個網址。[試用版發布、帳號與回復](docs/environment.md#教官團與分隊的-gmail-試用版)
 
+完成一次性設定後，可在 GitHub 網頁或手機 App 執行 **Actions → Deploy personal DEV** 更新同一個網址，不必開啟 Codespace。[從 GitHub 部署個人 DEV](docs/environment.md#從-github-部署個人-dev手機可用)
+
 ## 啟動模擬預覽
 
 需要 Node.js 22 以上、npm 與 Git。在專案根目錄執行：
