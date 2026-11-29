@@ -1183,15 +1183,17 @@
     if (!kits.length) return '<section class="panel"><div class="panel-head"><h2>建議配發大清冊</h2></div><p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無啟用的系統，請先在「系統分級」建立。') + '</p></section>';
     const cell = (unit, kit) => {
       const level = levelOf(unit.id, kit.id);
-      return '<td class="lv-cell" data-level="' + level + '">' + (canEdit && unit.active ? '<select class="lv-select" data-unit="' + text(unit.id) + '" data-kit="' + text(kit.id) + '" data-was="' + level + '" aria-label="' +
+      return '<td class="lv-cell" data-kit="' + text(kit.id) + '" data-level="' + level + '">' + (canEdit && unit.active ? '<select class="lv-select" data-unit="' + text(unit.id) + '" data-kit="' + text(kit.id) + '" data-was="' + level + '" aria-label="' +
         text(unit.name + '－' + kit.name) + '建議等級">' + [0, 1, 2, 3].map(value => option(value ? String(value) : '—', String(value), String(level))).join('') + '</select>' : levelPill(level)) + '</td>';
     };
     const body = brigades().map(section => section.members.filter(({ unit }) => unit.active || kits.some(kit => levelOf(unit.id, kit.id))).map(({ unit, depth }) =>
       '<tr class="' + (section.head && !depth ? 'brigade-row' : 'unit-row') + '" style="--brigade:' + section.color + '"><th scope="row"><span class="unit-label" style="padding-left:' + Math.max(0, depth - 1) * .9 + 'rem">' +
       text(unit.name) + '</span></th>' + kits.map(kit => cell(unit, kit)).join('') + '</tr>').join('')).join('');
     const counts = kit => [1, 2, 3].map(level => data.recommendations.filter(entry => entry.kitId === kit.id && !entry.groupId && entry.quantity === level).length);
-    const foot = '<tfoot><tr><th scope="row">單位數（一／二／三級）</th>' + kits.map(kit => '<td>' + counts(kit).join('／') + '</td>').join('') + '</tr></tfoot>';
-    const tableHtml = '<div class="table-wrap rec-board-wrap"><table class="rec-board"><thead><tr><th scope="col">消防單位</th>' +
+    const foot = '<tfoot><tr><th scope="row">單位數（一／二／三級）</th>' + kits.map(kit => '<td data-count="' + text(kit.id) + '">' + counts(kit).join('／') + '</td>').join('') + '</tr></tfoot>';
+    // 欄寬固定：單位欄一個寬度，各系統欄等寬，不隨系統名稱長短改變；系統多時橫向捲動。
+    const cols = '<colgroup><col class="unit-col">' + kits.map(() => '<col class="kit-col">').join('') + '</colgroup>';
+    const tableHtml = '<div class="table-wrap rec-board-wrap"><table class="rec-board" style="--kits:' + kits.length + '">' + cols + '<thead><tr><th scope="col">消防單位</th>' +
       kits.map(kit => '<th scope="col"><span class="kit-head">' + text(kit.name) + '</span></th>').join('') + '</tr></thead><tbody>' + body + '</tbody>' + foot + '</table></div>';
     return '<section class="panel rec-board-panel"><div class="panel-head"><h2>建議配發大清冊</h2>' + tools + '</div>' + legend +
       (canEdit ? form('rec-board-form', tableHtml + '<div class="buttons">' + btn('儲存建議等級', 'primary') + action('取消', 'closeRecBoard', '') + '</div>') : tableHtml) + '</section>';
@@ -1954,7 +1956,12 @@
       '建議配發量已儲存。', () => { state.recommendation = null; state.recommendationUnit = f.get('unitId'); }));
     $('#rec-board-form')?.addEventListener('change', event => {
       const field = event.target.closest('.lv-select');
-      if (field) field.closest('td').dataset.level = field.value;
+      if (!field) return;
+      field.closest('td').dataset.level = field.value;
+      // 表尾的各級單位數隨編輯即時更新。
+      const kitId = field.dataset.kit;
+      const total = document.querySelector('#rec-board-form [data-count="' + CSS.escape(kitId) + '"]');
+      if (total) total.textContent = [1, 2, 3].map(level => document.querySelectorAll('#rec-board-form td.lv-cell[data-kit="' + CSS.escape(kitId) + '"][data-level="' + level + '"]').length).join('／');
     });
     bind('rec-board-form', () => {
       const changes = [...document.querySelectorAll('#rec-board-form .lv-select')].filter(field => field.value !== field.dataset.was)

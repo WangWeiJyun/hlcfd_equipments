@@ -271,6 +271,10 @@ try {
   await eastLevel.selectOption('3');
   assert.equal(await eastLevel.evaluate(field => field.closest('td').dataset.level), '3');
   await recBoard.getByLabel('模擬西區分隊－模擬繩索救援系統建議等級').selectOption('1');
+  // 表尾單位數隨編輯即時更新；各系統欄等寬，不隨系統名稱長短改變。
+  assert.equal(await recBoard.locator('tfoot td').first().textContent(), '1／0／1');
+  const kitWidths = await recBoard.locator('thead th:not(:first-child)').evaluateAll(cells => cells.map(cell => Math.round(cell.getBoundingClientRect().width)));
+  assert.ok(kitWidths.every(width => Math.abs(width - kitWidths[0]) <= 1), '系統欄應等寬：' + kitWidths.join(','));
   await recBoard.getByRole('button', { name: '儲存建議等級' }).click();
   await status('建議等級已儲存。');
   assert.deepEqual(await recBoard.locator('tbody tr').evaluateAll(rows => rows.map(row => row.querySelector('th').textContent + ':' + row.querySelector('.lv').textContent)),
