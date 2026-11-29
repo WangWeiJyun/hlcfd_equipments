@@ -48,7 +48,7 @@ jobs:
         if: steps.secret.outputs.ready == 'true'
         run: |
           npm run deploy:prod -- "$FEM_OWNER" | tee deploy.log
-          { echo "### 正式版已更新"; tail -n 1 deploy.log; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### 正式版已更新"; tail -n 4 deploy.log | sed 's/$/  /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Remove credentials
         if: always()
         run: rm -rf ~/.clasprc.json .personal-dev .personal-prod deploy.log
