@@ -1,5 +1,9 @@
 # 測試紀錄
 
+## 2026-11-29 書籤與分頁圖示
+
+`npm ci`、`npm run check`、`npm run build:web`、`npm test`（51 項）及 `npm run test:browser` 均通過。確認 Pages 子目錄可取得並解碼 64×64 PNG，模擬 Apps Script `doGet` 指向相同圖示。正式網址的 Chrome 書籤列待發布後驗收。
+
 ## 2026-11-29 系統大清冊複選套組
 
 以模擬資料完成 `npm ci`、`npm run check`、`npm test`（50 項）與 `npm run test:browser`。瀏覽器測試確認 390px 版面可一次帶入兩個套組，保留編輯中的等級定義，阻擋同名項目，並可編輯副本後獨立儲存。Google DEV 實機待驗。
