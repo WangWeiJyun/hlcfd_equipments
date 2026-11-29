@@ -371,8 +371,8 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .unit-name .tree-mark { flex: none; }
 .unit-name .count { flex: none; }
 /* 拖拉單位時的放置提示：上下緣為插入線，中間為成為下轄單位。 */
-.unit-table tr.drop-before td { box-shadow: inset 0 3px 0 var(--accent); }
-.unit-table tr.drop-after td { box-shadow: inset 0 -3px 0 var(--accent); }
+.group-table tr.drop-before td, .unit-table tr.drop-before td { box-shadow: inset 0 3px 0 var(--accent); }
+.group-table tr.drop-after td, .unit-table tr.drop-after td { box-shadow: inset 0 -3px 0 var(--accent); }
 .data-table.unit-table tbody tr.drop-into:not(.section-row) td { background: #d6ece3; }
 .unit-table tr.drop-into td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 .unit-table .unit-name { position: relative; flex-wrap: wrap; }
@@ -383,7 +383,7 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .settings-page .settings-actions .btn { flex: 0 1 auto; min-width: 6.5rem; min-height: 44px; }
 .settings-page td.actions .buttons { display: grid; grid-template-columns: repeat(2, 3.4rem); justify-content: end; }
 .settings-page td.actions .btn { min-height: 40px; }
-.unit-table tr.row-dragging td { opacity: .45; }
+.group-table tr.row-dragging td, .unit-table tr.row-dragging td { opacity: .45; }
 .unit-table .count { color: var(--muted); font-size: .78rem; font-weight: 500; }
 
 /* 區塊標題列：標題在左、操作按鈕在右。 */

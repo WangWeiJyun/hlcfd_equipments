@@ -1204,8 +1204,7 @@
     const data = state.data;
     const { type = 'Equipment', entry } = state.catalog || {};
     const canEdit = isCataloger();
-    const groupList = [...data.groups].filter(item => tagMatch(item.tag))
-      .sort((a, b) => (a.tag || '\uffff').localeCompare(b.tag || '\uffff', 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
+    const groupList = data.groups.filter(item => tagMatch(item.tag));
     const itemTags = item => [item.tag, groupTag(item)].filter(Boolean).join('、');
     const itemList = data.equipment.filter(item => tagMatch(itemTags(item)));
     const groupField = groupChecks(groupIdsOf(entry));
@@ -1260,19 +1259,72 @@
     // 功能群組表依標籤分段；同一群組可能出現在多個標籤下，就地編輯欄位只在第一次出現時顯示，避免表單欄位重複。
     let editShown = false;
     const headers = ['群組', '標籤', '計量單位', '備註', '狀態', ...(canEdit ? ['操作'] : [])];
-    const groupRow = item => editingGroup(item.id) && !editShown && (editShown = true) ? { full: '<div class="row-editor"><h3>編輯功能群組</h3><div class="fields">' +
+    const groupRow = (item, sortable) => editingGroup(item.id) && !editShown && (editShown = true) ? { full: '<div class="row-editor"><h3>編輯功能群組</h3><div class="fields">' +
       cell('name', '群組名稱', item.name, 'required maxlength="120"') + cell('measure', '計量單位', item.measure, 'required maxlength="20"') +
       cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
-      [text(item.name) + (item.baseName ? '<small class="item-spec">含耗材：' + text(item.baseName) + '＋' + text(item.refillName) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
+      [(sortable ? '<button type="button" class="handle row-handle" data-group-drag aria-label="' +
+        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">含耗材：' + text(item.baseName) + '＋' + text(item.refillName) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])];
-    const groups = titled('功能群組', addButton('新增功能群組', 'newCatalog', 'Groups'), (groupList.length ? '<div class="table-wrap"><table class="data-table group-table"><thead><tr>' + headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') +
-      '</tr></thead><tbody>' + groupsByTag(groupList).map(([name, list]) => '<tr class="section-row"><th scope="rowgroup" colspan="' + headers.length + '">' + text(name) +
-        ' <span class="count">' + amt(list.length) + '</span></th></tr>' + list.map(item => rowHtml(headers, groupRow(item))).join('')).join('') +
-      '</tbody></table></div>' : '<p class="empty">目前沒有資料。</p>') + '<form id="row-edit"></form>');
+    const groupSections = groupsByTag(groupList);
+    const sortable = canEdit && !inline;
+    const orderHelp = sortable && groupSections.some(([, list]) => list.length > 1) ?
+      help('按住 ⠿ 在同一標籤區段內拖曳排序，也可用上下鍵，調整後自動儲存。') : '';
+    const groups = titled('功能群組', addButton('新增功能群組', 'newCatalog', 'Groups'), orderHelp +
+      (groupList.length ? '<div class="table-wrap"><table class="data-table group-table"><thead><tr>' +
+        headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') + '</tr></thead>' +
+        groupSections.map(([name, list], index) => '<tbody data-group-section="' + index + '"><tr class="section-row"><th scope="rowgroup" colspan="' +
+          headers.length + '">' + text(name) + ' <span class="count">' + amt(list.length) + '</span></th></tr>' +
+          list.map(item => rowHtml(headers, groupRow(item, sortable && list.length > 1), ' data-catalog-group="' + text(item.id) + '"')).join('') +
+          '</tbody>').join('') + '</table></div>' : '<p class="empty">目前沒有資料。</p>') + '<form id="row-edit"></form>');
     const filter = tagFilterBar();
     const board = canEdit ? fold('board', '拖拉設定功能群組', stack(help('按住器材左側的 ⠿ 拖到其他功能群組，放開即從原群組移過去並儲存。要讓器材同時屬於多個功能群組，請在器材型號表格按「編輯」勾選。已用於採購選品的群組不能移除。') +
       groupBoard(groupList, itemList)), true) : '';
     return stack((filter ? '<div class="toolbar">' + filter + '</div>' : '') + control + equipment + board + groups);
+  }
+
+  function bindGroupOrder() {
+    const table = $('.group-table');
+    if (!table) return;
+    const move = (source, target, position, focus = false) => {
+      const id = source.dataset.catalogGroup;
+      const section = source.parentElement.dataset.groupSection;
+      return run(async () => {
+        await save('moveCatalogGroup', { id, targetId: target.dataset.catalogGroup, position }, '功能群組順序已儲存。');
+        if (focus) $('.group-table [data-group-section="' + section + '"] [data-catalog-group="' + CSS.escape(id) + '"] [data-group-drag]')?.focus();
+      });
+    };
+    table.addEventListener('pointerdown', event => {
+      const handle = event.target.closest('[data-group-drag]');
+      if (!handle || event.button !== 0 || state.busy || dragging) return;
+      event.preventDefault();
+      const source = handle.closest('tr');
+      source.classList.add('row-dragging');
+      let target, position;
+      const clear = () => target?.classList.remove('drop-before', 'drop-after');
+      startDrag(event, point => {
+        clear();
+        target = document.elementFromPoint(point.clientX, point.clientY)?.closest('tr[data-catalog-group]');
+        if (target === source || target?.parentElement !== source.parentElement) { target = null; return; }
+        const box = target.getBoundingClientRect();
+        position = point.clientY < (box.top + box.bottom) / 2 ? 'before' : 'after';
+        target.classList.add('drop-' + position);
+      }, end => {
+        clear();
+        source.classList.remove('row-dragging');
+        if (!end || !target) return;
+        const neighbor = position === 'before' ? target.previousElementSibling : target.nextElementSibling;
+        if (neighbor !== source) move(source, target, position);
+      });
+    });
+    table.addEventListener('keydown', event => {
+      const handle = event.target.closest('[data-group-drag]');
+      if (!handle || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const source = handle.closest('tr');
+      const up = event.key === 'ArrowUp';
+      const target = up ? source.previousElementSibling : source.nextElementSibling;
+      if (target?.matches('tr[data-catalog-group]')) move(source, target, up ? 'before' : 'after', true);
+    });
   }
 
   // 以指標事件實作拖曳，滑鼠與手機觸控共用。拖曳把手設定 touch-action: none，其餘區域照常捲動。
@@ -2512,6 +2564,7 @@
   function bindScreen() {
     bindPersonal();
     bindBoard();
+    bindGroupOrder();
     document.querySelectorAll('[data-group-picker]').forEach(bindGroupPicker);
     for (const scope of [$('#catalog-form'), document.querySelector('tr.edit-row .row-editor')].filter(Boolean)) {
       if (!scope.querySelector('[data-category]')) continue;
