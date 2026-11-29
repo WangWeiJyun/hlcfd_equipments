@@ -194,7 +194,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId'];
+      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -203,7 +203,7 @@ function createFEMApp_() {
         FEM.ensure(entry && Object.keys(entry).length === columns.length, '備份資料欄位數量有誤。');
         for (const column of columns) {
           const value = entry[column];
-          if (table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) {
+          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons') {
             if (value !== '') FEM.label(value, column, 50000);
             continue;
           }
@@ -211,7 +211,7 @@ function createFEMApp_() {
           if ((optional.includes(column) || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if (numeric.includes(column) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
-          else if (column === 'active' || column === 'colorCoded') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
+          else if (column === 'active' || column === 'colorCoded' || column === 'unitAddon') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
           else FEM.label(value, column, 600);
         }
       }
@@ -234,6 +234,15 @@ function createFEMApp_() {
       return Object.keys(have).length > 0 && Object.entries(have).every(([partId, count]) =>
         maps.KitParts.get(partId)?.kitId === kitId && Number.isSafeInteger(count) && count >= 1 && count <= 100000);
     };
+    const addonsOk = (entry, ids = []) => {
+      if (entry.addons === '') return true;
+      const addons = Object.entries(FEM.choiceMap(entry.addons));
+      return Boolean(entry.kitId) && addons.length > 0 && addons.every(([id, count]) => {
+        const part = maps.KitParts.get(id);
+        return part?.kitId === entry.kitId && part.unitAddon && (!ids.length || ids.includes(id)) &&
+          Number.isSafeInteger(count) && count >= 1 && count <= 99;
+      });
+    };
     const targetOk = entry => entry.groupId ? entry.kitId === '' && maps.Groups.has(entry.groupId) : maps.Kits.has(entry.kitId);
     // 選項紀錄須剛好涵蓋該系統該等級需要選擇的組合。
     const choicesOk = (kitId, level, choices, ids = []) => {
@@ -249,6 +258,11 @@ function createFEMApp_() {
         (part.basis === '' ? part.perPeople === '' : Object.prototype.hasOwnProperty.call(FEM.bases, part.basis) && part.perPeople >= 1), '備份系統內容有誤。');
       FEM.ensure(FEM.scopes.includes(part.scope) && (!part.scope ||
         (maps.Groups.get(part.groupId)?.baseName && part.length === '' && !part.colorCoded)), '備份系統內容的購買範圍有誤。');
+      if (part.unitAddon) {
+        const options = data.KitOptions.filter(option => option.partId === part.id);
+        FEM.ensure(!part.groupId && !part.basis && FEM.levels.every(level => part['q' + level] === 0) &&
+          options.length === 1 && options[0].active && data.KitOptionItems.some(item => item.optionId === options[0].id), '備份單位加配套組有誤。');
+      }
       if (part.name) FEM.label(part.name, '組合名稱');
     }
     for (const option of data.KitOptions) FEM.ensure(maps.KitParts.get(option.partId)?.groupId === '', '備份組合選項關聯有誤。');
@@ -256,11 +270,12 @@ function createFEMApp_() {
       FEM.integer(item.quantity, '選項器材數量', 1, 10000);
       FEM.ensure(maps.KitOptions.has(item.optionId) && maps.Groups.has(item.groupId), '備份選項器材關聯有誤。');
     }
+    const planAddons = new Set();
     for (const line of data.PlanKits) {
       if (line.personalNeeds) {
         const needs = Object.entries(FEM.choiceMap(line.personalNeeds));
         FEM.ensure(maps.Plans.has(line.planId) && maps.Units.has(line.unitId) && line.kitId === '' && line.level === '' &&
-          line.quantity === 1 && !line.partIds && !line.choices && !line.owned && needs.length > 0 &&
+          line.quantity === 1 && !line.partIds && !line.choices && !line.owned && !line.addons && needs.length > 0 &&
           needs.every(([id, count]) => maps.Groups.has(id) && Number.isSafeInteger(count) && count >= 0 && count <= 100000 ** 2), '備份個人裝備採購有誤。');
         continue;
       }
@@ -271,7 +286,12 @@ function createFEMApp_() {
       FEM.integer(line.level, '等級', 1, 3);
       FEM.integer(line.quantity, '套數', 1, 100000);
       FEM.ensure(maps.Plans.has(line.planId) && maps.Kits.has(line.kitId) && choicesOk(line.kitId, line.level, line.choices, ids) &&
-        (line.unitId === '' || maps.Units.has(line.unitId)) && ownedOk(line.kitId, line.owned), '備份採購系統有誤。');
+        (line.unitId === '' || maps.Units.has(line.unitId)) && ownedOk(line.kitId, line.owned) && addonsOk(line, ids), '備份採購系統有誤。');
+      for (const id of Object.keys(FEM.choiceMap(line.addons))) {
+        const key = JSON.stringify([line.planId, line.unitId, id]);
+        FEM.ensure(line.unitId && !planAddons.has(key), '備份採購加配套組重複或缺少單位。');
+        planAddons.add(key);
+      }
     }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
     unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId, entry.scope]));
@@ -300,7 +320,7 @@ function createFEMApp_() {
     for (const entry of data.Recommendations) {
       if (entry.kitId) FEM.integer(entry.quantity, '建議等級', 1, 3);
       else FEM.integer(entry.quantity, '建議配發數量', 0, 100000);
-      FEM.ensure(targetOk(entry) && maps.Units.has(entry.unitId), '備份建議配發量缺少單位或建議項目。');
+      FEM.ensure(targetOk(entry) && maps.Units.has(entry.unitId) && addonsOk(entry), '備份建議配發量缺少單位或建議項目。');
       FEM.ensure(entry.sets === '' || (entry.kitId && entry.sets >= 1 && entry.sets <= 99), '備份建議套數有誤。');
     }
     for (const demand of data.Demands) {
@@ -312,6 +332,7 @@ function createFEMApp_() {
       const moreSets = demand.kitId && demand.recommendedQuantity !== '' && demand.quantity === demand.recommendedQuantity && (demand.sets || 1) > 1;
       FEM.ensure((Boolean(demand.exceptionReason) === exceeds || (moreSets && demand.exceptionReason)) && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
       FEM.ensure(demand.kitId && demand.quantity ? Number.isSafeInteger(demand.sets) && demand.sets >= 1 && demand.sets <= 99 || demand.sets === '' : demand.sets === '', '備份需求套數有誤。');
+      FEM.ensure(demand.quantity ? addonsOk(demand) : demand.addons === '', '備份需求的加配套組有誤。');
       FEM.ensure(demand.onHand === '' || (!demand.kitId && !demand.scope), '備份需求現有數量有誤。');
       FEM.ensure(targetOk(demand) && maps.Units.has(demand.unitId) && (demand.kitId
         ? demand.quantity <= 3 && (demand.quantity ? choicesOk(demand.kitId, demand.quantity, demand.choices) : demand.choices === '{}')

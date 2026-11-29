@@ -1112,3 +1112,42 @@ test('系統的主件與耗材各自計量，分項採購可只確認耗材', ()
   assert.equal(restored('dashboard').kitParts.find(part => part.id === refill.id).scope, 'REFILL');
   assert.match(restored('exportPlan', { planId: plan.id }), /只買耗材：膠帶）","捲","9","50","450"/);
 });
+
+test('指定單位在基礎分級外加配固定套組，需求與採購保留組數快照', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: 'group-light', q1: 1, q2: 1, q3: 1 },
+    { name: '模擬 RIT 套組', unitAddon: true, q1: 0, q2: 0, q3: 0, items: [{ groupId: 'group-fan', quantity: 2 }] }
+  ] }, role.INSTRUCTOR);
+  const addon = act('dashboard').kitParts.find(part => part.unitAddon);
+  const change = { unitId, kitId: kit.id, level: 3, sets: 2, addons: { [addon.id]: 1 } };
+  assert.throws(() => act('saveKitRecommendations', { changes: [change] }, role.PROCUREMENT), /無權/);
+  assert.throws(() => act('saveKitRecommendations', { changes: [{ ...change, addons: { 'other-kit': 1 } }] }, role.INSTRUCTOR), /同一系統/);
+  act('saveKitRecommendations', { changes: [change, { unitId: 'unit-west', kitId: kit.id, level: 3 }] }, role.INSTRUCTOR);
+  let board = act('dashboard');
+  assert.equal(row(board, unitId, 'group-fan').standard, 2);
+  assert.ok(!board.inventory.some(entry => entry.unitId === 'unit-west' && entry.groupId === 'group-fan'));
+  const demand = act('saveDemand', { year, kitId: kit.id, quantity: 3, sets: 2, owned: { [addon.id]: 0 } }, role.UNIT);
+  assert.equal(demand.addons, JSON.stringify({ [addon.id]: 1 }));
+  assert.equal(act('dashboard').demandSummary.find(entry => entry.kitId === kit.id).combos['3|{}|' + demand.addons + '|2'], 1);
+
+  const currentPlan = act('savePlan', { year, name: '模擬建議帶入', budget: 100000 });
+  const add = { planId: currentPlan.id, version: currentPlan.version, kitId: kit.id, partIds: [addon.id] };
+  assert.throws(() => act('savePlanKits', { ...add, lines: [{ unitId, level: 3, quantity: 2, addons: {} }] }), /加配已異動/);
+  let draft = act('savePlanKits', { ...add, lines: [{ unitId, level: 3, quantity: 2, addons: change.addons }] });
+  assert.throws(() => act('savePlanKits', { ...add, version: draft.version, lines: [{ unitId, level: 2, quantity: 1 }] }), /已在本採購案/);
+  draft = act('selectItem', { planId: currentPlan.id, version: draft.version, equipmentId: 'equipment-fan', quantity: 2, unitPrice: 100 });
+  assert.equal(act('confirmPlan', { planId: currentPlan.id, version: draft.version }).status, 'CONFIRMED');
+
+  act('saveKitRecommendations', { changes: [{ ...change, addons: { [addon.id]: 2 } }] }, role.INSTRUCTOR);
+  const importTarget = act('savePlan', { year, name: '模擬需求帶入', budget: 100000 });
+  act('importPlanKits', { planId: importTarget.id, version: importTarget.version, kitId: kit.id });
+  board = act('dashboard');
+  assert.equal(board.planKits.find(line => line.planId === importTarget.id).addons, demand.addons);
+  assert.equal(row(board, unitId, 'group-fan').standard, 4);
+  assert.throws(() => act('deleteCatalog', { table: 'KitParts', id: addon.id }), /單位加配/);
+  const restored = memoryEnvironment({ admin: 'newadmin@example.invalid' }).act;
+  restored('restoreBackup', { content: act('exportBackup').content });
+  assert.match(restored('exportPlan', { planId: importTarget.id }), /第3級＋1 組 模擬 RIT 套組/);
+});
