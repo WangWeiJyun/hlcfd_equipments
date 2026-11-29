@@ -1018,10 +1018,41 @@ try {
     { name: '模擬行進組', q1: 1, q2: 2, q3: 3, items: [{ groupId: 'group-carabiner', quantity: 2 }] },
     { name: '模擬提拉組', q1: 0, q2: 1, q3: 2, basis: 'ACTUAL', perPeople: 3, note: '模擬備註', items: [{ groupId: 'group-pulley', quantity: 4 }] }
   ] });
+  const longGrid = await fixture('saveKit', { name: '模擬長清冊', active: true });
+  await fixture('saveKitLayout', { kitId: longGrid.id,
+    descriptions: ['說明'.repeat(30), '', ''],
+    parts: Array.from({ length: 22 }, (_, index) => ({ groupId: 'group-rope', length: index + 1, q1: 1, q2: 2, q3: 3 }))
+  });
   await issuePage.reload();
   await issuePage.getByRole('navigation').getByRole('button', { name: '系統分級' }).click();
+  const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>
+    headers.map(row => Array.from(row.cells, cell => cell.getBoundingClientRect().width)));
+  await issuePage.setViewportSize({ width: 1366, height: 900 });
+  const desktopWidths = await widths();
+  assert.ok(desktopWidths.length >= 3);
+  for (const row of desktopWidths) assert.deepEqual(row, desktopWidths[0]);
+  await issuePage.setViewportSize({ width: 390, height: 844 });
+  const mobileWidths = await widths();
+  for (const row of mobileWidths) assert.deepEqual(row, mobileWidths[0]);
+  const frozenGrid = issuePage.getByRole('region', { name: '模擬長清冊 分級清冊' });
+  await frozenGrid.evaluate(region => region.scrollIntoView({ block: 'center' }));
+  const frozen = await frozenGrid.evaluate(async region => {
+    const header = region.querySelector('thead tr:first-child');
+    const lastRow = region.querySelector('tbody tr:last-child');
+    region.scrollTop = region.scrollHeight;
+    region.scrollLeft = region.scrollWidth;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const bounds = region.getBoundingClientRect();
+    return { top: header.cells[2].getBoundingClientRect().top - bounds.top,
+      corner: header.cells[0].getBoundingClientRect().left - bounds.left,
+      left: lastRow.cells[0].getBoundingClientRect().left - bounds.left,
+      scrolled: region.scrollTop > 0 && region.scrollLeft > 0,
+      noPageOverflow: document.documentElement.scrollWidth <= window.innerWidth };
+  });
+  assert.deepEqual(frozen, { top: 0, corner: 0, left: 0, scrolled: true, noPageOverflow: true });
   const targetCard = issuePage.locator('details[data-kit="' + copyTarget.id + '"]');
   await targetCard.getByRole('button', { name: '編輯', exact: true }).click();
+  assert.deepEqual(await widths(), mobileWidths);
   await targetCard.getByLabel('第一級定義').fill('編輯中的定義');
   const partSelect = targetCard.locator('[data-add-group]');
   for (const [scope, quantity] of [['BASE', '2'], ['REFILL', '12']]) {
