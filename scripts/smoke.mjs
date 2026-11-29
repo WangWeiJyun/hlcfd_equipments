@@ -386,37 +386,55 @@ try {
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
   const backupFile = await (await backup).path();
   const unitsTable = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '編制人數' }) });
+  // 單位在清單內直接編輯。
   await unitsTable.getByRole('row').filter({ hasText: '模擬東區分隊' }).getByRole('button', { name: '編輯' }).click();
-  await page.locator('#unit-form').getByLabel('編制人數').fill('30');
-  await page.locator('#unit-form').getByLabel('實際人數').fill('25');
-  await page.locator('#unit-form').getByRole('button', { name: '儲存單位' }).click();
+  const unitEditor = page.locator('#unit-table tr.edit-row');
+  await unitEditor.getByLabel('編制人數').fill('30');
+  await unitEditor.getByLabel('實際人數').fill('25');
+  await unitEditor.getByRole('button', { name: '儲存' }).click();
   await status('消防單位已儲存。');
   await unitsTable.getByRole('row').filter({ hasText: '模擬東區分隊' }).getByRole('cell', { name: '25', exact: true }).waitFor();
-  // 隸屬關係：新增大隊並讓西區分隊隸屬；表格縮排顯示。
+  // 新增大隊；在清單內把西區分隊設為隸屬大隊，表格縮排顯示。
   const unitForm = page.locator('#unit-form');
   await unitForm.getByLabel('單位名稱').fill('模擬第一大隊');
-  await unitForm.getByRole('button', { name: '儲存單位' }).click();
+  await unitForm.getByRole('button', { name: '新增單位' }).click();
   await status('消防單位已儲存。');
   await unitsTable.getByRole('row').filter({ hasText: '模擬西區分隊' }).getByRole('button', { name: '編輯' }).click();
-  const brigadeId = await page.locator('#unit-table tr[data-unit]', { hasText: '模擬第一大隊' }).getAttribute('data-unit');
-  await unitForm.getByLabel('上級單位').selectOption(brigadeId);
-  await unitForm.getByRole('button', { name: '儲存單位' }).click();
+  const brigadeId = await page.locator('#unit-table tr[data-unit]:not(.edit-row)', { hasText: '模擬第一大隊' }).getAttribute('data-unit');
+  await unitEditor.getByLabel('上級單位').selectOption(brigadeId);
+  await unitEditor.getByRole('button', { name: '儲存' }).click();
   await status('消防單位已儲存。');
-  const unitOrder = () => page.locator('#unit-table tr[data-unit]').evaluateAll(rows => rows.map(row => row.dataset.depth + ':' + row.querySelector('.unit-name b').textContent));
+  const unitOrder = () => page.locator('#unit-table tr[data-unit]:not(.edit-row)').evaluateAll(rows => rows.map(row => row.dataset.depth + ':' + row.querySelector('.unit-name b').textContent));
   assert.deepEqual(await unitOrder(), ['0:模擬東區分隊', '0:模擬第一大隊', '1:模擬西區分隊']);
-  // 大隊不可選自己或下轄分隊為上級。
+  // 大隊不可選自己或下轄分隊為上級；按 Esc 取消編輯。
   await unitsTable.getByRole('row').filter({ hasText: '模擬第一大隊' }).getByRole('button', { name: '編輯' }).click();
-  assert.deepEqual(await unitForm.getByLabel('上級單位').locator('option').allTextContents(), ['（無，最上層）', '模擬東區分隊']);
-  await page.getByRole('button', { name: '新增單位' }).click();
-  // 拖曳大隊到最上方，下轄分隊一起移動並自動儲存。
-  const brigadeHandle = page.locator('#unit-table tr[data-unit]', { hasText: '模擬第一大隊' }).locator('[data-unit-drag]');
-  await brigadeHandle.hover();
-  await page.mouse.down();
-  const topRow = await page.locator('#unit-table tr[data-unit]').first().boundingBox();
-  await page.mouse.move(topRow.x + 40, topRow.y + 4, { steps: 8 });
-  await page.mouse.up();
+  assert.deepEqual(await unitEditor.getByLabel('上級單位').locator('option').allTextContents(), ['（無，最上層）', '模擬東區分隊']);
+  await unitEditor.getByLabel('單位名稱').press('Escape');
+  assert.equal(await unitEditor.count(), 0);
+  const dragUnit = async (name, targetName, position) => {
+    await page.locator('#unit-table tr[data-unit]:not(.edit-row)', { hasText: name }).locator('[data-unit-drag]').hover();
+    await page.mouse.down();
+    const box = await page.locator('#unit-table tr[data-unit]:not(.edit-row)', { hasText: targetName }).boundingBox();
+    await page.mouse.move(box.x + 120, box.y + box.height * position, { steps: 8 });
+    await page.mouse.up();
+  };
+  // 拖曳大隊到東區分隊上緣：排到最前面，下轄分隊一起移動。
+  await dragUnit('模擬第一大隊', '模擬東區分隊', .1);
   await status('單位順序已儲存。');
   assert.deepEqual(await unitOrder(), ['0:模擬第一大隊', '1:模擬西區分隊', '0:模擬東區分隊']);
+  // 把東區分隊拖到大隊中間：成為大隊的下轄單位，排在最後。
+  await dragUnit('模擬東區分隊', '模擬第一大隊', .5);
+  await status('已移到「模擬第一大隊」底下並儲存。');
+  assert.deepEqual(await unitOrder(), ['0:模擬第一大隊', '1:模擬西區分隊', '1:模擬東區分隊']);
+  // 鍵盤 ← 把東區分隊移出到上一層。
+  await page.locator('#unit-table tr[data-unit]:not(.edit-row)', { hasText: '模擬東區分隊' }).locator('[data-unit-drag]').focus();
+  await page.keyboard.press('ArrowLeft');
+  await status('單位順序已儲存。');
+  assert.deepEqual(await unitOrder(), ['0:模擬第一大隊', '1:模擬西區分隊', '0:模擬東區分隊']);
+  // 帳號、單位與異動紀錄表格的「狀態」「操作」欄對齊同一位置。
+  const columnX = name => page.locator('.fixed-table thead th', { hasText: name }).evaluateAll(cells => cells.map(cell => Math.round(cell.getBoundingClientRect().left)));
+  const statusX = await columnX('狀態');
+  assert.ok(statusX.length >= 2 && statusX.every(x => x === statusX[0]), '狀態欄應對齊');
   // 其他頁面的單位選單依樹狀順序並縮排。
   await nav('需求填報');
   assert.deepEqual((await page.locator('#demand-form [name="unitId"] option').allTextContents()).slice(1), ['模擬第一大隊', '└ 模擬西區分隊', '模擬東區分隊']);
