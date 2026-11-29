@@ -992,10 +992,39 @@
   function groupChecks(selectedIds, formId = '') {
     const owner = formId ? ' form="' + formId + '"' : '';
     const groups = state.data.groups.filter(group => group.active || selectedIds.includes(group.id));
-    return '<fieldset class="tag-picker"><legend>功能群組（可複選，不選即未分組）</legend>' + groupsByTag(groups).map(([name, list]) =>
-      '<div class="check-section"><small class="muted">' + text(name) + '</small><div class="tag-options">' + list.map(group =>
-        '<label class="tag-option"><input type="checkbox" name="groupIds" value="' + text(group.id) + '"' + owner + (selectedIds.includes(group.id) ? ' checked' : '') + '>' +
-        text(group.name) + '</label>').join('') + '</div></div>').join('') + '</fieldset>';
+    const sections = groupsByTag(groups);
+    const active = sections.findIndex(([, list]) => list.some(group => selectedIds.includes(group.id)));
+    const buttons = sections.map(([name, list], index) => {
+      const count = list.filter(group => selectedIds.includes(group.id)).length;
+      return '<button type="button" class="secondary" data-group-filter="' + index + '" aria-pressed="' + (index === active) + '">' +
+        text(name) + '<span>' + (count ? '（' + count + '）' : '') + '</span></button>';
+    });
+    const options = groups.map(group => {
+      const categories = sections.flatMap(([, list], index) => list.includes(group) ? [index] : []);
+      return '<label class="tag-option" data-group-categories="' + categories.join(' ') + '"' + (categories.includes(active) ? '' : ' hidden') +
+        '><input type="checkbox" name="groupIds" value="' + text(group.id) + '"' + owner + (selectedIds.includes(group.id) ? ' checked' : '') +
+        '>' + text(group.name) + '</label>';
+    });
+    return '<fieldset class="tag-picker" data-group-picker><legend>功能群組（可複選，不選即未分組）</legend><div class="tag-options">' +
+      buttons.join('') + '</div><div class="tag-options">' + options.join('') + '</div></fieldset>';
+  }
+
+  function bindGroupPicker(picker) {
+    const buttons = Array.from(picker.querySelectorAll('[data-group-filter]'));
+    const options = Array.from(picker.querySelectorAll('[data-group-categories]'));
+    const belongs = (option, button) => option.dataset.groupCategories.split(' ').includes(button.dataset.groupFilter);
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+        for (const option of options) option.hidden = !belongs(option, button);
+      });
+    }
+    picker.addEventListener('change', () => {
+      for (const button of buttons) {
+        const count = options.filter(option => belongs(option, button) && option.querySelector('input').checked).length;
+        button.querySelector('span').textContent = count ? '（' + count + '）' : '';
+      }
+    });
   }
   // 標籤可複選，以「、」串接；篩選時符合任一已選標籤即顯示。
   const tagList = value => String(value || '').split('、').map(item => item.trim()).filter(Boolean);
@@ -1897,6 +1926,7 @@
   function bindScreen() {
     bindPersonal();
     bindBoard();
+    document.querySelectorAll('[data-group-picker]').forEach(bindGroupPicker);
     for (const scope of [$('#catalog-form'), document.querySelector('tr.edit-row .row-editor')].filter(Boolean)) {
       if (!scope.querySelector('[data-category]')) continue;
       syncCategory(scope);
