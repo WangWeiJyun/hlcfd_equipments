@@ -729,10 +729,22 @@ const FEM = (() => {
     return { ...plan, imported: demands.length };
   }
 
+  // 採購需要量：同一單位的多套系統共用同一器材時取最大值（同一系統的多列仍相加）；未指定單位的列各自相加。
   function planNeeds(data, planId) {
     const needs = {};
+    const units = new Map();
     for (const line of data.PlanKits.filter(entry => entry.planId === planId)) {
-      for (const [groupId, count] of Object.entries(kitNeeds(data, line.kitId, line.level, line.choices, line.unitId, line.owned, line.quantity))) needs[groupId] = (needs[groupId] || 0) + count;
+      const unitKey = line.unitId || 'line:' + line.id;
+      if (!units.has(unitKey)) units.set(unitKey, new Map());
+      const kits = units.get(unitKey);
+      if (!kits.has(line.kitId)) kits.set(line.kitId, {});
+      const sum = kits.get(line.kitId);
+      for (const [groupId, count] of Object.entries(kitNeeds(data, line.kitId, line.level, line.choices, line.unitId, line.owned, line.quantity))) sum[groupId] = (sum[groupId] || 0) + count;
+    }
+    for (const kits of units.values()) {
+      const shared = {};
+      for (const sum of kits.values()) for (const [groupId, count] of Object.entries(sum)) shared[groupId] = Math.max(shared[groupId] || 0, count);
+      for (const [groupId, count] of Object.entries(shared)) needs[groupId] = (needs[groupId] || 0) + count;
     }
     return needs;
   }
@@ -989,15 +1001,23 @@ const FEM = (() => {
     return reply;
   }
   // 各單位的標準數量：系統建議等級×套數（組合依該單位最新填報的選項，沒有填報時用第一個啟用選項）、功能群組建議量、個人裝備每人配發量×實際人數。
+  // 同一單位的同一器材可跨系統共用（例如水域與繩索救援系統都要 1 個軟式擔架，該單位共 1 個即可）：
+  // 同一來源（一套系統、功能群組建議、個人裝備）內相加，不同來源之間取最大值。
   function unitStandards(data, unit) {
-    const totals = new Map();
+    const merged = new Map();
+    let totals = new Map();
     const add = (groupId, length, quantity) => {
       if (!quantity) return;
       const key = stockKeyOf(groupId, length);
       totals.set(key, (totals.get(key) || 0) + quantity);
     };
-    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id)) {
-      if (!rec.kitId) { add(rec.groupId, '', rec.quantity); continue; }
+    const flush = () => {
+      for (const [key, value] of totals) merged.set(key, Math.max(merged.get(key) || 0, value));
+      totals = new Map();
+    };
+    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id && !entry.kitId)) add(rec.groupId, '', rec.quantity);
+    flush();
+    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id && entry.kitId)) {
       const sets = rec.sets || 1;
       const latest = data.Demands.filter(entry => entry.unitId === unit.id && entry.kitId === rec.kitId && entry.quantity > 0)
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
@@ -1010,13 +1030,15 @@ const FEM = (() => {
         const option = options.find(entry => entry.id === picked[part.id]) || options[0];
         if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, '', count * item.quantity);
       }
+      flush();
     }
     if (Number.isSafeInteger(unit.staffActual)) {
       for (const group of data.Groups.filter(group => group.perPerson > 0 && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item))))) {
         add(group.id, '', group.perPerson * unit.staffActual);
       }
     }
-    return totals;
+    flush();
+    return merged;
   }
   // 缺額總表：每個單位每項器材的標準、最新數量（未回報為 null）、更新時間與來源。
   // 有每條長度的列找不到同長度紀錄時，以計量單位的紀錄換算條數（無條件捨去）。

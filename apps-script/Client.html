@@ -1555,10 +1555,28 @@
       panel('需求明細', demandTable(data.demands.filter(entry => tagMatch(targetTags(entry))), canEdit)));
   }
 
+  // 與伺服器相同：同一單位的多套系統共用同一器材時取最大值，同一系統的多列相加；未指定單位的列各自相加。
+  const byUnitKit = planId => {
+    const units = new Map();
+    for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
+      const unitKey = line.unitId || 'line:' + line.id;
+      if (!units.has(unitKey)) units.set(unitKey, new Map());
+      const kits = units.get(unitKey);
+      if (!kits.has(line.kitId)) kits.set(line.kitId, []);
+      kits.get(line.kitId).push(line);
+    }
+    return units;
+  };
   function planNeedsOf(planId) {
     const needs = {};
-    for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
-      for (const [groupId, count] of Object.entries(kitNeeds(line.kitId, line.level, line.choices, line.unitId, line.owned, line.quantity))) needs[groupId] = (needs[groupId] || 0) + count;
+    for (const kits of byUnitKit(planId).values()) {
+      const shared = {};
+      for (const lines of kits.values()) {
+        const sum = {};
+        for (const line of lines) for (const [groupId, count] of Object.entries(kitNeeds(line.kitId, line.level, line.choices, line.unitId, line.owned, line.quantity))) sum[groupId] = (sum[groupId] || 0) + count;
+        for (const [groupId, count] of Object.entries(sum)) shared[groupId] = Math.max(shared[groupId] || 0, count);
+      }
+      for (const [groupId, count] of Object.entries(shared)) needs[groupId] = (needs[groupId] || 0) + count;
     }
     return needs;
   }
@@ -1566,7 +1584,27 @@
   // 依長度分條的器材，列出每種長度的條數與各顏色代號的條數，供廠商裁切與分隊核對。
   function planPieces(planId) {
     const pieces = {};
-    for (const line of state.data.planKits.filter(entry => entry.planId === planId)) {
+    // 同一單位跨系統共用：每種長度取條數最多的系統計入，同一系統的多列相加。
+    for (const kits of byUnitKit(planId).values()) {
+      const best = {};
+      for (const lines of kits.values()) {
+        const kitPieces = linePieces(lines);
+        for (const [groupId, lengths] of Object.entries(kitPieces)) for (const [length, slot] of Object.entries(lengths)) {
+          const current = (best[groupId] ||= {})[length];
+          if (!current || slot.count > current.count) best[groupId][length] = slot;
+        }
+      }
+      for (const [groupId, lengths] of Object.entries(best)) for (const [length, slot] of Object.entries(lengths)) {
+        const total = ((pieces[groupId] ||= {})[length] ||= { count: 0, codes: {} });
+        total.count += slot.count;
+        for (const [index, count] of Object.entries(slot.codes)) total.codes[index] = (total.codes[index] || 0) + count;
+      }
+    }
+    return pieces;
+  }
+  function linePieces(lines) {
+    const pieces = {};
+    for (const line of lines) {
       for (const part of partsOf(line.kitId).filter(item => item.groupId && item.length)) {
         // 已有的條數依序補滿前幾套（每套視為前幾色），需補的條數從下一色開始。
         const each = partCount(part, line.level, line.unitId);

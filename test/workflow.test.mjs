@@ -941,8 +941,8 @@ test('缺額依建議等級×套數計算；需求填報的已有與現有數量
   assert.throws(() => act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: kit.id, level: 3, sets: 100 }] }), /套數/);
   let board = act('dashboard');
   assert.equal(board.recommendations.find(entry => entry.unitId === 'unit-east' && entry.kitId === kit.id).sets, 3);
-  // 標準：主繩 4 條×3、鉤環 20×3、滑輪 2 組×3×2，再加上模擬資料原有的功能群組建議（鉤環 6、滑輪 1）；尚未回報時最新數量為 null。
-  same([row(board, 'unit-east', 'group-rope', 50).standard, row(board, 'unit-east', 'group-carabiner').standard, row(board, 'unit-east', 'group-pulley').standard], [12, 66, 13]);
+  // 標準：主繩 4 條×3、鉤環 20×3、滑輪 2 組×3×2；模擬資料原有的功能群組建議（鉤環 6、滑輪 1）與系統共用，取較大值。尚未回報時最新數量為 null。
+  same([row(board, 'unit-east', 'group-rope', 50).standard, row(board, 'unit-east', 'group-carabiner').standard, row(board, 'unit-east', 'group-pulley').standard], [12, 60, 12]);
   assert.equal(row(board, 'unit-east', 'group-rope', 50).current, null);
   // 分隊填報第三級 3 套，已有主繩 5 條、提拉 1 組：需補依整批計算，並寫入最新數量。
   const options = board.kitOptions.filter(option => option.partId === lift.id);
@@ -991,4 +991,31 @@ test('缺額依建議等級×套數計算；需求填報的已有與現有數量
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.equal(row(target.act('dashboard'), 'unit-east', 'group-light').current, 9);
   void options;
+});
+
+test('同一單位的多套系統共用同一器材：標準與採購需要量取各系統的最大值，未指定單位的列仍相加', () => {
+  const { act } = fresh();
+  // 以「排煙通風」代表軟式擔架：水域與繩索系統各需要 1 個，繩索系統另需鉤環 10 個（系統內相加：單獨 6＋套組 2 組×2）。
+  const water = act('saveKit', { name: '模擬水域系統', active: true }, role.INSTRUCTOR);
+  const rope = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: water.id, parts: [{ groupId: 'group-fan', q1: 1, q2: 1, q3: 1 }, { groupId: 'group-carabiner', q1: 4, q2: 4, q3: 4 }] }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: rope.id, parts: [{ groupId: 'group-fan', q1: 1, q2: 1, q3: 1 }, { groupId: 'group-carabiner', q1: 6, q2: 6, q3: 6 },
+    { name: '模擬固定組', q1: 2, q2: 2, q3: 2, items: [{ groupId: 'group-carabiner', quantity: 2 }] }] }, role.INSTRUCTOR);
+  act('saveKitRecommendations', { changes: [{ unitId: 'unit-west', kitId: water.id, level: 1 }, { unitId: 'unit-west', kitId: rope.id, level: 1 }] }, role.INSTRUCTOR);
+  const board = act('dashboard');
+  same([row(board, 'unit-west', 'group-fan').standard, row(board, 'unit-west', 'group-carabiner').standard], [1, 10]);
+  // 同一單位兩套系統各一列：擔架只需 1 個；未指定單位的兩列各自相加為 2 個。
+  const plan = act('savePlan', { year, name: '模擬共用採購', budget: 100000000 }, role.PROCUREMENT);
+  let current = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: water.id, level: 1, unitId: 'unit-west', quantity: 1, choices: {} });
+  current = act('savePlanKit', { planId: plan.id, version: current.version, kitId: rope.id, level: 1, unitId: 'unit-west', quantity: 1, choices: {} });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-carabiner', quantity: 10, unitPrice: 100 });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-fan', quantity: 1, unitPrice: 100 });
+  const confirmed = act('confirmPlan', { planId: plan.id, version: current.version });
+  assert.equal(confirmed.status, 'CONFIRMED');
+  const other = act('savePlan', { year, name: '模擬不指定單位', budget: 100000000 }, role.PROCUREMENT);
+  current = act('savePlanKit', { planId: other.id, version: other.version, kitId: water.id, level: 1, quantity: 1, choices: {} });
+  current = act('savePlanKit', { planId: other.id, version: current.version, kitId: rope.id, level: 1, quantity: 1, choices: {} });
+  current = act('selectItem', { planId: other.id, version: current.version, equipmentId: 'equipment-carabiner', quantity: 14, unitPrice: 100 });
+  current = act('selectItem', { planId: other.id, version: current.version, equipmentId: 'equipment-fan', quantity: 1, unitPrice: 100 });
+  assert.throws(() => act('confirmPlan', { planId: other.id, version: current.version }), /排煙通風」2 台，目前選品 1 台/);
 });
