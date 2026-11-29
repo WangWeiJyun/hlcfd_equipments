@@ -316,6 +316,8 @@ try {
   await eastLevel.selectOption('3');
   assert.equal(await eastLevel.evaluate(field => field.closest('td').dataset.level), '3');
   await recBoard.getByLabel('模擬西區分隊－模擬繩索救援系統建議等級').selectOption('1');
+  // 多套：西區第一級 2 套（例如訓練中心可分配多組）。
+  await recBoard.getByLabel('模擬西區分隊－模擬繩索救援系統套數').fill('2');
   // 表尾單位數隨編輯即時更新；各系統欄等寬，不隨系統名稱長短改變。
   assert.equal(await recBoard.locator('tfoot td').first().textContent(), '1／0／1');
   const kitWidths = await recBoard.locator('thead th:not(:first-child)').evaluateAll(cells => cells.map(cell => Math.round(cell.getBoundingClientRect().width)));
@@ -323,7 +325,7 @@ try {
   await recBoard.getByRole('button', { name: '儲存建議等級' }).click();
   await status('建議等級已儲存。');
   assert.deepEqual(await recBoard.locator('tbody tr').evaluateAll(rows => rows.map(row => row.querySelector('th').textContent + ':' + row.querySelector('.lv').textContent)),
-    ['模擬東區分隊:3', '模擬西區分隊:1']);
+    ['模擬東區分隊:3', '模擬西區分隊:1×2']);
   assert.equal(await recBoard.locator('tfoot td').first().textContent(), '1／0／1');
   // 戰力地圖：依所選系統的建議等級顯示不同顏色圓點，可縮放。
   await nav('戰力地圖');
@@ -346,6 +348,9 @@ try {
   const demand = page.locator('#demand-form');
   await demand.locator('[name="target"]').selectOption('group:group-rope');
   await page.getByText('教官團建議配發量 3', { exact: true }).waitFor();
+  // 功能群組需求可選填現有數量（寫入最新數量）；系統需求才有套數。
+  assert.equal(await page.locator('#demand-onhand').isHidden(), false);
+  assert.equal(await page.locator('#demand-sets').isHidden(), true);
   await demand.getByRole('button', { name: '帶入建議' }).click();
   assert.equal(await demand.getByLabel('需求數量').inputValue(), '3');
   await demand.getByLabel('需求數量').fill('4');
@@ -361,6 +366,8 @@ try {
   await demand.locator('[name="level"]').selectOption('1');
   assert.equal(await page.locator('#demand-kit').isHidden(), true);
   await demand.locator('[name="level"]').selectOption('3');
+  assert.equal(await demand.getByLabel('套數').inputValue(), '1');
+  assert.equal(await page.locator('#demand-onhand').isHidden(), true);
   assert.match(await page.locator('#demand-level-note').textContent(), /^第三級定義：模擬：可執行長距離橫渡\n第三級每套估算：NT\$ [\d,]+～[\d,]+（依參考單價，未扣除已有數量）$/);
   await demand.locator('[name="choice"]').selectOption({ index: 2 });
   // 系統等級是標準：已有 1 組提拉組合，只需補 1 組。
@@ -404,7 +411,7 @@ try {
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   await page.getByText('其中備品 1', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('cell', { name: '模擬甲牌 R-100（救援繩）' }).count(), 0);
+  assert.equal(await page.locator('section', { has: page.getByRole('heading', { name: /選品明細/ }) }).getByRole('cell', { name: '模擬甲牌 R-100（救援繩）' }).count(), 0);
   // 同一功能群組可另選只買耗材，單價自動帶入耗材參考單價。
   const tapeOption = await item.locator('[name="equipmentId"] option', { hasText: '模擬膠帶組' }).getAttribute('value');
   await item.locator('[name="equipmentId"]').selectOption(tapeOption);
@@ -547,6 +554,34 @@ try {
   // 其他頁面的單位選單依樹狀順序並縮排。
   await nav('需求填報');
   assert.deepEqual((await page.locator('#demand-form [name="unitId"] option').allTextContents()).slice(1), ['模擬第一大隊', '└ 模擬西區分隊', '模擬東區分隊']);
+  // 調查：限定範圍（個人照明）請東區回報現有數量，回報後更新器材現況。
+  await page.locator('details[data-fold="survey"] > summary').click();
+  const surveyForm = page.locator('#survey-form');
+  await surveyForm.getByLabel('調查名稱').fill('模擬照明盤點');
+  await surveyForm.locator('[data-group-filter]', { hasText: '照明' }).click();
+  await surveyForm.getByLabel('個人照明').check();
+  await surveyForm.getByRole('button', { name: '全選', exact: true }).click();
+  assert.equal(await surveyForm.locator('[name="unitIds"]:checked').count(), 3);
+  await surveyForm.getByRole('button', { name: '全不選', exact: true }).click();
+  await surveyForm.getByLabel('模擬東區分隊').check();
+  await surveyForm.getByRole('button', { name: '發起調查' }).click();
+  await status('調查已發起。');
+  await page.locator('.survey-panel').getByRole('row').filter({ hasText: '模擬照明盤點' }).getByText('0／1 已回覆').waitFor();
+  await page.getByLabel('預覽角色').selectOption('UNIT');
+  await nav('需求填報');
+  await page.locator('.survey-panel .tag', { hasText: '1 份待填' }).waitFor();
+  await page.locator('.survey-panel').getByRole('button', { name: '填寫' }).click();
+  await page.getByLabel('個人照明現有數量').fill('5');
+  await page.locator('#survey-answer').getByRole('button', { name: '送出回報' }).click();
+  await status('調查已回報，最新數量已更新。');
+  await page.locator('.survey-panel').getByRole('button', { name: '修改回報' }).waitFor();
+  // 器材現況：所有角色都看得到各單位最新數量與缺額。
+  await nav('器材現況');
+  const lightRank = page.getByRole('row').filter({ hasText: '個人照明' });
+  assert.equal((await lightRank.locator('td').allTextContents())[2].replace('最新數量合計', ''), '5');
+  await page.getByRole('button', { name: '單位明細', exact: true }).click();
+  await page.locator('.stock-board').getByRole('row').filter({ hasText: '模擬東區分隊' }).locator('td.stock-cell', { hasText: '5' }).first().waitFor();
+  await page.getByLabel('預覽角色').selectOption('ADMIN');
   await nav('帳號與備份');
   const accounts = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '所屬單位' }) });
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'admin@example.invalid' }).getByRole('button', { name: '刪除' }).count(), 0);
@@ -576,6 +611,34 @@ try {
   await kitPlan.getByLabel('預算金額（元）').fill('100000');
   await kitPlan.getByRole('button', { name: '建立採購案' }).click();
   await status('採購案已儲存。');
+  // 缺額清冊可依種類篩選：選「財產」只列有財產型號的器材（救援繩乙牌 10,200 元），單價只取該種類。
+  const shortage = page.locator('section.panel', { has: page.getByRole('heading', { name: '缺額清冊' }) });
+  await shortage.locator('[name="stockCategory"]').selectOption('PROPERTY');
+  assert.match(await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 條）' }).innerText(), /模擬乙牌 R-200[\s\S]*NT\$ 10,200\s/);
+  assert.equal(await shortage.getByRole('row').filter({ hasText: '模擬甲牌 R-100' }).count(), 0);
+  assert.equal(await shortage.getByRole('row').filter({ hasText: '繩索救援鉤環' }).count(), 0);
+  await page.locator('section.panel', { has: page.getByRole('heading', { name: '缺額清冊' }) }).locator('[name="stockCategory"]').selectOption('');
+  // 加入系統一律對應單位（可複選）：自動帶入各單位建議等級，依最新數量扣除已有（東區已有提拉組合 1 組），即時顯示預算。
+  const kitAdd = page.locator('#plan-kit-form');
+  assert.equal(await page.getByText('不指定單位').count(), 0);
+  await kitAdd.locator('[name="kitId"]').selectOption({ label: '模擬繩索救援系統' });
+  await kitAdd.getByRole('button', { name: '全選', exact: true }).click();
+  assert.equal(await kitAdd.locator('[name="unitIds"]:checked').count(), 3);
+  await kitAdd.locator('#plan-kit-preview').getByText('未設建議等級，請指定等級').waitFor();
+  await kitAdd.getByRole('button', { name: '全不選', exact: true }).click();
+  await kitAdd.getByLabel('模擬東區分隊').check();
+  const eastLine = kitAdd.locator('#plan-kit-preview').getByRole('row').filter({ hasText: '模擬東區分隊' });
+  await eastLine.getByText('第三級').waitFor();
+  assert.match(await eastLine.innerText(), /繩索救援繩 200 條[\s\S]*繩索救援滑輪 2 個/);
+  assert.match(await kitAdd.locator('.budget-box').innerText(), /本次加入估算\s*NT\$ [\d,]+～[\d,]+[\s\S]*採購案預算\s*NT\$ 100,000/);
+  // 改套數即時更新需補數量。
+  await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('2');
+  await page.waitForFunction(() => /繩索救援繩 400 條/.test(document.querySelector('#plan-kit-preview').textContent));
+  await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('');
+  await page.waitForFunction(() => /繩索救援繩 200 條/.test(document.querySelector('#plan-kit-preview').textContent));
+  await kitAdd.getByRole('button', { name: '加入採購案' }).click();
+  await status('已為 1 個單位加入「模擬繩索救援系統」。');
+  await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();
   await page.getByRole('row').filter({ hasText: '第三級（提拉組合：選項二）' }).getByRole('button', { name: '依需求全部帶入' }).click();
   await status('已依需求帶入各單位的系統。');
   await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();
