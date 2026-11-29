@@ -183,6 +183,10 @@ try {
   await page.locator('details.kit-grid-card > summary').click();
   assert.equal(await page.locator('form[id^="grid-"]').isVisible(), true);
   assert.equal(await kitCard.locator('tr.level-def td[data-level="3"]').textContent(), '模擬：可執行長距離橫渡');
+  // 每套估算價格：主繩 2 條 × 50 = 100 條，單價 9,500～10,200 元；第一級不含提拉組合。
+  assert.equal(await kitCard.locator('tr.price-row td[data-level="1"] .price-range').textContent(), 'NT$ 950,000～1,020,000');
+  // 第三級：主繩 200 條 ×（9,500～10,200）＋提拉組合 2 組 × 滑輪 3 個 × 2,500 元。
+  assert.equal(await kitCard.locator('tr.price-row td[data-level="3"] .price-range').textContent(), 'NT$ 1,915,000～2,055,000');
   await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
   // 編輯模式各列預設收合，只顯示名稱、摘要與數量；點列名才展開該列。
   const ropeGridRow = page.locator('tr[data-group="group-rope"]');
@@ -357,7 +361,7 @@ try {
   await demand.locator('[name="level"]').selectOption('1');
   assert.equal(await page.locator('#demand-kit').isHidden(), true);
   await demand.locator('[name="level"]').selectOption('3');
-  assert.equal(await page.locator('#demand-level-note').textContent(), '第三級定義：模擬：可執行長距離橫渡');
+  assert.match(await page.locator('#demand-level-note').textContent(), /^第三級定義：模擬：可執行長距離橫渡\n第三級每套估算：NT\$ [\d,]+～[\d,]+（依參考單價，未扣除已有數量）$/);
   await demand.locator('[name="choice"]').selectOption({ index: 2 });
   // 系統等級是標準：已有 1 組提拉組合，只需補 1 組。
   const ownedChoice = demand.getByLabel('提拉組合已有數量');

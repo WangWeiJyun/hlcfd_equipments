@@ -318,6 +318,11 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .grid-table tr.editable:not(.collapsed) th { background: color-mix(in srgb, var(--module) 5%, #fff); }
 .grid-table .row-body { margin-top: .35rem; }
 .row-all { display: inline-flex; gap: .3rem; margin-left: auto; }
+/* 每套估算價格：表尾一列，區間以粗體顯示，無法估算的品項以小字註記。 */
+.grid-table tr.price-row th, .grid-table tr.price-row td { border-top: 2px solid var(--border); vertical-align: top; white-space: normal; }
+.grid-table tr.price-row th small { display: block; color: var(--muted); font-weight: 400; font-size: .76rem; }
+.price-range { display: block; font-size: .95rem; color: var(--ink); }
+.price-note { display: block; color: var(--warn); font-size: .74rem; }
 /* 等級定義：標題下方一列，說明各級代表的能力。 */
 .grid-table tr.level-def th, .grid-table tr.level-def td { font-size: .82rem; font-weight: 400; white-space: pre-wrap; vertical-align: top; text-align: left; color: #314644; border-bottom: 2px solid var(--border); }
 .grid-table tr.level-def th { font-weight: 650; color: var(--ink); }
