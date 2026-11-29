@@ -67,7 +67,7 @@ function createFEMApp_() {
     const surveyIds = new Set(surveys.map(entry => entry.id));
     return { environment, user, history, demands, surveys, surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
       // 最新數量與缺額所有角色都可查閱；單位名錄供依大隊篩選。
-      inventory: FEM.inventory(data), directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
+      inventory: FEM.inventory(data), stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
       surveyItems: Object.fromEntries(surveys.map(entry => [entry.id, FEM.surveyItems(data, entry)])),
       recommendations: scoped ? data.Recommendations.filter(entry => entry.unitId === user.unitId) : data.Recommendations,
       units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,
@@ -194,7 +194,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon'];
+      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -210,7 +210,7 @@ function createFEMApp_() {
           if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
           if ((optional.includes(column) || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
-          else if (numeric.includes(column) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
+          else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
           else if (column === 'active' || column === 'colorCoded' || column === 'unitAddon') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
           else FEM.label(value, column, 600);
         }
@@ -253,6 +253,7 @@ function createFEMApp_() {
     };
     for (const group of data.Groups) if (group.perPerson !== '') FEM.integer(group.perPerson, '每人配發量', 0, 100000);
     for (const part of data.KitParts) {
+      if (part.size !== '') FEM.label(part.size, '尺寸', 40);
       FEM.ensure(maps.Kits.has(part.kitId) && (part.groupId ? maps.Groups.has(part.groupId) && part.name === '' : part.name !== '' && part.length === '') &&
         FEM.levels.every(level => part['q' + level] <= 10000) &&
         (part.basis === '' ? part.perPeople === '' : Object.prototype.hasOwnProperty.call(FEM.bases, part.basis) && part.perPeople >= 1), '備份系統內容有誤。');
@@ -369,7 +370,7 @@ function createFEMApp_() {
     }
     for (const allocation of data.Allocations) FEM.ensure(['', 'M'].includes(allocation.stockKey) || /^[1-9]\d{0,5}$/.test(allocation.stockKey), '備份配發的最新數量紀錄有誤。');
     // 最新數量、調查與回覆的關聯。
-    unique(data.Stocks, entry => JSON.stringify([entry.unitId, entry.groupId, entry.length]));
+    unique(data.Stocks, entry => JSON.stringify([entry.unitId, entry.groupId, entry.length, entry.size, entry.color]));
     for (const stock of data.Stocks) {
       FEM.integer(stock.quantity, '最新數量', 0, 100000);
       FEM.ensure(maps.Units.has(stock.unitId) && maps.Groups.has(stock.groupId) && FEM.stockSources.includes(stock.source), '備份最新數量關聯有誤。');
