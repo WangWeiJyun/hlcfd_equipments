@@ -41,7 +41,7 @@ try {
   assert.equal(await page.locator('#catalog-form').getByLabel('資料類型').inputValue(), 'Groups');
   await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Groups');
   await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
-  await page.locator('#catalog-form').getByLabel('計量單位').fill('個');
+  await page.locator('#catalog-form').getByLabel('計量單位', { exact: true }).fill('個');
   await page.locator('#catalog-form [name="tagNew"]').fill('繩索救援、高處救援');
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
@@ -264,11 +264,12 @@ try {
   await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
   const catalogForm = page.locator('#catalog-form');
   await catalogForm.getByLabel('名稱').fill('模擬封箱膠帶');
-  await catalogForm.getByLabel('計量單位').fill('個');
+  await catalogForm.getByLabel('計量單位', { exact: true }).fill('個');
   assert.equal(await catalogForm.locator('.refill-area').isHidden(), true);
   await catalogForm.locator('[name="hasRefill"]').check();
   await catalogForm.getByLabel('主件', { exact: true }).fill('膠帶台');
   await catalogForm.getByLabel('耗材', { exact: true }).fill('膠帶');
+  await catalogForm.getByLabel('耗材計量單位（選填）').fill('捲');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('含耗材：膠帶台＋膠帶').waitFor();
@@ -454,7 +455,12 @@ try {
   assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '300');
   await item.locator('[name="scope"]').selectOption('REFILL');
   assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '80');
-  await item.getByLabel('採購數量').fill('10');
+  assert.equal(await item.getByLabel('採購數量').inputValue(), '10');
+  const refillRequests = page.locator('section.panel', { has: page.getByRole('heading', { name: '年度耗材需求' }) });
+  await refillRequests.getByText('10 捲').waitFor();
+  await refillRequests.getByRole('button', { name: '帶入選品' }).click();
+  assert.equal(await item.locator('[name="scope"]').inputValue(), 'REFILL');
+  assert.equal(await item.getByLabel('採購數量').inputValue(), '10');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   await page.getByText('模擬戊牌 T-1（模擬膠帶組）（只買耗材：膠帶）').waitFor();
@@ -970,6 +976,8 @@ try {
   // 系統大清冊複選帶入兩個套組，保留原本的未儲存修改，儲存後各套組獨立。
   const copySource = await fixture('saveKit', { name: '模擬套組來源', active: true });
   const copyTarget = await fixture('saveKit', { name: '模擬套組目標', active: true });
+  const tapeGroup = await fixture('saveCatalog', { table: 'Groups', name: '模擬系統膠帶', measure: '台',
+    active: true, baseName: '模擬膠帶台', refillName: '模擬膠帶', refillMeasure: '捲' });
   await fixture('saveKitLayout', { kitId: copySource.id, parts: [
     { name: '模擬行進組', q1: 1, q2: 2, q3: 3, items: [{ groupId: 'group-carabiner', quantity: 2 }] },
     { name: '模擬提拉組', q1: 0, q2: 1, q3: 2, basis: 'ACTUAL', perPeople: 3, note: '模擬備註', items: [{ groupId: 'group-pulley', quantity: 4 }] }
@@ -979,6 +987,11 @@ try {
   const targetCard = issuePage.locator('details[data-kit="' + copyTarget.id + '"]');
   await targetCard.getByRole('button', { name: '編輯', exact: true }).click();
   await targetCard.getByLabel('第一級定義').fill('編輯中的定義');
+  const partSelect = targetCard.locator('[data-add-group]');
+  for (const [scope, quantity] of [['BASE', '2'], ['REFILL', '12']]) {
+    await partSelect.selectOption(tapeGroup.id + '|' + scope);
+    await targetCard.locator('tr[data-scope="' + scope + '"] [name="q1"]').fill(quantity);
+  }
   const copyPicker = targetCard.locator('[data-copy-set-picker]');
   await copyPicker.locator('summary').click();
   await copyPicker.getByLabel(/模擬行進組/).check();
@@ -1000,6 +1013,8 @@ try {
   await targetCard.getByRole('button', { name: '儲存大清冊' }).press('Enter');
   await issuePage.getByRole('status').getByText('大清冊已儲存。').waitFor();
   const copied = await fixture('dashboard');
+  assert.deepEqual(copied.kitParts.filter(part => part.kitId === copyTarget.id && part.groupId === tapeGroup.id)
+    .map(part => [part.scope, part.q1]), [['BASE', 2], ['REFILL', 12]]);
   const sourceSet = copied.kitParts.find(part => part.kitId === copySource.id && part.name === '模擬行進組');
   const targetSet = copied.kitParts.find(part => part.kitId === copyTarget.id && part.name === '模擬行進組');
   assert.notEqual(sourceSet.id, targetSet.id);
