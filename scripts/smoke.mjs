@@ -657,6 +657,38 @@ try {
     await webContext.close();
   }
 
+  // 獨立模擬工作階段，以兩個單位驗證手機上的個裝配發。
+  const issuePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await issuePage.goto(url);
+  const fixture = async (name, input) => {
+    const response = await issuePage.request.post(url + '/api', { data: { name, input } });
+    const body = await response.json();
+    assert.ok(body.ok, body.error);
+    return body.value;
+  };
+  const personalGroup = await fixture('saveCatalog', { table: 'Groups', name: '模擬救助手套', measure: '雙', active: true, tags: ['個人裝備'] });
+  const personalItem = await fixture('saveCatalog', { table: 'Equipment', groupIds: [personalGroup.id], name: '模擬手套', active: true, price: 10 });
+  for (const [id, staffActual] of [['unit-east', 2], ['unit-west', 3]]) {
+    await fixture('saveCatalog', { table: 'Units', id, name: id, active: true, staffActual });
+  }
+  let issuePlan = await fixture('savePlan', { year: 2026, name: '模擬手套採購', budget: 200 });
+  issuePlan = await fixture('selectItem', { planId: issuePlan.id, version: issuePlan.version, equipmentId: personalItem.id, quantity: 10, unitPrice: 10 });
+  await fixture('confirmPlan', { planId: issuePlan.id, version: issuePlan.version });
+  await issuePage.reload();
+  await issuePage.getByRole('navigation').getByRole('button', { name: '系統分級' }).click();
+  await issuePage.getByRole('button', { name: '個人裝備配發', exact: true }).click();
+  const issueForm = issuePage.locator('#personal-form');
+  await issueForm.getByLabel(/unit-east/).check();
+  await issueForm.getByLabel(/unit-west/).check();
+  await issuePage.locator('[data-personal-rate] input').fill('2');
+  await issuePage.locator('[data-personal-rate] button').click();
+  await issuePage.getByText('10 雙', { exact: true }).waitFor();
+  await issueForm.getByLabel('已確認的採購選品').selectOption({ index: 1 });
+  assert.match(await issuePage.locator('#personal-issue-detail').textContent(), /unit-east 4 雙、unit-west 6 雙/);
+  await issueForm.getByRole('button', { name: '登錄所選單位配發' }).click();
+  await issuePage.getByRole('status').getByText('個人裝備已依各單位人數登錄配發。').waitFor();
+  await issuePage.close();
+
   const forged = await fetch(url + '/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: 'fem-demo=' + randomBytes(18).toString('hex') },

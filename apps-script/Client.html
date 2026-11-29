@@ -2,18 +2,19 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = taipeiDate.format(new Date());
   const currentYear = Number(today.slice(0, 4));
   const roleLabels = { ADMIN: '系統管理員', INSTRUCTOR: '教官團', PROCUREMENT: '採購承辦人', UNIT: '單位填報人', VIEWER: '唯讀查詢人' };
-  const tabs = { overview: '總覽', catalog: '器材主清冊', kits: '系統分級', recommendations: '建議配發量', demands: '需求填報', procurement: '採購選品', quotes: 'PDF 估價單', history: '配發紀錄', settings: '帳號與備份' };
+  const tabs = { overview: '總覽', catalog: '器材主清冊', kits: '系統分級', personal: '個人裝備', recommendations: '建議配發量', demands: '需求填報', procurement: '採購選品', quotes: 'PDF 估價單', history: '配發紀錄', settings: '帳號與備份' };
   // 導覽圖示（手機底部分頁列與桌機側欄共用）。
   const iconPaths = {
     overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     catalog: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
+    personal: '<path d="M8 5l-4 3-2 5 4 2 1-2v8h10v-8l1 2 4-2-2-5-4-3c-2 3-6 3-8 0z"/>',
     kits: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5"/>',
     recommendations: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 13l2 2 4-4"/>',
     demands: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13 7l4 4"/>',
@@ -763,6 +764,79 @@
     });
   }
 
+  function personal() {
+    const data = state.data;
+    const classified = entry => tagList(entry.tag).includes('個人裝備');
+    const groups = data.groups.filter(group => group.active && (classified(group) ||
+      data.equipment.some(item => item.active && classified(item) && groupIdsOf(item).includes(group.id))));
+    const loose = data.equipment.filter(item => item.active && classified(item) && !groupIdsOf(item).length);
+    const standards = table(['品項', '每人配發量', '所選單位合計'], groups.map(group => [text(group.name),
+      (isCataloger() ? '<form data-personal-rate="' + text(group.id) + '"><label>每人（' + text(group.measure) +
+        '）<input type="number" name="rate" required min="0" max="100000" step="1" value="' + text(group.perPerson) +
+        '"></label><button class="btn small">儲存</button></form>' : (group.perPerson === '' || group.perPerson == null ? '未設定' : text(group.perPerson) + ' ' + text(group.measure))),
+      '<span data-personal-total="' + text(group.id) + '">—</span>']), '清冊目前沒有列為個人裝備的功能群組。');
+    const units = unitTree().filter(({ unit }) => unit.active).map(({ unit, depth }) => '<label class="inline"><input type="checkbox" name="unitId" value="' +
+      text(unit.id) + '"' + (state.personalUnits.includes(unit.id) ? ' checked' : '') + '>' + text(unitIndent(depth) + unit.name) + '（' + (Number.isInteger(unit.staffActual) ? amt(unit.staffActual) + ' 人' : '人數未填') + '）</label>').join('');
+    const choices = data.items.filter(item => {
+      const group = groups.find(group => group.id === item.groupId);
+      const model = data.equipment.find(model => model.id === item.equipmentId);
+      return group?.perPerson > 0 && model?.active && groupIdsOf(model).includes(group.id) && (classified(group) || classified(model)) &&
+        !item.scope && data.plans.some(plan => plan.id === item.planId && plan.status === 'CONFIRMED') && item.quantity - (item.spare || 0) > allocTotals(item.id).regular;
+    });
+    const issue = isStaff() && choices.length ? group(select('planItemId', '已確認的採購選品', choices.map(item =>
+      [item.id, label(data.plans, item.planId) + '｜' + label(groups, item.groupId) + '｜' + item.itemLabel]), '', '選擇器材') +
+      input('date', '配發日期', today, 'date', 'required')) + '<output id="personal-issue-detail"></output><div>' + btn('登錄所選單位配發', 'primary') + '</div>' :
+      (isStaff() ? help('設定每人配發量並確認採購案後，可在此登錄尚可配發的個人裝備。') : '');
+    return stack(panel('配發單位', form('personal-form', '<fieldset><legend>依實際人數計算</legend><div class="checklist">' + units +
+      '</div></fieldset><output id="personal-headcount">已選 0 人</output>' + issue)) + panel('個人裝備配發標準', standards +
+      (loose.length ? help('請先在器材主清冊指定功能群組：' + loose.map(equipmentLabel).join('、')) : '')));
+  }
+
+  function bindPersonal() {
+    const form = $('#personal-form');
+    if (!form) return;
+    const data = state.data;
+    const selectedUnits = () => new FormData(form).getAll('unitId').map(id => data.units.find(unit => unit.id === id));
+    function update() {
+      const units = selectedUnits();
+      state.personalUnits = units.map(unit => unit.id);
+      const missing = units.filter(unit => !Number.isInteger(unit.staffActual));
+      const people = units.reduce((sum, unit) => sum + (unit.staffActual || 0), 0);
+      $('#personal-headcount').textContent = missing.length ? '請先填寫實際人數：' + missing.map(unit => unit.name).join('、') : '已選 ' + units.length + ' 個單位，共 ' + amt(people) + ' 人';
+      for (const cell of document.querySelectorAll('[data-personal-total]')) {
+        const group = data.groups.find(group => group.id === cell.dataset.personalTotal);
+        cell.textContent = missing.length || !Number.isInteger(group.perPerson) ? '—' : amt(group.perPerson * people) + ' ' + group.measure;
+      }
+      const submit = form.querySelector('button');
+      if (submit) {
+        const item = data.items.find(item => item.id === form.elements.planItemId.value);
+        const rate = data.groups.find(group => group.id === item?.groupId)?.perPerson;
+        const remaining = item ? item.quantity - (item.spare || 0) - allocTotals(item.id).regular : 0;
+        const total = people * rate;
+        $('#personal-issue-detail').textContent = !item || missing.length ? '' :
+          units.map(unit => unit.name + ' ' + amt(unit.staffActual * rate) + ' ' + item.measure).join('、') +
+          '（合計 ' + amt(total) + '，尚可配發 ' + amt(remaining) + '）';
+        submit.disabled = !item || Boolean(missing.length) || !total || total > remaining;
+      }
+    }
+    form.addEventListener('change', update);
+    update();
+    for (const editor of document.querySelectorAll('[data-personal-rate]')) {
+      editor.onsubmit = event => {
+        event.preventDefault();
+        run(() => save('savePersonalRate', { groupId: editor.dataset.personalRate, perPerson: Number(editor.elements.rate.value) }, '每人配發量已儲存。'), event.submitter);
+      };
+    }
+    bind('personal-form', (f, element) => {
+      const item = data.items.find(item => item.id === f.get('planItemId'));
+      if (!item) return;
+      const units = selectedUnits().map(unit => ({ id: unit.id, people: unit.staffActual }));
+      const perPerson = data.groups.find(group => group.id === item.groupId).perPerson;
+      const payload = { units, perPerson, planItemId: item.id, date: f.get('date') };
+      return save('allocatePersonal', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '個人裝備已依各單位人數登錄配發。');
+    });
+  }
+
   function kits() {
     const data = state.data;
     const canEdit = isCataloger();
@@ -776,7 +850,7 @@
       '「組合」是可互相替代的器材組合，填每級配幾組，再於下方建立選項，例如提拉組合可選電動上升器組或手動滑輪組。' :
       '各系統依等級配發的內容。組合的每一組可擇一選項，表格列出各級選用該選項時的實際數量；以長度計的器材列出條數與第幾色。');
     const shown = data.kits.filter(entry => tagMatch(entry.tag));
-    return stack('<div class="toolbar">' + tagFilterBar() + guide + '</div>' + adder + (shown.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無系統。') + '</p>')));
+    return stack('<div class="toolbar">' + tagFilterBar() + action('個人裝備配發', 'openPersonal', '') + guide + '</div>' + adder + (shown.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無系統。') + '</p>')));
   }
 
   // 器材可屬於多個功能群組，groupId 以「、」串接。
@@ -1283,10 +1357,11 @@
     return '<div class="stack settings-page">' + accounts + units + backup + audit + '</div>';
   }
 
-  const screens = { overview, catalog, kits, recommendations, demands, procurement, quotes, history, settings };
+  const screens = { overview, catalog, kits, personal, recommendations, demands, procurement, quotes, history, settings };
   const descriptions = {
     overview: '檢視年度需求、採購與近期配發。',
     catalog: '由功能群組管理可互相替代的器材。',
+    personal: '按所選單位的實際人數計算及登錄配發。',
     kits: '用大清冊設定各系統三個等級的配發內容，直接比較不同等級的差異。',
     recommendations: '依消防單位及功能群組設定或查閱建議配發量。',
     demands: '依年度與消防單位填報需求及查閱彙整。',
@@ -1453,6 +1528,7 @@
   }
 
   function bindScreen() {
+    bindPersonal();
     bindBoard();
     for (const scope of [$('#catalog-form'), document.querySelector('tr.edit-row .row-editor')].filter(Boolean)) {
       if (!scope.querySelector('[data-category]')) continue;
@@ -1686,6 +1762,7 @@
       field?.focus({ preventScroll: true });
       field?.closest('tr')?.scrollIntoView({ block: 'center' });
     },
+    openPersonal: () => setTab('personal'),
     newKit: () => { state.kit = null; render(); },
     editKit: id => { state.kit = kitOf(id); render(); $('#kit-form input')?.focus(); $('#kit-form')?.scrollIntoView({ block: 'center' }); },
     deleteKit: id => removeCatalog('Kits', id, '系統'),
