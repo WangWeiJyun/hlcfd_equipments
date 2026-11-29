@@ -1,5 +1,9 @@
 # 測試紀錄
 
+## 2026-11-29 耗材獨立數量與選品
+
+`npm ci`、`npm run check`、`npm test`（52 項）及 `npm run test:browser` 均通過。用模擬資料驗證系統主件和耗材各自儲存數量、年度耗材需求能帶入數量和單價、採購可只勾耗材並按耗材單位核對、CSV 與備份還原。Google DEV 實機待驗。
+
 ## 2026-11-29 書籤與分頁圖示
 
 `npm ci`、`npm run check`、`npm run build:web`、`npm test`（51 項）及 `npm run test:browser` 均通過。確認 Pages 子目錄可取得並解碼 64×64 PNG，模擬 Apps Script `doGet` 指向相同圖示。正式網址的 Chrome 書籤列待發布後驗收。

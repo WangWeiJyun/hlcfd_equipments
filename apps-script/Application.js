@@ -194,7 +194,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId'];
+      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -247,6 +247,8 @@ function createFEMApp_() {
       FEM.ensure(maps.Kits.has(part.kitId) && (part.groupId ? maps.Groups.has(part.groupId) && part.name === '' : part.name !== '' && part.length === '') &&
         FEM.levels.every(level => part['q' + level] <= 10000) &&
         (part.basis === '' ? part.perPeople === '' : Object.prototype.hasOwnProperty.call(FEM.bases, part.basis) && part.perPeople >= 1), '備份系統內容有誤。');
+      FEM.ensure(FEM.scopes.includes(part.scope) && (!part.scope ||
+        (maps.Groups.get(part.groupId)?.baseName && part.length === '' && !part.colorCoded)), '備份系統內容的購買範圍有誤。');
       if (part.name) FEM.label(part.name, '組合名稱');
     }
     for (const option of data.KitOptions) FEM.ensure(maps.KitParts.get(option.partId)?.groupId === '', '備份組合選項關聯有誤。');
@@ -276,7 +278,8 @@ function createFEMApp_() {
     // 只買耗材或只買主件僅限設定主件與耗材名稱的功能群組。
     const scopeOk = entry => FEM.scopes.includes(entry.scope) && (!entry.scope || (entry.groupId && maps.Groups.get(entry.groupId)?.baseName !== ''));
     for (const group of data.Groups) {
-      FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40, '備份功能群組的主件與耗材名稱有誤。');
+      FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40 &&
+        group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份功能群組的主件與耗材名稱有誤。');
     }
     FEM.ensure([...data.Demands, ...data.PlanItems].every(scopeOk), '備份的購買內容有誤。');
     for (const user of data.Users) {

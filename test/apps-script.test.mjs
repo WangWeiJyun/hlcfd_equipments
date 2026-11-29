@@ -178,9 +178,9 @@ test('舊試算表缺少功能群組標籤欄時照常讀取，寫入時自動�
   assert.match(api('dashboard').error, /欄位不符/);
   sheets.get('Units').entries[0] = ['id', 'name', 'active'];
   assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '主繩', measure: '條', active: true, tag: '繩索救援' }).ok, true);
-  assert.equal(groups.properties.gridProperties.columnCount, 10);
-  assert.equal(JSON.stringify(groups.entries[0]), JSON.stringify(['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet']));
-  assert.equal(JSON.stringify(groups.entries.find(row => row[0] === 'group-rope')), JSON.stringify(['group-rope', '主繩', '條', true, '繩索救援', '', '', '', '', '']));
+  assert.equal(groups.properties.gridProperties.columnCount, 11);
+  assert.equal(JSON.stringify(groups.entries[0]), JSON.stringify(['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure']));
+  assert.equal(JSON.stringify(groups.entries.find(row => row[0] === 'group-rope')), JSON.stringify(['group-rope', '主繩', '條', true, '繩索救援', '', '', '', '', '', '']));
   assert.equal(groups.entries.find(row => row[0] === 'group-fan')[4], '');
   assert.equal(api('dashboard').value.groups.find(group => group.id === 'group-rope').tag, '繩索救援');
 });

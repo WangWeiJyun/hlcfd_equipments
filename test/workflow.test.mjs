@@ -1081,3 +1081,34 @@ test('功能群組順序由教官團調整並保留於備份，禁止跨標籤�
   restored('restoreBackup', { content: act('exportBackup').content });
   same(restored('dashboard').groups.map(group => group.id), sorted);
 });
+
+test('系統的主件與耗材各自計量，分項採購可只確認耗材', () => {
+  const { act } = fresh();
+  const group = act('saveCatalog', { table: 'Groups', name: '模擬膠帶組', measure: '台', active: true,
+    baseName: '膠帶台', refillName: '膠帶', refillMeasure: '捲' }, role.INSTRUCTOR);
+  const equipment = act('saveCatalog', { table: 'Equipment', groupId: group.id, name: '模擬膠帶', price: 300,
+    basePrice: 200, refillPrice: 50, active: true }, role.INSTRUCTOR);
+  const kit = act('saveKit', { name: '模擬耗材系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: group.id, scope: 'BASE', q1: 1, q2: 2, q3: 3 },
+    { groupId: group.id, scope: 'REFILL', q1: 8, q2: 12, q3: 16 }
+  ] }, role.INSTRUCTOR);
+  const refill = act('dashboard').kitParts.find(part => part.scope === 'REFILL');
+  assert.throws(() => act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', scope: 'REFILL', q1: 1, q2: 1, q3: 1 }), /沒有設定耗材/);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: group.id, name: group.name, measure: group.measure, active: true, baseName: '', refillName: '' }), /無法取消耗材設定/);
+  act('saveDemand', { year, kitId: kit.id, unitId, quantity: 2, owned: { [refill.id]: 3 } }, role.PROCUREMENT);
+  assert.ok(!act('dashboard').inventory.some(entry => entry.groupId === group.id && entry.current !== null));
+
+  const plan = act('savePlan', { year, name: '模擬只買耗材', budget: 10000 }, role.PROCUREMENT);
+  let current = act('savePlanKits', { planId: plan.id, version: plan.version, kitId: kit.id, partIds: [refill.id],
+    lines: [{ unitId, level: 2, quantity: 1, owned: { [refill.id]: 3 } }] });
+  const pick = { planId: plan.id, equipmentId: equipment.id, unitPrice: 50 };
+  current = act('selectItem', { ...pick, version: current.version, scope: 'REFILL', quantity: 8 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /膠帶」9 捲，目前選品 8 捲/);
+  current = act('selectItem', { ...pick, version: current.version, scope: 'REFILL', quantity: 9 });
+  assert.equal(act('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
+  const restored = memoryEnvironment({ admin: 'newadmin@example.invalid' }).act;
+  restored('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(restored('dashboard').kitParts.find(part => part.id === refill.id).scope, 'REFILL');
+  assert.match(restored('exportPlan', { planId: plan.id }), /只買耗材：膠帶）","捲","9","50","450"/);
+});
