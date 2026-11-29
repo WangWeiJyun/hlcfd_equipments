@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { demoPdf } from './model.mjs';
 import { previewServer } from './preview.mjs';
+import { webPage } from './build-web.mjs';
 
 async function open(server) {
   server.listen(0, '127.0.0.1');
@@ -476,6 +477,63 @@ try {
   await pilotPage.getByRole('button', {name: '寄送驗證碼'}).waitFor();
   assert.equal(await pilotPage.getByLabel('電子信箱').inputValue(), 'instructor@example.invalid');
   assert.equal(await pilotPage.getByRole('button', {name: '器材主清冊'}).count(), 0);
+
+  // 外部網頁入口（GitHub Pages）：網頁不在 Google 網域，呼叫部署網址時不帶 Google 帳號 Cookie。
+  // 桌機 Chrome、iPhone Safari 與 Android Chrome 各跑一次；瀏覽器先放入 Google 帳號 Cookie，確認不會送出。
+  const webUrl = 'https://pages.example.invalid/hlcfd_equipments/';
+  const deployment = 'AKfy' + 'c'.repeat(40);
+  const devices = [
+    ['桌機 Chrome', { viewport: { width: 1366, height: 900 } }],
+    ['iPhone Safari', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' }],
+    ['Android Chrome', { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2.6,
+      userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' }]
+  ];
+  for (const [deviceName, options] of devices) {
+    const webContext = await browser.newContext(options);
+    await webContext.addCookies([{ name: 'SID', value: 'simulated-google-account', domain: '.google.com', path: '/', secure: true }]);
+    const web = await webContext.newPage();
+    web.setDefaultTimeout(8000);
+    web.on('pageerror', error => errors.push(deviceName + '：' + error.message));
+    await web.route(webUrl + '**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: webPage() }));
+    let webSignedIn = false;
+    const cookies = [];
+    await web.route('https://script.google.com/macros/s/' + deployment + '/exec', async route => {
+      const request = route.request();
+      cookies.push(request.headers().cookie || '');
+      const { action, input, token } = JSON.parse(request.postData());
+      let value;
+      if (action === 'loginSend') value = { ok: true, value: { email: input.email } };
+      else if (action === 'loginVerify') { webSignedIn = input.code === '123456'; value = webSignedIn ? { ok: true, value: session } : { ok: false, error: '驗證碼錯誤，請再確認。' }; }
+      else if (!webSignedIn || token !== session) value = { ok: false, login: true, error: '請以名單上的信箱登入。' };
+      else { if (action === 'logout') webSignedIn = false; value = { ok: true, pilot: true, value: dashboard }; }
+      await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(value) });
+    });
+    await web.goto(webUrl);
+    await web.getByRole('heading', { name: '請使用完整連結開啟' }).waitFor();
+    await web.goto(webUrl + '#api=https://evil.example.invalid/steal');
+    await web.getByRole('heading', { name: '請使用完整連結開啟' }).waitFor();
+    await web.goto(webUrl + '#api=https://script.google.com/macros/s/' + deployment + '/exec');
+    await web.getByLabel('電子信箱').fill('instructor@example.invalid');
+    await web.getByRole('button', { name: '寄送驗證碼' }).click();
+    await web.getByLabel('6 位數驗證碼').fill('123456');
+    await web.getByRole('button', { name: '登入', exact: true }).click();
+    const logout = options.isMobile ? web.locator('#account [data-logout]') : web.getByRole('button', { name: '登出系統' });
+    await logout.waitFor();
+    // 網址保留部署 ID，書籤與手機「加入主畫面」都能直接開啟。
+    assert.equal(new URL(web.url()).hash, '#api=' + deployment, deviceName);
+    if (options.isMobile) {
+      const bar = await web.locator('#navigation').boundingBox();
+      assert.ok(bar.y + bar.height <= options.viewport.height, deviceName + ' 導覽列不在畫面內');
+      assert.equal(await web.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, deviceName + ' 出現左右捲動');
+    }
+    await web.goto(webUrl);
+    assert.equal(new URL(web.url()).hash, '#api=' + deployment, deviceName);
+    await logout.click();
+    await web.getByRole('button', { name: '寄送驗證碼' }).waitFor();
+    assert.ok(cookies.length >= 4 && cookies.every(cookie => cookie === ''), deviceName + ' 不應送出 Google Cookie');
+    await webContext.close();
+  }
 
   const forged = await fetch(url + '/api', {
     method: 'POST',

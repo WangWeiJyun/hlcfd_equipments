@@ -16,7 +16,8 @@
     "ci:export-deploy": "node scripts/ci-credentials.mjs export",
     "ci:export-prod": "node scripts/ci-credentials.mjs export --prod",
     "clasp": "node scripts/clasp.mjs",
-    "test:browser": "node scripts/smoke.mjs"
+    "test:browser": "node scripts/smoke.mjs",
+    "build:web": "node scripts/build-web.mjs"
   },
   "devDependencies": {
     "@google/clasp": "3.4.1",

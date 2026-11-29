@@ -102,6 +102,21 @@
 
 **回復**：發現新版有問題時，在正式版 Apps Script「部署 → 管理部署作業」編輯「FEM PROD 正式版」，改回前一個版本即可立即恢復，網址不變；之後再修正程式並合併。資料不會因部署回復而改變。重要異動前，請在「帳號與備份」下載備份 JSON，保存在有存取管控的位置，勿提交到 Git。
 
+## 外部網頁入口（不受 Chrome 登入帳號影響）
+
+Chrome 同時登入機關帳號與個人 Gmail 時，直接開 `script.google.com` 的網址會帶著目前的 Google 帳號，可能出現 Google 錯誤頁；手機瀏覽器同時登入多個 Google 帳號時也一樣。外部網頁入口把同樣的畫面放在 GitHub Pages，呼叫正式版時不帶任何 Google 帳號 Cookie，因此不論電腦或手機（iPhone、Android 的各種瀏覽器）登入哪些 Google 帳號，都能進入器材系統的信箱驗證碼登入畫面，並以名單上的任一信箱登入。原本的正式版網址照常可用。
+
+網頁只含畫面程式，不含部署網址或任何資料；部署網址由連結的 `#api=` 帶入（`#` 後面的部分不會送到 GitHub），瀏覽器也會記住。網址列會一直保留 `#api=部署ID`，所以書籤、分享連結及手機「加入主畫面」的捷徑都能直接開啟（iPhone 主畫面捷徑不共用 Safari 的儲存，需要網址本身帶著部署 ID）。只接受 `https://script.google.com/macros/s/…/exec` 格式的網址，避免登入憑證被送到其他網站。
+
+**一次性設定**（儲存庫擁有者）：
+
+1. 儲存庫 **Settings → Pages → Build and deployment → Source** 選 **GitHub Actions**。私有儲存庫需要 GitHub Pro 或組織的付費方案才能使用 Pages；若沒有這個選項，請告知開發者改用其他靜態網站空間。
+2. **Settings → Secrets and variables → Actions → Variables** 新增 `FEM_PAGES`，值為 `true`。未設定時 `Publish web entry` 工作流程會略過。
+3. 合併到 `main` 後（或在 **Actions → Publish web entry → Run workflow** 手動執行），網頁會發布到 `https://<帳號>.github.io/<儲存庫>/`。
+4. 以 `https://<帳號>.github.io/<儲存庫>/#api=https://script.google.com/macros/s/<部署ID>/exec` 開啟（也可只貼部署 ID），網址列會整理成 `…/#api=<部署ID>`。把這個網址加入書籤，或在手機用「分享 → 加入主畫面」（iPhone Safari）、「⋮ → 加到主畫面」（Android Chrome）建立捷徑；也可把同一個連結傳給名單上的成員。
+
+本機可執行 `npm run build:web` 產生 `dist/web/index.html` 檢查內容。
+
 ## Google Workspace 網域的 DEV 設定
 
 本機與 Codespaces 模擬預覽可以直接啟動。如需驗證 Google 服務，使用有測試權限的 Google Workspace 帳號及模擬資料執行下列步驟：

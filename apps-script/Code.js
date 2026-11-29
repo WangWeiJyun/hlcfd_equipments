@@ -33,6 +33,22 @@ function api(action, input, sessionToken) {
   }
 }
 
+// 外部網頁入口（例如 GitHub Pages）以 fetch 呼叫，不帶 Google 帳號 Cookie，因此 Chrome 同時登入多個 Google 帳號時也能使用。
+// 只在信箱驗證碼登入的部署開放；身分一律以請求內的登入憑證判斷。
+function doPost(e) {
+  let result;
+  if (typeof mailLogin_ === 'undefined') {
+    result = { ok: false, error: '此部署不提供外部網頁登入。' };
+  } else {
+    let body = null;
+    try { body = JSON.parse(e?.postData?.contents || ''); } catch (error) { body = null; }
+    const valid = body && typeof body === 'object' && !Array.isArray(body) && typeof body.action === 'string' &&
+      (body.input === undefined || (body.input && typeof body.input === 'object' && !Array.isArray(body.input)));
+    result = valid ? api(body.action, body.input || {}, typeof body.token === 'string' ? body.token : '') : { ok: false, error: '請求格式有誤。' };
+  }
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+
 function initializeEnvironment() {
   FEM.ensure(typeof mailLogin_ === 'undefined', '請由擁有者在私人專案編輯器初始化。');
   const actor = FEM.email(Session.getActiveUser().getEmail());

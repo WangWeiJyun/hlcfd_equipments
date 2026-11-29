@@ -164,3 +164,22 @@ test('正式版以獨立部署名稱發布，並拒絕綁定 DEV 的專案', t =
   assert.equal(released.description, 'FEM PROD 正式版');
   assert.deepEqual(head, original);
 });
+
+test('外部網頁入口以 POST 呼叫，只在信箱驗證碼登入的部署開放並檢查請求格式', () => {
+  const code = readFileSync(new URL('../apps-script/Code.js', import.meta.url), 'utf8');
+  const ContentService = { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: type => ({ text, type }) }) };
+  const run = (mail, contents) => {
+    const context = { ContentService, console };
+    const doPost = runInNewContext((mail ? 'const mailLogin_ = {};\n' : '') + code + '\napi = (action, input, token) => ({ ok: true, value: [action, input, token] });\ndoPost', context);
+    const output = doPost({ postData: { contents } });
+    assert.equal(output.type, 'json');
+    return JSON.parse(output.text);
+  };
+  assert.match(run(false, JSON.stringify({ action: 'dashboard' })).error, /不提供外部網頁登入/);
+  assert.deepEqual(run(true, JSON.stringify({ action: 'loginSend', input: { email: 'unit@example.invalid' } })).value, ['loginSend', { email: 'unit@example.invalid' }, '']);
+  assert.deepEqual(run(true, JSON.stringify({ action: 'dashboard', token: 'a'.repeat(64) })).value, ['dashboard', {}, 'a'.repeat(64)]);
+  for (const bad of ['', '{', '[]', JSON.stringify({ action: 1 }), JSON.stringify({ action: 'dashboard', input: [] }), JSON.stringify({ action: 'dashboard', input: 'x' })]) {
+    assert.match(run(true, bad).error, /請求格式有誤/);
+  }
+  assert.ok(pilotSource()['Code.js'].includes('function doPost('));
+});
