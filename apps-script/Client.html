@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -2196,7 +2196,7 @@
   }
 
 
-  // 戰力地圖：底圖為花蓮縣各鄉鎮市與省道（MapData.html），依所選系統把各單位的等級畫成不同顏色的圓點。
+  // 戰力地圖：底圖為花蓮縣各鄉鎮市、省道、河流與鐵路（MapData.html），依所選系統把各單位的等級畫成不同顏色的圓點。
   // 單位位置：管理員在地圖上標定的位置優先；未標定時依單位名稱對應消防署開放資料的位置。
   const mapReady = () => typeof FEM_MAP !== 'undefined';
   const mapName = name => String(name || '').replace(/\s/g, '').replace(/^花蓮縣(政府)?消防局/, '').replace(/救災救護大隊$/, '大隊');
@@ -2247,6 +2247,10 @@
       '<circle cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + radius.toFixed(2) + '" style="--brigade:' + entry.section.color + '"></circle>' +
       (state.mapLabels ? '<text x="' + (entry.x + radius * 1.35).toFixed(1) + '" y="' + (entry.y + font * .35).toFixed(1) + '" font-size="' + font.toFixed(2) + '">' + text(entry.unit.name) + '</text>' : '') + '</g>').join('');
   }
+  const mapLayerNames = { river: '河流', rail: '鐵路' };
+  const mapLayer = type => '<g class="map-overlay" data-map-overlay="' + type + '"' +
+    (state.mapLayers[type] ? '' : ' hidden') + ' aria-hidden="true">' +
+    FEM_MAP.overlays[type].map(entry => '<path d="' + entry.d + '"></path>').join('') + '</g>';
   function map() {
     if (!mapReady()) return panel('戰力地圖', '<p class="empty">地圖資料尚未載入，請重新整理網頁。</p>');
     const data = state.data;
@@ -2263,13 +2267,19 @@
     const controls = '<div class="map-controls">' + select('mapKit', '系統', [['', '只顯示位置'], ...kits.map(kit => [kit.id, kit.name])], state.mapKit) +
       select('mapBasis', '依據', [['rec', '建議等級'], ['demand', '年度申請等級']], state.mapBasis) +
       (state.mapBasis === 'demand' ? select('mapYear', '年度', years.map(year => [String(year), String(year)]), String(state.mapYear)) : '') +
-      '<label class="inline"><input type="checkbox" name="mapLabels"' + (state.mapLabels ? ' checked' : '') + '>顯示單位名稱</label></div>';
+      '<label class="inline"><input type="checkbox" name="mapLabels"' + (state.mapLabels ? ' checked' : '') + '>顯示單位名稱</label>' +
+      '<fieldset class="map-layers"><legend>底圖圖層</legend>' +
+      Object.entries(mapLayerNames).map(([type, name]) => '<label class="inline"><input type="checkbox" data-map-layer="' + type + '"' +
+        (state.mapLayers[type] ? ' checked' : '') + '><span class="map-line-sample" data-line-type="' + type + '" aria-hidden="true"></span>' + name + '</label>').join('') +
+      '</fieldset></div>';
     const legend = state.mapKit ? '<div class="map-legend">' + [1, 2, 3, 0].map(level => '<span class="legend-item"' + (level && levelDesc(state.mapKit, level) ? ' title="' + text(levelDesc(state.mapKit, level)) + '"' : '') + '><span class="map-dot" data-level="' + level + '"></span>' +
       (level ? levelNames[level] : '未配發') + ' <b>' + amt(counts[level]) + '</b></span>').join('') + '</div>' : '<div class="map-legend"><span class="legend-item"><span class="map-dot" data-level="none"></span>消防單位位置</span></div>';
     const svg = '<svg id="fire-map" viewBox="' + [view.x, view.y, view.w, view.h].map(value => value.toFixed(1)).join(' ') + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="花蓮縣消防單位戰力地圖">' +
       '<rect class="map-sea" x="-2000" y="-2000" width="5000" height="5000"></rect>' +
       '<g class="map-towns">' + FEM_MAP.towns.map(town => '<path d="' + town.d + '"></path>').join('') + '</g>' +
+      mapLayer('river') +
       '<g class="map-roads">' + FEM_MAP.roads.map(road => '<path class="' + (road.major ? 'major' : 'minor') + '" d="' + road.d + '"></path>').join('') + '</g>' +
+      mapLayer('rail') +
       '<g class="map-town-labels" font-size="' + townFont(zoom) + '">' + FEM_MAP.towns.map(town => '<text x="' + town.x + '" y="' + town.y + '">' + text(town.name) + '</text>').join('') + '</g>' +
       '<g class="map-road-labels" font-size="' + (10 * zoom).toFixed(2) + '">' + FEM_MAP.roads.filter(road => road.major).map(road => '<text x="' + road.x + '" y="' + road.y + '">' + text(road.ref) + '</text>').join('') + '</g>' +
       '<g id="map-markers">' + mapMarkers(view) + '</g></svg>';
@@ -2289,7 +2299,7 @@
       (focus.level === null ? '' : '<span>' + levelPill(focus.level) + ' ' + text(focus.level ? levelNames[focus.level] : '未配發') + '</span>') +
       '<small>' + text(focus.place?.source === 'set' ? '位置：管理員標定' : focus.place ? '位置：消防署開放資料' : '尚未標定位置') + (Number.isInteger(focus.unit.staffActual) ? '・實際 ' + amt(focus.unit.staffActual) + ' 人' : '') + '</small></div>' : '';
     return '<div class="map-layout"><section class="panel map-panel">' + controls + legend + placing + '<div class="map-frame' + (state.mapPlace ? ' placing' : '') + '">' + svg + zoomBar + '</div>' + info +
-      '<p class="map-credit">底圖：內政部鄉鎮市區界線、交通部國省道圖資；單位預設位置：內政部消防署消防單位位置（政府資料開放授權）。</p></section>' +
+      '<p class="map-credit">底圖：內政部鄉鎮市區界線、交通部國省道圖資；單位預設位置：內政部消防署消防單位位置（政府資料開放授權）。河流與鐵路：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors（ODbL）</a>。</p></section>' +
       '<section class="panel map-side"><h2>各單位等級</h2>' + list + (unplaced.length ? help('未標定位置的單位不會出現在地圖上' + (isAdmin() ? '，可按「標定位置」後在地圖上點選。' : '，請洽管理員標定。')) : '') + '</section></div>';
   }
   function bindMap() {
@@ -2393,6 +2403,12 @@
     const panel = svg.closest('.map-layout');
     panel.addEventListener('change', event => {
       const field = event.target;
+      const layer = field.dataset.mapLayer;
+      if (Object.prototype.hasOwnProperty.call(mapLayerNames, layer)) {
+        state.mapLayers[layer] = field.checked;
+        svg.querySelector('[data-map-overlay="' + layer + '"]').toggleAttribute('hidden', !field.checked);
+        return;
+      }
       if (field.name === 'mapKit') state.mapKit = field.value;
       else if (field.name === 'mapBasis') state.mapBasis = field.value;
       else if (field.name === 'mapYear') state.mapYear = Number(field.value);

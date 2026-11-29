@@ -101,6 +101,10 @@
 
 與 PR #23 合併後的 `main` 整合重測：`npm ci`、`npm run check`、自動測試與 Chromium 桌機及 390px 手機流程皆通過。
 
+## 2026-11-29 戰力地圖河流與鐵路
+
+`npm ci`、`npm run check`、`npm test`（50 項）與 `npm run test:browser` 均通過。驗證兩種底圖預設可見、可獨立切換、切換保留縮放位置與單位標記，並通過 390px 手機版面檢查。Google DEV 實機待驗。
+
 ## 2026-11-29 個人裝備大隊分區與組合、建議配發大清冊、戰力地圖
 
 以模擬資料執行 `npm ci`、`npm run check`、45 項自動測試與 Chromium 桌機及 390px 手機流程，全部通過。
