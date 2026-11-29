@@ -302,6 +302,28 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .spec-input { display: flex; align-items: center; gap: .3rem; }
 .spec-input input { width: 90px; min-height: 32px; padding: .2rem .4rem; }
 .level-detail { margin-top: .25rem; }
+/* 編輯模式：列預設收合，只顯示名稱、摘要與數量；展開後才出現完整欄位。 */
+.row-toggle { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .4rem; max-width: calc(100% - 40px); padding: .15rem .2rem; border: 0; border-radius: 6px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; vertical-align: middle; }
+.row-toggle:hover { background: color-mix(in srgb, var(--module) 8%, #fff); }
+.row-title { flex: 1 1 0; min-width: 0; }
+.row-caret { flex: none; }
+.row-caret::before { content: '▾'; display: inline-block; color: var(--module); font-size: .8rem; }
+.row-toggle[aria-expanded="false"] .row-caret::before { transform: rotate(-90deg); }
+.row-summary { flex-basis: 100%; padding-left: 1rem; color: var(--muted); font-size: .76rem; font-weight: 400; }
+.grid-table tr.collapsed .row-body, .grid-table tr.collapsed .level-input, .grid-table tr.collapsed .row-spec { display: none; }
+.grid-table tr.editable:not(.collapsed) .level-value { display: none; }
+.grid-table tr.editable.collapsed td[data-level] { cursor: pointer; }
+.grid-table tr.editable.collapsed td[data-level]:hover .level-value { text-decoration: underline dotted; }
+.grid-table tr.option-row.collapsed .buttons, .grid-table tr.add-option-row.collapsed { display: none; }
+.grid-table tr.editable:not(.collapsed) th { background: color-mix(in srgb, var(--module) 5%, #fff); }
+.grid-table .row-body { margin-top: .35rem; }
+.row-all { display: inline-flex; gap: .3rem; margin-left: auto; }
+/* 等級定義：標題下方一列，說明各級代表的能力。 */
+.grid-table tr.level-def th, .grid-table tr.level-def td { font-size: .82rem; font-weight: 400; white-space: pre-wrap; vertical-align: top; text-align: left; color: #314644; border-bottom: 2px solid var(--border); }
+.grid-table tr.level-def th { font-weight: 650; color: var(--ink); }
+.grid-table tr.level-def th small { display: block; color: var(--muted); font-weight: 400; }
+.grid-table tr.level-def textarea { width: 100%; min-width: 150px; font-size: .85rem; resize: vertical; }
+.level-note { margin: 0; padding: .45rem .7rem; border-left: 4px solid var(--module); border-radius: 6px; background: color-mix(in srgb, var(--module) 6%, #fff); font-size: .88rem; white-space: pre-wrap; }
 /* 檢視模式：精簡列表，名稱與單位同一行，數字靠右對齊，列高壓低。 */
 .grid-table .part-name { font-weight: 600; }
 .grid-table .measure { margin-left: .35rem; color: var(--muted); font-size: .78rem; font-weight: 400; }
@@ -551,6 +573,10 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
   .grid-table.grid-view th[scope="row"] { min-width: 0; }
   .grid-table .set-detail { min-width: 0; font-size: .74rem; }
   .set-list .part-row { grid-template-columns: minmax(0, 1fr) 48px auto; }
+  .grid-table tr.editable th[scope="row"] { width: 44vw; max-width: 180px; }
+  .grid-table tr.editable .row-handle { width: 24px; height: 24px; margin: 0 .15rem 0 0; font-size: .8rem; }
+  .row-toggle { max-width: calc(100% - 28px); padding: .1rem; }
+  .row-summary { padding-left: 0; }
   .board, #group-board { grid-template-columns: minmax(0, 1fr); }
   .row-editor { padding: .75rem; }
   .edit-actions { position: sticky; bottom: calc(4.4rem + env(safe-area-inset-bottom)); background: inherit; padding-top: .4rem; }

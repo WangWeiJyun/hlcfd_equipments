@@ -4,7 +4,7 @@ const FEM = (() => {
     Users: ['email', 'role', 'unitId', 'active'],
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
-    Kits: ['id', 'name', 'active', 'tag', 'note'],
+    Kits: ['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
     KitOptionItems: ['optionId', 'groupId', 'quantity'],
@@ -20,7 +20,7 @@ const FEM = (() => {
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
-    Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
+    Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
@@ -323,11 +323,18 @@ const FEM = (() => {
   function saveKit(data, context, input) {
     const old = input.id ? row(data.Kits, input.id, '系統') : null;
     const entry = { id: old ? old.id : context.id(), name: label(input.name, '系統名稱'), active: active(input.active),
-      tag: tagValue(input.tags ?? input.tag), note: noteOf(input, old) };
+      tag: tagValue(input.tags ?? input.tag), note: noteOf(input, old), ...levelDescriptions(input.descriptions, old) };
     ensure(!data.Kits.some(item => item.id !== entry.id && item.name === entry.name), '已有相同名稱的系統。');
     update(data.Kits, entry);
     audit(data, context, 'SAVE_KIT', entry.id);
     return entry;
+  }
+
+  // 各級定義（例如第一級：可執行一般高處救援），每級選填、最多 500 字；未送出時保留原說明。
+  function levelDescriptions(list, old) {
+    ensure(list === undefined || (Array.isArray(list) && list.length === 3), '等級說明格式有誤。');
+    return Object.fromEntries(levels.map((level, index) => ['desc' + level,
+      list === undefined ? old?.['desc' + level] ?? '' : optionalText(list[index], '第' + level + '級說明', 500)]));
   }
 
   function placeKitPart(data, context, input, kitId) {
@@ -379,6 +386,7 @@ const FEM = (() => {
   function saveKitLayout(data, context, input) {
     const kit = row(data.Kits, input.kitId, '系統');
     ensure(Array.isArray(input.parts) && input.parts.length <= 100, '系統內容最多 100 項。');
+    if (input.descriptions !== undefined) Object.assign(kit, levelDescriptions(input.descriptions, kit));
     const entries = input.parts.map(part => placeKitPart(data, context, part, kit.id));
     const listed = new Set(entries.map(entry => entry.id));
     ensure(listed.size === entries.length, '同一列內容不可重複送出。');

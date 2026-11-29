@@ -198,7 +198,7 @@ test('舊試算表缺少系統相關工作表與欄位時照常讀取，第一�
   assert.equal(board.recommendations.every(entry => entry.kitId === ''), true);
   const kit = api('saveKit', { name: '模擬繩索救援系統', active: true });
   assert.equal(kit.ok, true);
-  assert.equal(JSON.stringify(sheets.get('Kits').entries[0]), JSON.stringify(['id', 'name', 'active', 'tag', 'note']));
+  assert.equal(JSON.stringify(sheets.get('Kits').entries[0]), JSON.stringify(['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3']));
   assert.equal(sheets.get('Kits').entries[1][1], '模擬繩索救援系統');
   assert.equal(sheets.has('KitParts'), false);
   assert.equal(api('saveKitPart', { kitId: kit.value.id, groupId: 'group-rope', q1: 2, q2: 2, q3: 4 }).ok, true);
