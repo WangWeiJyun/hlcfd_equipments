@@ -210,7 +210,7 @@ function createFEMApp_() {
           if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
           if ((optional.includes(column) || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
-          else if ((numeric.includes(column) && !(['KitParts', 'Stocks'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
+          else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
           else if (column === 'active' || column === 'colorCoded' || column === 'unitAddon') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
           else FEM.label(value, column, 600);
         }

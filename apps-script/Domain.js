@@ -15,7 +15,7 @@ const FEM = (() => {
     Plans: ['id', 'year', 'name', 'budget', 'status', 'version', 'updatedAt'],
     PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare'],
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind', 'stockKey'],
+    Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind', 'stockKey', 'size', 'color'],
     // 各單位器材的最新數量：以「單位＋功能群組＋每條長度」為鍵（長度空白時以計量單位計，有長度時以條數計）。
     Stocks: ['unitId', 'groupId', 'length', 'quantity', 'updatedAt', 'updatedBy', 'source', 'size', 'color'],
     // 調查：限定品項範圍（系統、功能群組），要求指定單位回報現有數量。
@@ -26,7 +26,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey'] };
+    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey', 'size', 'color'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -967,9 +967,9 @@ const FEM = (() => {
     if (entry.stockKey && entry.unitId) {
       const item = data.PlanItems.find(planItem => planItem.id === entry.planItemId);
       const length = entry.stockKey === 'M' ? '' : Number(entry.stockKey);
-      const stock = item && data.Stocks.find(row => row.unitId === entry.unitId && row.groupId === item.groupId && (row.length || '') === length && !row.size && !row.color);
+      const stock = item && data.Stocks.find(row => sameStock(row, entry.unitId, item.groupId, length, entry.size || '', entry.color || ''));
       if (stock && !(stock.source !== 'ALLOCATION' && stock.updatedAt >= entry.createdAt)) {
-        setStock(data, context, entry.unitId, item.groupId, length, Math.max(0, stock.quantity - (length ? entry.quantity / length : entry.quantity)), 'ALLOCATION');
+        setStock(data, context, entry.unitId, item.groupId, length, Math.max(0, stock.quantity - (length ? entry.quantity / length : entry.quantity)), 'ALLOCATION', entry.size || '', entry.color || '');
       }
     }
     audit(data, context, 'DELETE_ALLOCATION', entry.id);
@@ -987,10 +987,17 @@ const FEM = (() => {
     const unit = kind === 'STORE' ? null : row(data.Units, input.unitId, '配發單位');
     const quantity = integer(input.quantity, '配發數量', 1, 100000);
     const issueDate = date(input.date);
+    // 配發可記尺寸與顏色，規格只限該功能群組在系統分級設定的尺寸與型號顏色清單。
+    const group = row(data.Groups, item.groupId, '功能群組');
+    const specs = groupSpecs(data, group);
+    const size = item.scope ? '' : optionalText(input.size, '尺寸', 40);
+    const color = item.scope ? '' : optionalText(input.color, '顏色', 40);
+    ensure(!size || specs.sizes.includes(size), '「' + group.name + '」沒有「' + size + '」這個尺寸。');
+    ensure(!color || specs.colors.includes(color), '「' + group.name + '」沒有「' + color + '」這個顏色。');
     const previous = data.Allocations.find(entry => entry.id === id);
     if (previous) {
       ensure(previous.planItemId === item.id && previous.unitId === (unit ? unit.id : '') && previous.quantity === quantity && previous.date === issueDate &&
-        (previous.kind || '') === kind && previous.createdBy === context.user.email, '配發交易已存在，內容須一致。');
+        (previous.kind || '') === kind && (previous.size || '') === size && (previous.color || '') === color && previous.createdBy === context.user.email, '配發交易已存在，內容須一致。');
       return previous;
     }
     ensure(plan.status === 'CONFIRMED' && (!unit || unit.active), '採購案須已確認且配發單位須啟用。');
@@ -1000,12 +1007,12 @@ const FEM = (() => {
     else if (kind === 'TRANSFER') ensure(totals.transfer + quantity <= totals.store, '調撥數量超過局倉庫現有的備品。');
     else ensure(totals.spare + quantity <= spare, '備品數量超過這項選品的備品數。');
     const entry = { id, planItemId: item.id, unitId: unit ? unit.id : '', quantity, date: issueDate, unitName: unit ? unit.name : storeName,
-      createdAt: context.now, createdBy: context.user.email, kind, stockKey: '' };
+      createdAt: context.now, createdBy: context.user.email, kind, stockKey: '', size, color };
     // 配發到單位時同步增加該單位的最新數量；系統標準中該器材只有一種每條長度且可整除時改以條數計。
     if (unit && !item.scope) {
       const length = allocationLength(data, unit.id, item.groupId, quantity);
-      const current = data.Stocks.find(stock => stock.unitId === unit.id && stock.groupId === item.groupId && (stock.length || '') === length && !stock.size && !stock.color);
-      setStock(data, context, unit.id, item.groupId, length, (current ? current.quantity : 0) + (length ? quantity / length : quantity), 'ALLOCATION');
+      const current = data.Stocks.find(stock => sameStock(stock, unit.id, item.groupId, length, size, color));
+      setStock(data, context, unit.id, item.groupId, length, (current ? current.quantity : 0) + (length ? quantity / length : quantity), 'ALLOCATION', size, color);
       entry.stockKey = length ? String(length) : 'M';
     }
     data.Allocations.push(entry);

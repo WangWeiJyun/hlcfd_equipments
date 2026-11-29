@@ -500,6 +500,18 @@ try {
   const spareTrail = page.locator('section.panel', { has: page.getByRole('heading', { name: '備品去向' }) }).getByRole('row').filter({ hasText: 'R-200' });
   assert.equal(await spareTrail.locator('td').nth(3).textContent(), '局倉庫現存1');
   assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
+  // 領取清冊：每個單位一頁，列出應領、已配發、實領與簽收欄，可下載後列印。
+  await page.getByRole('button', { name: '領取清冊', exact: true }).click();
+  const receipt = page.locator('.receipt-panel');
+  await receipt.locator('.receipt-unit', { hasText: '模擬東區分隊' }).locator('summary').click();
+  assert.match(await receipt.locator('.receipt-unit', { hasText: '模擬東區分隊' }).innerText(), /模擬乙牌 R-200（救援繩）\t—\t—\t1$/);
+  const receiptFile = page.waitForEvent('download');
+  await receipt.getByRole('button', { name: '下載（HTML）' }).click();
+  const receiptDownload = await receiptFile;
+  assert.match(receiptDownload.suggestedFilename(), /領取清冊\.html$/);
+  const receiptHtml = await (await import('node:fs/promises')).readFile(await receiptDownload.path(), 'utf8');
+  assert.match(receiptHtml, /領取單位：<b>模擬東區分隊<\/b>[\s\S]*實領數量[\s\S]*簽收[\s\S]*領取人（簽章）/);
+  await receipt.getByRole('button', { name: '關閉' }).click();
   await nav('配發紀錄');
   await page.locator('section.panel', { has: page.getByRole('heading', { name: '局倉庫備品庫存' }) }).getByText('1 公尺').waitFor();
   await page.getByRole('cell', { name: '局倉庫' }).first().waitFor();

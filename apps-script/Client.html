@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', receiptPlan: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -1783,10 +1783,11 @@
   }
 
   // 依長度分條的器材，列出每種長度的條數與各顏色代號的條數，供廠商裁切與分隊核對。
-  function planPieces(planId) {
+  const planPieces = planId => piecesOfLines(planLines(planId));
+  function piecesOfLines(planLinesList) {
     const pieces = {};
     // 同一單位跨系統共用：每種長度取條數最多的系統計入，同一系統的多列相加。
-    for (const kits of byUnitKit(planLines(planId)).values()) {
+    for (const kits of byUnitKit(planLinesList).values()) {
       const best = {};
       for (const lines of kits.values()) {
         const kitPieces = linePieces(lines);
@@ -1804,9 +1805,10 @@
     return pieces;
   }
   // 依尺寸分列的器材：需要量依尺寸列出（同單位跨系統取最大值、不同單位相加），供採購與配發核對。
-  function planSizes(planId) {
+  const planSizes = planId => sizesOfLines(planLines(planId));
+  function sizesOfLines(planLinesList) {
     const sizes = {};
-    for (const kits of byUnitKit(planLines(planId)).values()) {
+    for (const kits of byUnitKit(planLinesList).values()) {
       const best = {};
       for (const lines of kits.values()) {
         const sum = {};
@@ -2095,6 +2097,67 @@
   }
 
   const refillDemand = plan => state.data.demandSummary.filter(entry => entry.year === plan.year && entry.scope === 'REFILL' && entry.quantity > 0);
+  // 領取清冊：依採購案列出每個單位應領取的器材、規格明細（長度、尺寸、顏色）、已配發數量與簽收欄，每個單位一頁，可列印或下載。
+  function receiptUnits(plan) {
+    const items = state.data.items.filter(item => item.planId === plan.id);
+    const itemIds = new Set(items.map(item => item.id));
+    const lines = planLines(plan.id);
+    const issued = state.data.history.filter(entry => itemIds.has(entry.planItemId) && entry.unitId);
+    const ids = new Set([...lines.map(line => line.unitId).filter(Boolean), ...issued.map(entry => entry.unitId)]);
+    const order = unitTree(directoryUnits()).map(({ unit }) => unit.id);
+    return [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(unitId => {
+      const unitLines = lines.filter(line => line.unitId === unitId);
+      const needs = needsOfLines(unitLines);
+      const pieces = piecesOfLines(unitLines);
+      const sizes = sizesOfLines(unitLines);
+      const unitIssued = issued.filter(entry => entry.unitId === unitId);
+      const rows = [];
+      const keys = new Set([...Object.keys(needs).filter(key => needs[key] > 0),
+        ...unitIssued.map(entry => { const item = items.find(row => row.id === entry.planItemId); return item.scope ? item.groupId + '|' + item.scope : item.groupId; })]);
+      for (const key of keys) {
+        const [groupId, scope = ''] = key.split('|');
+        const item = items.find(row => row.groupId === groupId && (row.scope || '') === scope);
+        const palette = tagList(state.data.equipment.find(entry => entry.id === item?.equipmentId)?.colors);
+        const colorName = index => palette[index] || '第 ' + (Number(index) + 1) + ' 色';
+        const measure = item?.measure || purchaseMeasure(groupId, scope);
+        const spec = [
+          ...Object.entries((!scope && pieces[groupId]) || {}).map(([length, slot]) => amt(length) + ' ' + measure + ' × ' + amt(slot.count) + ' 條' +
+            (Object.keys(slot.codes).length ? '（' + Object.entries(slot.codes).map(([index, count]) => colorName(index) + ' ' + amt(count)).join('、') + '）' : '')),
+          ...(!scope && sizes[groupId] ? ['尺寸 ' + Object.entries(sizes[groupId]).map(([size, count]) => size + ' ' + amt(count)).join('、')] : [])].join('；');
+        const given = unitIssued.filter(entry => entry.planItemId === item?.id);
+        const issuedSpec = given.filter(specText).map(entry => specText(entry) + ' ' + amt(entry.quantity)).join('、');
+        rows.push({ name: item ? item.itemLabel : purchaseName(groupId, scope), need: needs[key] || 0, measure, spec,
+          issued: given.reduce((sum, entry) => sum + entry.quantity, 0), issuedSpec });
+      }
+      return { unitId, rows };
+    }).filter(entry => entry.rows.length);
+  }
+  function receiptDocument(plan) {
+    const units = receiptUnits(plan);
+    const printed = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+    const body = units.map(({ unitId, rows }) => '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材領取清冊') + '</h1>' +
+      '<p class="meta"><span>領取單位：<b>' + text(unitName(unitId)) + '</b></span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
+      '<table><thead><tr><th>項次</th><th>器材（品牌型號）</th><th>規格明細</th><th>應領數量</th><th>已配發</th><th>實領數量</th><th>簽收</th></tr></thead><tbody>' +
+      rows.map((row, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(row.name) + '</td><td>' + text(row.spec || '—') + '</td><td class="n">' +
+        (row.need ? amt(row.need) + ' ' + text(row.measure) : '—') + '</td><td class="n">' + amt(row.issued) + (row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') + '</td><td></td><td></td></tr>').join('') +
+      '</tbody></table><div class="sign"><span>領取人（簽章）：</span><span>單位主管（簽章）：</span><span>發放人（簽章）：</span><span>領取日期：　　年　　月　　日</span></div></section>').join('');
+    return '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><title>' + text(plan.name + ' 領取清冊') + '</title><style>' +
+      'body{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#111;margin:0;padding:16px}.sheet{page-break-after:always;margin-bottom:32px}.sheet:last-child{page-break-after:auto}' +
+      'h1{font-size:18px;margin:0 0 6px}.meta{display:flex;flex-wrap:wrap;gap:4px 24px;font-size:13px;margin:0 0 10px}table{width:100%;border-collapse:collapse;font-size:13px}' +
+      'th,td{border:1px solid #333;padding:6px 6px;vertical-align:top;text-align:left}th{background:#eee}td.c{text-align:center;width:36px}td.n{white-space:nowrap}td:nth-child(6),td:nth-child(7){width:80px}' +
+      'small{display:block;color:#555;font-size:11px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:28px 24px;margin-top:28px;font-size:14px}.sign span{border-bottom:1px solid #333;padding-bottom:22px}' +
+      '@page{size:A4;margin:14mm}@media print{body{padding:0}}</style></head><body>' +
+      (body || '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>') + '</body></html>';
+  }
+  function receiptPreview(plan) {
+    const units = receiptUnits(plan);
+    if (!units.length) return '<p class="empty">這個採購案目前沒有指定單位的需要量或配發紀錄。</p>';
+    return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + amt(rows.length) + ' 項，' +
+      amt(rows.filter(row => row.issued >= row.need && row.need).length) + ' 項已配發足量</span></summary>' +
+      table(['器材', '規格明細', '應領數量', '已配發'], rows.map(row => [text(row.name), text(row.spec || '—'), row.need ? amt(row.need) + ' ' + text(row.measure) : '—',
+        amt(row.issued) + (row.issuedSpec ? '<small class="item-spec">' + text(row.issuedSpec) + '</small>' : '')])) + '</details>').join('');
+  }
+
   function procurement() {
     const data = state.data;
     const plan = selectedPlan();
@@ -2189,7 +2252,7 @@
         select('planItemId', '器材', available.map(item => [item.id, item.itemLabel + '（可配發：' + leftText(item) + '）']), '', '選擇器材') +
         '<label>用途<select name="kind">' + Object.entries(kindNames).map(([value, name]) => option(value === 'SPARE' ? '備品發到分隊' : value === 'TRANSFER' ? '局倉庫備品調撥到分隊' : name, value, '')).join('') + '</select></label>' +
         '<div id="allocate-unit">' + select('unitId', '配發單位', unitOptions(), '', '選擇消防單位') + '</div>' +
-        whole('quantity', '配發數量', 1, 1, 100000) + input('date', '配發日期', today, 'date', 'required')) +
+        whole('quantity', '配發數量', 1, 1, 100000) + input('date', '配發日期', today, 'date', 'required') + '<div id="allocate-spec" class="fields"></div>') +
         help('多買的備品請選「備品」：可直接發到分隊，或存入局倉庫，之後再從局倉庫調撥到分隊。') + '<div>' + btn('登錄配發', 'primary') + '</div>')) : '';
       // 備品去向：每項有備品的選品，列出發到哪些分隊、局倉庫現存與尚未分配的數量。
       const spareItems = plan.status === 'CONFIRMED' ? items.filter(item => item.spare) : [];
@@ -2202,10 +2265,13 @@
       });
       const sparePanel = spareRows.length ? panel('備品去向', table(['器材', '備品數', '已發分隊', '局倉庫現存', '尚未分配'], spareRows)) : '';
       detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
-        action('匯出 CSV', 'exportPlan', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
+        action('匯出 CSV', 'exportPlan', plan.id) + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
-        '</section>' + setPanel + refillPanel + selector + allocation + sparePanel;
+        '</section>' + setPanel + refillPanel + selector + allocation + sparePanel +
+        (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('列印', 'printReceipt', plan.id, 'small primary') +
+          action('下載（HTML）', 'downloadReceipt', plan.id) + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
+          help('每個單位一頁，列出應領數量（依採購案中該單位的系統、套數與已有數量計算）、規格明細、已配發數量，以及實領數量、簽收與簽章欄。') + receiptPreview(plan) + '</section>' : '');
     }
     return stack(panel('採購案', stack(planForm)) + detail + (isStaff() || state.data.user.role === 'VIEWER' ? shortagePanel(editable) : ''));
   }
@@ -2232,9 +2298,18 @@
     return stack(grid(control + listing) + cleanup);
   }
 
+  // 配發規格：尺寸取系統分級中該功能群組的尺寸，顏色取配發型號的顏色清單（沒有時取群組各型號的顏色）。
+  function specOptions(groupId, equipmentId) {
+    const variants = groupVariants(groupId);
+    const sizes = variants.includes('SIZE') ? [...new Set(state.data.kitParts.filter(part => part.groupId === groupId && !part.scope && part.size).map(part => part.size))] : [];
+    const own = tagList(state.data.equipment.find(item => item.id === equipmentId)?.colors);
+    const all = [...new Set(state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId)).flatMap(item => tagList(item.colors)))];
+    return { sizes, colors: variants.includes('COLOR') ? (own.length ? own : all) : [] };
+  }
+  const specText = entry => [entry.size, entry.color].filter(Boolean).join('・');
   function historyTable(rows, editable = false) {
     return table(['配發日期', '消防單位', '採購案', '器材', '數量', '用途', ...(editable ? ['操作'] : [])], rows.map(entry =>
-      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure), kindTag(entry.kind),
+      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure) + (specText(entry) ? '<small class="item-spec">' + text(specText(entry)) + '</small>' : ''), kindTag(entry.kind),
         ...(editable ? [remove('deleteAllocation', entry.id)] : [])]), '尚無配發紀錄。');
   }
 
@@ -3073,9 +3148,18 @@
       $('#allocate-unit').hidden = store;
       $('#allocate-unit select').required = !store;
     });
+    // 選擇器材後，依功能群組的分類顯示尺寸與顏色（只限教官團開出的規格）。
+    const allocateItem = $('#allocate-form [name="planItemId"]');
+    allocateItem?.addEventListener('change', () => {
+      const item = state.data.items.find(entry => entry.id === allocateItem.value);
+      const specs = item && !item.scope ? specOptions(item.groupId, item.equipmentId) : { sizes: [], colors: [] };
+      $('#allocate-spec').innerHTML = (specs.sizes.length ? '<label>尺寸<select name="size">' + option('不分尺寸', '', '') + specs.sizes.map(size => option(size, size, '')).join('') + '</select></label>' : '') +
+        (specs.colors.length ? '<label>顏色<select name="color">' + option('不分顏色', '', '') + specs.colors.map(color => option(color, color, '')).join('') + '</select></label>' : '');
+    });
     bind('allocate-form', (f, element) => {
       const kind = f.get('kind') || '';
-      const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date') };
+      const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date'),
+        size: f.get('size') || '', color: f.get('color') || '' };
       return save('allocate', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '配發已登錄。');
     });
     bind('quote-form', async (f, element) => {
@@ -3206,6 +3290,29 @@
     importKit: id => {
       const plan = selectedPlan();
       return save('importPlanKits', { planId: plan.id, version: plan.version, kitId: id }, '已依需求帶入各單位的系統。');
+    },
+    openReceipt: id => { state.receiptPlan = id; render(); $('.receipt-panel')?.scrollIntoView({ block: 'start' }); },
+    closeReceipt: () => { state.receiptPlan = ''; render(); },
+    // 列印：開新視窗列印；瀏覽器擋下彈出視窗時改為下載，開啟後再列印。
+    printReceipt: id => {
+      const plan = state.data.plans.find(entry => entry.id === id);
+      const html = receiptDocument(plan);
+      const view = window.open('', '_blank');
+      if (!view) {
+        download(plan.name + '－領取清冊.html', html, 'text/html;charset=utf-8');
+        notify('瀏覽器擋下列印視窗，已改為下載領取清冊，開啟後即可列印。');
+        return;
+      }
+      view.document.open();
+      view.document.write(html);
+      view.document.close();
+      view.focus();
+      setTimeout(() => view.print(), 300);
+    },
+    downloadReceipt: id => {
+      const plan = state.data.plans.find(entry => entry.id === id);
+      download(plan.name + '－領取清冊.html', receiptDocument(plan), 'text/html;charset=utf-8');
+      notify('領取清冊已下載，開啟後可直接列印。');
     },
     fillShortage: key => {
       const [groupId, rawLength, rawSize = ''] = key.split('|');

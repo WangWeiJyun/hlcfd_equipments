@@ -1207,3 +1207,34 @@ test('調查依功能群組的分類分規格回報，規格只限教官團開�
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.equal(target.act('dashboard').stocks.filter(entry => entry.groupId === vest.id && entry.color === '橘').length, 2);
 });
+
+test('配發可依尺寸與顏色記錄，規格只限教官團開出的規格，並同步該規格的最新數量', () => {
+  const { act } = fresh();
+  const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
+  const model = act('saveCatalog', { table: 'Equipment', groupIds: [vest.id], name: '模擬背心款', brand: '模擬牌', model: 'V-2', price: 3000, active: true, colors: ['黑', '橘'] }, role.INSTRUCTOR);
+  const kit = act('saveKit', { name: '模擬背心系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: vest.id, size: 'M', q1: 2, q2: 2, q3: 2 }, { groupId: vest.id, size: 'L', q1: 1, q2: 1, q3: 1 }] }, role.INSTRUCTOR);
+  let plan = act('savePlan', { year, name: '模擬背心採購', budget: 100000 }, role.PROCUREMENT);
+  plan = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 1, quantity: 1, unitId, choices: {} });
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: model.id, quantity: 3, unitPrice: 3000 });
+  plan = act('confirmPlan', { planId: plan.id, version: plan.version });
+  const item = act('dashboard').items.find(entry => entry.planId === plan.id);
+  const base = { planItemId: item.id, unitId, date };
+  assert.throws(() => act('allocate', { ...base, operationId: 'spec-alloc-bad01', quantity: 1, size: 'XL', color: '黑' }), /沒有「XL」這個尺寸/);
+  assert.throws(() => act('allocate', { ...base, operationId: 'spec-alloc-bad02', quantity: 1, size: 'M', color: '紅' }), /沒有「紅」這個顏色/);
+  const issued = act('allocate', { ...base, operationId: 'spec-alloc-0001', quantity: 2, size: 'M', color: '黑' });
+  same([issued.size, issued.color], ['M', '黑']);
+  act('allocate', { ...base, operationId: 'spec-alloc-0002', quantity: 1, size: 'L', color: '橘' });
+  // 重送同一交易須內容一致（含規格）。
+  assert.throws(() => act('allocate', { ...base, operationId: 'spec-alloc-0001', quantity: 2, size: 'L', color: '黑' }), /內容須一致/);
+  let board = act('dashboard');
+  const vestRow = size => board.inventory.find(entry => entry.unitId === unitId && entry.groupId === vest.id && entry.size === size);
+  same([vestRow('M').current, vestRow('L').current], [2, 1]);
+  same(board.history.filter(entry => entry.planItemId === item.id).map(entry => entry.size + entry.color).sort(), ['L橘', 'M黑']);
+  act('deleteAllocation', { id: issued.id });
+  board = act('dashboard');
+  assert.equal(vestRow('M').current, 0);
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').history.find(entry => entry.planItemId === item.id).color, '橘');
+});
