@@ -204,8 +204,9 @@ test('舊試算表缺少系統相關工作表與欄位時照常讀取，第一�
   assert.equal(api('saveKitPart', { kitId: kit.value.id, groupId: 'group-rope', q1: 2, q2: 2, q3: 4 }).ok, true);
   assert.equal(JSON.stringify(sheets.get('KitParts').entries[1].slice(4, 7)), JSON.stringify([2, 2, 4]));
   assert.equal(api('saveRecommendation', { unitId: 'unit-east', kitId: kit.value.id, quantity: 3 }).ok, true);
-  assert.equal(recommendations.properties.gridProperties.columnCount, 7);
+  assert.equal(recommendations.properties.gridProperties.columnCount, 8);
   assert.equal(recommendations.entries[0][6], 'kitId');
+  assert.equal(recommendations.entries[0][7], 'sets');
   assert.equal(api('dashboard').value.recommendations.find(entry => entry.kitId === kit.value.id).quantity, 3);
 });
 

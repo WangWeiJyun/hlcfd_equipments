@@ -871,3 +871,124 @@ test('系統各級定義隨大清冊儲存，改名稱或只調整順序時保�
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.equal(target.act('dashboard').kits.find(item => item.id === kit.id).desc3, '模擬複合救援');
 });
+
+// 調查、最新數量與缺額共用的模擬系統：主繩每條 50 條（模擬計量單位）、鉤環、提拉套組。
+function surveyFixture() {
+  const env = fresh();
+  const { act } = env;
+  const kit = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: 'group-rope', q1: 1, q2: 2, q3: 4, length: 50 },
+    { groupId: 'group-carabiner', q1: 6, q2: 10, q3: 20 },
+    { name: '提拉套組', q1: 0, q2: 1, q3: 2, items: [{ groupId: 'group-pulley', quantity: 2 }] }] }, role.INSTRUCTOR);
+  const parts = act('dashboard').kitParts.filter(part => part.kitId === kit.id);
+  return { ...env, kit, rope: parts.find(part => part.groupId === 'group-rope'), carabiner: parts.find(part => part.groupId === 'group-carabiner'), lift: parts.find(part => !part.groupId) };
+}
+const row = (board, unitId, groupId, length = '') => board.inventory.find(entry => entry.unitId === unitId && entry.groupId === groupId && entry.length === length);
+
+test('調查限定品項範圍：教官團、採購承辦人與大隊可發起，單位回報現有數量即更新最新數量', () => {
+  const { act, kit } = surveyFixture();
+  const scope = { title: '模擬繩索器材調查', kitIds: [kit.id], groupIds: ['group-light'], unitIds: ['unit-east', 'unit-west'], dueDate: '2026-12-31' };
+  assert.throws(() => act('saveSurvey', scope, role.VIEWER), /無權/);
+  assert.throws(() => act('saveSurvey', scope, role.UNIT), /無權發起調查/);
+  const survey = act('saveSurvey', scope, role.INSTRUCTOR);
+  const items = act('dashboard').surveyItems[survey.id];
+  same(items.map(item => item.groupId + '|' + item.length).sort(), ['group-carabiner|', 'group-light|', 'group-pulley|', 'group-rope|50']);
+  // 回報須涵蓋所有品項；單位只能回報自己。
+  const entries = [{ groupId: 'group-rope', length: 50, quantity: 1 }, { groupId: 'group-carabiner', length: '', quantity: 4 },
+    { groupId: 'group-pulley', length: '', quantity: 0 }, { groupId: 'group-light', length: '', quantity: 7 }];
+  assert.throws(() => act('answerSurvey', { surveyId: survey.id, entries: entries.slice(1) }, role.UNIT), /每一項/);
+  assert.throws(() => act('answerSurvey', { surveyId: survey.id, entries }, role.PROCUREMENT), /無權/);
+  act('answerSurvey', { surveyId: survey.id, entries }, role.UNIT);
+  let board = act('dashboard');
+  assert.equal(board.surveyReplies.length, 1);
+  assert.equal(row(board, 'unit-east', 'group-rope', 50).current, 1);
+  assert.equal(row(board, 'unit-east', 'group-light').source, 'SURVEY');
+  // 管理員可代未回報的單位填寫；結束後不可再回報，重新開放後可以。
+  act('answerSurvey', { surveyId: survey.id, unitId: 'unit-west', entries: entries.map(entry => ({ ...entry, quantity: 2 })) });
+  act('closeSurvey', { id: survey.id }, role.INSTRUCTOR);
+  assert.throws(() => act('answerSurvey', { surveyId: survey.id, entries }, role.UNIT), /調查已結束/);
+  assert.throws(() => act('closeSurvey', { id: survey.id, open: true }, role.PROCUREMENT), /發起人或管理員/);
+  act('closeSurvey', { id: survey.id, open: true }, role.INSTRUCTOR);
+  act('answerSurvey', { surveyId: survey.id, entries }, role.UNIT);
+
+  // 大隊帳號只能對轄下單位發起調查。
+  const brigade = act('saveCatalog', { table: 'Units', name: '模擬第一大隊', active: true });
+  act('saveCatalog', { table: 'Units', id: 'unit-east', name: '模擬東區分隊', active: true, parentId: brigade.id });
+  act('saveUser', { email: 'brigade@example.invalid', role: 'UNIT', unitId: brigade.id, active: true });
+  assert.throws(() => act('saveSurvey', { ...scope, unitIds: ['unit-east', 'unit-west'] }, 'brigade@example.invalid'), /轄下單位/);
+  const local = act('saveSurvey', { ...scope, title: '模擬大隊調查', unitIds: ['unit-east'] }, 'brigade@example.invalid');
+  assert.equal(local.creatorUnitId, brigade.id);
+  // 單位只看到以自己為對象或自己發起的調查；西區看不到大隊對東區的調查。
+  act('saveUser', { email: 'west@example.invalid', role: 'UNIT', unitId: 'unit-west', active: true });
+  same(act('dashboard', {}, 'west@example.invalid').surveys.map(entry => entry.id), [survey.id]);
+  same(act('dashboard', {}, 'brigade@example.invalid').surveys.map(entry => entry.id).sort(), [local.id].sort());
+  // 刪除調查只移除調查與回覆，最新數量保留；備份一併還原。
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').surveys.length, 2);
+  act('deleteSurvey', { id: survey.id }, role.INSTRUCTOR);
+  board = act('dashboard');
+  assert.equal(board.surveys.length, 1);
+  assert.equal(board.surveyReplies.some(entry => entry.surveyId === survey.id), false);
+  assert.equal(row(board, 'unit-east', 'group-light').current, 7);
+});
+
+test('缺額依建議等級×套數計算；需求填報的已有與現有數量、配發都會更新最新數量', () => {
+  const { act, kit, rope, carabiner, lift } = surveyFixture();
+  // 訓練中心等單位可設多套：東區第三級 3 套。
+  act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: kit.id, level: 3, sets: 3 }, { unitId: 'unit-west', kitId: kit.id, level: 2 }] }, role.INSTRUCTOR);
+  assert.throws(() => act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: kit.id, level: 3, sets: 100 }] }), /套數/);
+  let board = act('dashboard');
+  assert.equal(board.recommendations.find(entry => entry.unitId === 'unit-east' && entry.kitId === kit.id).sets, 3);
+  // 標準：主繩 4 條×3、鉤環 20×3、滑輪 2 組×3×2，再加上模擬資料原有的功能群組建議（鉤環 6、滑輪 1）；尚未回報時最新數量為 null。
+  same([row(board, 'unit-east', 'group-rope', 50).standard, row(board, 'unit-east', 'group-carabiner').standard, row(board, 'unit-east', 'group-pulley').standard], [12, 66, 13]);
+  assert.equal(row(board, 'unit-east', 'group-rope', 50).current, null);
+  // 分隊填報第三級 3 套，已有主繩 5 條、提拉 1 組：需補依整批計算，並寫入最新數量。
+  const options = board.kitOptions.filter(option => option.partId === lift.id);
+  const demand = act('saveDemand', { year, kitId: kit.id, quantity: 3, sets: 3, owned: { [rope.id]: 5, [lift.id]: 1 } }, role.UNIT);
+  assert.equal(demand.sets, 3);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 3, sets: 3, owned: { [rope.id]: 13 } }, role.UNIT), /不可超過/);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 3, sets: 4 }, role.UNIT), /理由/);
+  board = act('dashboard');
+  same([row(board, 'unit-east', 'group-rope', 50).current, row(board, 'unit-east', 'group-carabiner').current, row(board, 'unit-east', 'group-pulley').current], [5, 0, 2]);
+  assert.equal(row(board, 'unit-east', 'group-pulley').source, 'DEMAND');
+  // 依需求帶入採購：一列 3 套，主繩需補 12－5＝7 條×50。
+  const plan = act('savePlan', { year, name: '模擬缺額採購', budget: 100000000 }, role.PROCUREMENT);
+  let current = act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id });
+  const line = act('dashboard').planKits.find(entry => entry.planId === plan.id && entry.unitId === 'unit-east');
+  assert.equal(line.quantity, 3);
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 349, unitPrice: 100 });
+  for (const [equipmentId, quantity] of [['equipment-carabiner', 60], ['equipment-pulley', 10]]) current = act('selectItem', { planId: plan.id, version: current.version, equipmentId, quantity, unitPrice: 100 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /350 條，目前選品 349/);
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 350, unitPrice: 100 });
+  current = act('confirmPlan', { planId: plan.id, version: current.version });
+  // 配發同步：主繩 100（2 條×50）記為條數；鉤環記為個數。刪除配發扣回。
+  const items = act('dashboard').items.filter(item => item.planId === plan.id);
+  const ropeItem = items.find(item => item.groupId === 'group-rope');
+  const hookItem = items.find(item => item.groupId === 'group-carabiner');
+  const ropeIssue = act('allocate', { operationId: 'stock-rope-0001', planItemId: ropeItem.id, unitId: 'unit-east', quantity: 100, date });
+  act('allocate', { operationId: 'stock-hook-0001', planItemId: hookItem.id, unitId: 'unit-east', quantity: 30, date });
+  assert.equal(ropeIssue.stockKey, '50');
+  board = act('dashboard');
+  same([row(board, 'unit-east', 'group-rope', 50).current, row(board, 'unit-east', 'group-carabiner').current], [7, 30]);
+  assert.equal(row(board, 'unit-east', 'group-carabiner').source, 'ALLOCATION');
+  act('deleteAllocation', { id: ropeIssue.id });
+  assert.equal(row(act('dashboard'), 'unit-east', 'group-rope', 50).current, 5);
+  // 調查覆寫後再刪除較早的配發，不再扣除。
+  const hookIssue = act('dashboard').history.find(entry => entry.id === 'stock-hook-0001');
+  const env2 = act('saveSurvey', { title: '模擬鉤環盤點', groupIds: ['group-carabiner'], unitIds: ['unit-east'] }, role.PROCUREMENT);
+  act('answerSurvey', { surveyId: env2.id, entries: [{ groupId: 'group-carabiner', length: '', quantity: 25 }] }, role.UNIT);
+  act('deleteAllocation', { id: hookIssue.id });
+  assert.equal(row(act('dashboard'), 'unit-east', 'group-carabiner').current, 25);
+  // 功能群組需求可填現有數量；未填時不覆寫。
+  act('saveDemand', { year, groupId: 'group-light', quantity: 3, onHand: 9 }, role.UNIT);
+  assert.equal(row(act('dashboard'), 'unit-east', 'group-light').current, 9);
+  act('saveDemand', { year, groupId: 'group-light', quantity: 4 }, role.UNIT);
+  assert.equal(row(act('dashboard'), 'unit-east', 'group-light').current, 9);
+  // 備份還原保留最新數量、套數與配發紀錄的同步標記。
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(row(target.act('dashboard'), 'unit-east', 'group-light').current, 9);
+  void options;
+});

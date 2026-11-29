@@ -7,6 +7,11 @@ function createFEMApp_() {
     savePersonalStandards: FEM.catalogers,
     saveKitRecommendations: FEM.catalogers,
     saveUnitLocation: admin,
+    // 調查：教官團、採購承辦人、管理員及大隊帳號（單位填報人且單位有下轄單位，伺服器另行檢查）可發起；單位回報，管理員可代回報。
+    saveSurvey: ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT'],
+    closeSurvey: ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT'],
+    deleteSurvey: ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT'],
+    answerSurvey: ['ADMIN', 'UNIT'],
     allocatePersonal: FEM.staff,
     saveCatalog: FEM.catalogers,
     saveUnitOrder: admin,
@@ -38,7 +43,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
@@ -55,7 +60,13 @@ function createFEMApp_() {
       const plan = FEM.row(data.Plans, item.planId, '採購案');
       return { ...entry, year: plan.year, planName: plan.name, itemLabel: item.itemLabel, measure: item.measure };
     });
-    return { environment, user, history, demands,
+    // 調查：單位只看到以自己為對象或自己（大隊）發起的調查。
+    const surveys = scoped ? data.Surveys.filter(entry => String(entry.unitIds).split('、').includes(user.unitId) || entry.creatorUnitId === user.unitId) : data.Surveys;
+    const surveyIds = new Set(surveys.map(entry => entry.id));
+    return { environment, user, history, demands, surveys, surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
+      // 最新數量與缺額所有角色都可查閱；單位名錄供依大隊篩選。
+      inventory: FEM.inventory(data), directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
+      surveyItems: Object.fromEntries(surveys.map(entry => [entry.id, FEM.surveyItems(data, entry)])),
       recommendations: scoped ? data.Recommendations.filter(entry => entry.unitId === user.unitId) : data.Recommendations,
       units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,
       groups: scoped ? data.Groups.filter(entry => entry.active || demands.some(demand => demand.groupId === entry.id)) : data.Groups,
@@ -179,9 +190,9 @@ function createFEMApp_() {
   }
 
   function validateTables(data) {
-    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson'];
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3'];
+      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -269,13 +280,18 @@ function createFEMApp_() {
       if (entry.kitId) FEM.integer(entry.quantity, '建議等級', 1, 3);
       else FEM.integer(entry.quantity, '建議配發數量', 0, 100000);
       FEM.ensure(targetOk(entry) && maps.Units.has(entry.unitId), '備份建議配發量缺少單位或建議項目。');
+      FEM.ensure(entry.sets === '' || (entry.kitId && entry.sets >= 1 && entry.sets <= 99), '備份建議套數有誤。');
     }
     for (const demand of data.Demands) {
       FEM.year(demand.year);
       FEM.integer(demand.quantity, '需求數量', 0, 100000);
       if (demand.recommendedQuantity !== '') FEM.integer(demand.recommendedQuantity, '建議配發數量', 0, 100000);
       const exceeds = demand.recommendedQuantity !== '' && demand.quantity > demand.recommendedQuantity && !demand.scope;
-      FEM.ensure(Boolean(demand.exceptionReason) === exceeds && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
+      // 系統等級與建議相同但套數較多時也須填理由（建議套數未留快照，只檢查有理由）。
+      const moreSets = demand.kitId && demand.recommendedQuantity !== '' && demand.quantity === demand.recommendedQuantity && (demand.sets || 1) > 1;
+      FEM.ensure((Boolean(demand.exceptionReason) === exceeds || (moreSets && demand.exceptionReason)) && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
+      FEM.ensure(demand.kitId && demand.quantity ? Number.isSafeInteger(demand.sets) && demand.sets >= 1 && demand.sets <= 99 || demand.sets === '' : demand.sets === '', '備份需求套數有誤。');
+      FEM.ensure(demand.onHand === '' || (!demand.kitId && !demand.scope), '備份需求現有數量有誤。');
       FEM.ensure(targetOk(demand) && maps.Units.has(demand.unitId) && (demand.kitId
         ? demand.quantity <= 3 && (demand.quantity ? choicesOk(demand.kitId, demand.quantity, demand.choices) : demand.choices === '{}')
         : demand.choices === '') && (demand.kitId && demand.quantity ? ownedOk(demand.kitId, demand.owned) : demand.owned === ''),
@@ -309,6 +325,22 @@ function createFEMApp_() {
       FEM.ensure(FEM.allocationKinds.includes(allocation.kind) && item && maps.Plans.get(item.planId).status === 'CONFIRMED' &&
         (allocation.kind === 'STORE' ? allocation.unitId === '' : maps.Units.has(allocation.unitId)), '備份配發關聯有誤。');
     }
+    for (const allocation of data.Allocations) FEM.ensure(['', 'M'].includes(allocation.stockKey) || /^[1-9]\d{0,5}$/.test(allocation.stockKey), '備份配發的最新數量紀錄有誤。');
+    // 最新數量、調查與回覆的關聯。
+    unique(data.Stocks, entry => JSON.stringify([entry.unitId, entry.groupId, entry.length]));
+    for (const stock of data.Stocks) {
+      FEM.integer(stock.quantity, '最新數量', 0, 100000);
+      FEM.ensure(maps.Units.has(stock.unitId) && maps.Groups.has(stock.groupId) && FEM.stockSources.includes(stock.source), '備份最新數量關聯有誤。');
+    }
+    const surveyIds = new Set(data.Surveys.map(entry => entry.id));
+    for (const survey of data.Surveys) {
+      const units = String(survey.unitIds).split('、');
+      FEM.ensure(['OPEN', 'CLOSED'].includes(survey.status) && units.every(id => maps.Units.has(id)) &&
+        String(survey.kits).split('、').filter(Boolean).every(id => maps.Kits.has(id)) && String(survey.groups).split('、').filter(Boolean).every(id => maps.Groups.has(id)) &&
+        (survey.creatorUnitId === '' || maps.Units.has(survey.creatorUnitId)) && (survey.dueDate === '' || FEM.date(survey.dueDate)), '備份調查資料有誤。');
+    }
+    unique(data.SurveyReplies, entry => JSON.stringify([entry.surveyId, entry.unitId]));
+    for (const reply of data.SurveyReplies) FEM.ensure(surveyIds.has(reply.surveyId) && maps.Units.has(reply.unitId), '備份調查回覆關聯有誤。');
     // 一般配發不超過非備品數量，備品不超過備品數，局倉庫調撥不超過存入量。
     for (const item of data.PlanItems) {
       const totals = FEM.allocationTotals(data, item.id);

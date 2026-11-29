@@ -32,6 +32,7 @@
 [data-tab="kits"] { --module: #6a4bb5; }
 [data-tab="recommendations"] { --module: #b7791f; }
 [data-tab="map"] { --module: #2b6c8f; }
+[data-tab="stock"] { --module: #a2462f; }
 [data-tab="demands"] { --module: #c0562b; }
 [data-tab="procurement"] { --module: #2f8a57; }
 [data-tab="quotes"] { --module: #56708a; }
@@ -443,7 +444,11 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .rec-board tbody tr:hover td, .rec-board tbody tr:hover th { background: #f3f8f6; }
 .rec-board tfoot th, .rec-board tfoot td { position: sticky; bottom: 0; background: #f4f7f6; font-size: .78rem; color: var(--muted); font-weight: 600; }
 .rec-board tfoot th { left: 0; z-index: 2; }
-.lv-select { width: 100%; max-width: 6.5rem; min-height: 30px; padding: .1rem .3rem; font-weight: 700; border-radius: 8px; text-align: center; text-align-last: center; }
+.lv-edit { display: inline-flex; align-items: center; gap: .25rem; }
+.lv-sets { display: inline-flex; align-items: center; gap: .1rem; font-size: .8rem; color: var(--muted); }
+.lv-sets[hidden] { display: none; }
+.lv-sets input { width: 2.9rem; min-height: 30px; padding: .1rem .25rem; text-align: center; }
+.lv-select { width: 100%; max-width: 4.2rem; min-height: 30px; padding: .1rem .3rem; font-weight: 700; border-radius: 8px; text-align: center; text-align-last: center; }
 .lv-cell[data-level="1"] .lv-select { background: var(--l1-bg); border-color: var(--l1); color: var(--l1); }
 .lv-cell[data-level="2"] .lv-select { background: var(--l2-bg); border-color: #e2a400; color: var(--l2); }
 .lv-cell[data-level="3"] .lv-select { background: var(--l3-bg); border-color: var(--l3); color: var(--l3); }
@@ -496,6 +501,30 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .map-unit:disabled { cursor: default; color: var(--muted); }
 .map-unit small { color: var(--warn); font-size: .74rem; }
 .map-brigade .link-button { font-size: .76rem; }
+
+/* 器材現況與採購缺額：篩選列、檢視切換、缺額以紅色強調。 */
+.filter-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin-bottom: .7rem; }
+.filter-row label { min-width: 150px; flex: 0 1 200px; }
+.segmented { display: inline-flex; gap: 0; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.segmented .btn { border: 0; border-radius: 0; min-height: 32px; }
+.segmented .btn[aria-pressed="true"] { background: var(--module); color: #fff; }
+b.short { color: var(--danger); }
+.stock-board td.stock-cell { font-variant-numeric: tabular-nums; }
+.stock-board td.stock-cell small { color: var(--muted); }
+.stock-board td[data-state="short"] { background: var(--danger-bg); color: var(--danger); font-weight: 700; }
+.stock-board td[data-state="ok"] { background: var(--ok-bg); color: var(--ok); }
+.stock-board td[data-state="unknown"] { background: #f6f3ea; color: var(--warn); font-size: .78rem; }
+.stock-board td[data-state="none"] { color: #b6c0be; }
+/* 調查：回覆進度與回報表。 */
+.survey-progress summary { cursor: pointer; color: var(--accent); font-weight: 600; white-space: nowrap; }
+.survey-progress ul { margin: .3rem 0 0; padding-left: 1rem; font-size: .82rem; }
+.survey-progress li.todo { color: var(--warn); }
+.survey-progress li small { margin-left: .4rem; color: var(--muted); }
+.survey-table { width: 100%; border-collapse: collapse; }
+.survey-table th, .survey-table td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); text-align: left; }
+.survey-table thead th { background: #f4f7f6; font-size: .8rem; color: var(--muted); }
+.survey-table input { width: 7rem; }
+.survey-table td.num, .survey-table td[data-gap] { white-space: nowrap; font-weight: 650; }
 
 @media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } .map-layout { grid-template-columns: minmax(0, 1fr); } .map-side { max-height: none; } }
 
