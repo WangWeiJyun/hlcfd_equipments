@@ -202,6 +202,11 @@ function createFEMApp_() {
         FEM.ensure(entry && Object.keys(entry).length === columns.length, '備份資料欄位數量有誤。');
         for (const column of columns) {
           const value = entry[column];
+          if (table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) {
+            if (value !== '') FEM.label(value, column, 50000);
+            continue;
+          }
+          if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
           if ((optional.includes(column) || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if (numeric.includes(column) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
@@ -220,7 +225,7 @@ function createFEMApp_() {
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
     unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId, entry.scope]));
     unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId]));
-    unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId, entry.owned]));
+    unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId, entry.owned, entry.partIds]));
     // 已有數量須對應該系統的內容。單位人數之後可能調整，因此不比對當時的標準，計算需補時最少為 0。
     const ownedOk = (kitId, owned) => {
       if (owned === '') return true;
@@ -230,9 +235,9 @@ function createFEMApp_() {
     };
     const targetOk = entry => entry.groupId ? entry.kitId === '' && maps.Groups.has(entry.groupId) : maps.Kits.has(entry.kitId);
     // 選項紀錄須剛好涵蓋該系統該等級需要選擇的組合。
-    const choicesOk = (kitId, level, choices) => {
+    const choicesOk = (kitId, level, choices, ids = []) => {
       const picked = FEM.choiceMap(choices);
-      const parts = data.KitParts.filter(part => part.kitId === kitId && part.groupId === '' && part['q' + level] > 0);
+      const parts = data.KitParts.filter(part => part.kitId === kitId && part.groupId === '' && part['q' + level] > 0 && (!ids.length || ids.includes(part.id)));
       return Object.keys(picked).length === parts.length &&
         parts.every(part => maps.KitOptions.get(picked[part.id])?.partId === part.id);
     };
@@ -249,9 +254,20 @@ function createFEMApp_() {
       FEM.ensure(maps.KitOptions.has(item.optionId) && maps.Groups.has(item.groupId), '備份選項器材關聯有誤。');
     }
     for (const line of data.PlanKits) {
+      if (line.personalNeeds) {
+        const needs = Object.entries(FEM.choiceMap(line.personalNeeds));
+        FEM.ensure(maps.Plans.has(line.planId) && maps.Units.has(line.unitId) && line.kitId === '' && line.level === '' &&
+          line.quantity === 1 && !line.partIds && !line.choices && !line.owned && needs.length > 0 &&
+          needs.every(([id, count]) => maps.Groups.has(id) && Number.isSafeInteger(count) && count >= 0 && count <= 100000 ** 2), '備份個人裝備採購有誤。');
+        continue;
+      }
+      const ids = FEM.planPartIds(line.partIds);
+      FEM.ensure(line.partIds === '' || (ids.length > 0 && JSON.stringify([...new Set(ids)].sort()) === line.partIds &&
+        ids.every(id => maps.KitParts.get(id)?.kitId === line.kitId) &&
+        Object.keys(FEM.choiceMap(line.owned)).every(id => ids.includes(id))), '備份採購品項有誤。');
       FEM.integer(line.level, '等級', 1, 3);
       FEM.integer(line.quantity, '套數', 1, 100000);
-      FEM.ensure(maps.Plans.has(line.planId) && maps.Kits.has(line.kitId) && choicesOk(line.kitId, line.level, line.choices) &&
+      FEM.ensure(maps.Plans.has(line.planId) && maps.Kits.has(line.kitId) && choicesOk(line.kitId, line.level, line.choices, ids) &&
         (line.unitId === '' || maps.Units.has(line.unitId)) && ownedOk(line.kitId, line.owned), '備份採購系統有誤。');
     }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
