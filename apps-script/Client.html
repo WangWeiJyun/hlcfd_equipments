@@ -657,17 +657,20 @@
   const levelValue = (value, unit) => '<span class="num level-value">' + amt(Number(value) || 0) + (unit ? ' ' + unit : '') + '</span>';
   const basisSummary = part => part?.basis ? '依' + basisNames[part.basis] + '每 ' + amt(part.perPeople || 1) + ' 人' : '';
   const summaryOf = items => items.filter(Boolean).join('・');
+  // 只有以長度計量的器材（例如主繩以公尺計）才需要「每條長度」與「顏色代號」；已設定過的舊資料照常顯示。
+  const lengthMeasure = measure => /^(公尺|米|公分|厘米|釐米|公厘|毫米|公里|尺|呎|英呎|吋|碼|m|cm|mm|km|ft|yd)$/i.test(String(measure || '').trim());
   function groupRow(part, groupId, canEdit, scope = part?.scope || '') {
     const id = part?.groupId || groupId;
     const measure = purchaseMeasure(id, scope);
     const name = purchaseName(id, scope);
+    const byLength = !scope && (lengthMeasure(measure) || Boolean(part?.length || part?.colorCoded));
     const cells = [1, 2, 3].map(level => '<td data-level="' + level + '">' + (canEdit ? levelValue(part?.['q' + level], part?.length ? '條' : '') + '<input class="level-input" name="q' + level +
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + (part?.length ? '條數' : '數量') + '">'
       : '<span class="num">' + amt(part['q' + level]) + (part.length ? ' 條' : '') + '</span>') +
       '<div class="level-detail">' + levelDetail(part, level, measure) + '</div></td>').join('');
     const shown = Boolean(part?.length || part?.colorCoded || part?.basis || part?.note);
-    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（' + (scope ? '依人數、備註' : '每條長度、顏色代號、依人數、備註') + '）</button>') +
-      '<div class="row-spec"' + (shown ? '' : ' hidden') + '>' + (scope ? '' : '<label>每條長度<span class="spec-input"><input name="length" type="number" min="1" max="100000" step="1" value="' +
+    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（' + (byLength ? '每條長度、顏色代號、依人數、備註' : '依人數、備註') + '）</button>') +
+      '<div class="row-spec"' + (shown ? '' : ' hidden') + '>' + (!byLength ? '' : '<label>每條長度<span class="spec-input"><input name="length" type="number" min="1" max="100000" step="1" value="' +
       text(part?.length || '') + '" placeholder="不分條">' + text(measure) + '</span></label>' +
       '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>') + basisFields(part) + noteField(part) + '</div>'
       : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '') +

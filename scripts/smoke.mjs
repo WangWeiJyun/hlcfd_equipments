@@ -162,17 +162,24 @@ try {
   await status('系統已儲存。');
   await page.locator('details.kit-grid-card > summary').getByText('繩索救援', { exact: true }).waitFor();
   const kitGrid = page.locator('form[id^="grid-"]');
+  // 不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
+  await kitGrid.locator('[data-add-group]').selectOption('group-carabiner');
+  const hookRow = kitGrid.locator('tr[data-group="group-carabiner"]');
+  await hookRow.getByRole('button', { name: '＋ 進階設定（依人數、備註）' }).click();
+  assert.equal(await hookRow.locator('[name="length"], [name="colorCoded"]').count(), 0);
+  await hookRow.locator('[name="basis"]').waitFor();
+  await hookRow.getByRole('button', { name: '移除' }).click();
   await kitGrid.locator('[data-add-group]').selectOption('group-rope');
   const ropeRow = kitGrid.locator('tr[data-group="group-rope"]');
   for (const [level, value] of [['q1', '2'], ['q2', '2'], ['q3', '4']]) await ropeRow.locator('[name="' + level + '"]').fill(value);
   await ropeRow.getByRole('button', { name: '＋ 進階設定（每條長度、顏色代號、依人數、備註）' }).click();
   await ropeRow.locator('[name="basis"]').selectOption('ACTUAL');
-  assert.match(await ropeRow.locator('td[data-level="1"] .basis-note').textContent(), /每 1 人 2 條/);
+  assert.match(await ropeRow.locator('td[data-level="1"] .basis-note').textContent(), /每 1 人 2 公尺/);
   await ropeRow.locator('[name="basis"]').selectOption('');
   await ropeRow.locator('[name="length"]').fill('50');
   await ropeRow.locator('[name="colorCoded"]').check();
   assert.equal(await ropeRow.locator('td[data-level="3"] .code-chip').allTextContents().then(codes => codes.join('')), '1234');
-  assert.match(await ropeRow.locator('td[data-level="1"] .piece-note').textContent(), /50 條 × 2 條＝100 條/);
+  assert.match(await ropeRow.locator('td[data-level="1"] .piece-note').textContent(), /50 公尺 × 2 條＝100 公尺/);
   // 套組：一個組合只有一種內容時，直接在大清冊列出每組內容，不必另建選項。
   await kitGrid.getByRole('button', { name: '＋ 加入套組' }).click();
   const liftRow = kitGrid.locator('tr.set-row');
@@ -200,16 +207,16 @@ try {
   await page.locator('details.kit-grid-card > summary').click();
   assert.equal(await page.locator('form[id^="grid-"]').isVisible(), true);
   assert.equal(await kitCard.locator('tr.level-def td[data-level="3"]').textContent(), '模擬：可執行長距離橫渡');
-  // 每套估算價格：主繩 2 條 × 50 = 100 條，單價 9,500～10,200 元；第一級不含提拉組合。
+  // 每套估算價格：主繩 2 條 × 50 = 100 公尺，單價 9,500～10,200 元；第一級不含提拉組合。
   assert.equal(await kitCard.locator('tr.price-row td[data-level="1"] .price-range').textContent(), 'NT$ 950,000～1,020,000');
-  // 第三級：主繩 200 條 ×（9,500～10,200）＋提拉組合 2 組 × 滑輪 3 個 × 2,500 元。
+  // 第三級：主繩 200 公尺 ×（9,500～10,200）＋提拉組合 2 組 × 滑輪 3 個 × 2,500 元。
   assert.equal(await kitCard.locator('tr.price-row td[data-level="3"] .price-range').textContent(), 'NT$ 1,915,000～2,055,000');
   await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
   // 編輯模式各列預設收合，只顯示名稱、摘要與數量；點列名才展開該列。
   const ropeGridRow = page.locator('tr[data-group="group-rope"]');
   assert.equal(await ropeGridRow.locator('[name="length"]').isVisible(), false);
   assert.equal(await ropeGridRow.locator('.level-value').first().textContent(), '2 條');
-  assert.match(await ropeGridRow.locator('.row-summary').textContent(), /每條 50 條・顏色代號/);
+  assert.match(await ropeGridRow.locator('.row-summary').textContent(), /每條 50 公尺・顏色代號/);
   await ropeGridRow.locator('[data-row-toggle]').click();
   assert.equal(await ropeGridRow.locator('[name="length"]').isVisible(), true);
   assert.equal(await page.locator('tr.set-row [name="setQty"]').isVisible(), false);
@@ -485,7 +492,7 @@ try {
   assert.equal(await spareTrail.locator('td').nth(3).textContent(), '局倉庫現存1');
   assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
   await nav('配發紀錄');
-  await page.locator('section.panel', { has: page.getByRole('heading', { name: '局倉庫備品庫存' }) }).getByText('1 條').waitFor();
+  await page.locator('section.panel', { has: page.getByRole('heading', { name: '局倉庫備品庫存' }) }).getByText('1 公尺').waitFor();
   await page.getByRole('cell', { name: '局倉庫' }).first().waitFor();
   await page.getByRole('cell', { name: '模擬瀏覽器採購' }).first().waitFor();
 
@@ -656,12 +663,12 @@ try {
   // 缺額清冊可依種類篩選：選「財產」只列有財產型號的器材（救援繩乙牌 10,200 元），單價只取該種類。
   const shortage = page.locator('section.panel', { has: page.getByRole('heading', { name: '缺額清冊' }) });
   await shortage.locator('[name="stockCategory"]').selectOption('PROPERTY');
-  assert.match(await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 條）' }).innerText(), /模擬乙牌 R-200[\s\S]*NT\$ 10,200\s/);
+  assert.match(await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 公尺）' }).innerText(), /模擬乙牌 R-200[\s\S]*NT\$ 10,200\s/);
   assert.equal(await shortage.getByRole('row').filter({ hasText: '模擬甲牌 R-100' }).count(), 0);
   assert.equal(await shortage.getByRole('row').filter({ hasText: '繩索救援鉤環' }).count(), 0);
   const itemSelect = page.locator('#item-form [name="equipmentId"]');
   const pickValues = () => itemSelect.locator('option[value]:not([value=""])').evaluateAll(options => options.map(entry => entry.value));
-  await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 條）' }).getByRole('button', { name: '帶入選品' }).click();
+  await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 公尺）' }).getByRole('button', { name: '帶入選品' }).click();
   assert.deepEqual([...new Set(await pickValues())], ['group-rope|equipment-rope-b']);
   await page.locator('#item-form').getByRole('button', { name: '取消帶入，顯示全部器材' }).click();
   assert.equal(await itemSelect.inputValue(), '');
@@ -678,23 +685,23 @@ try {
   await kitAdd.getByLabel('模擬東區分隊').check();
   const eastLine = kitAdd.locator('#plan-kit-preview').getByRole('row').filter({ hasText: '模擬東區分隊' });
   await eastLine.getByText('第三級').waitFor();
-  assert.match(await eastLine.innerText(), /繩索救援繩 200 條[\s\S]*繩索救援滑輪 2 個/);
+  assert.match(await eastLine.innerText(), /繩索救援繩 200 公尺[\s\S]*繩索救援滑輪 2 個/);
   assert.match(await kitAdd.locator('.budget-box').innerText(), /本次加入估算\s*NT\$ [\d,]+～[\d,]+[\s\S]*採購案預算\s*NT\$ 100,000/);
   const partPicker = kitAdd.locator('#plan-item-picker');
   await partPicker.locator('summary').click();
   await partPicker.getByRole('button', { name: '清除品項勾選' }).click();
   await eastLine.getByText('請勾選至少一項器材').waitFor();
   await partPicker.getByLabel(/繩索救援繩/).check();
-  await eastLine.getByText(/繩索救援繩 200 條/).waitFor();
+  await eastLine.getByText(/繩索救援繩 200 公尺/).waitFor();
   assert.doesNotMatch(await eastLine.innerText(), /滑輪|鉤環/);
   assert.equal(await kitAdd.locator('#plan-kit-choices select').count(), 0);
   await partPicker.getByRole('button', { name: '全勾選品項' }).click();
   await eastLine.getByText(/繩索救援滑輪 2 個/).waitFor();
   // 改套數即時更新需補數量。
   await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('2');
-  await page.waitForFunction(() => /繩索救援繩 400 條/.test(document.querySelector('#plan-kit-preview').textContent));
+  await page.waitForFunction(() => /繩索救援繩 400 公尺/.test(document.querySelector('#plan-kit-preview').textContent));
   await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('');
-  await page.waitForFunction(() => /繩索救援繩 200 條/.test(document.querySelector('#plan-kit-preview').textContent));
+  await page.waitForFunction(() => /繩索救援繩 200 公尺/.test(document.querySelector('#plan-kit-preview').textContent));
   await kitAdd.getByRole('button', { name: '加入採購案' }).click();
   await status('已為 1 個單位加入「模擬繩索救援系統」。');
   await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();

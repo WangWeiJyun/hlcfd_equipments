@@ -283,7 +283,7 @@ test('以長度計量的器材可設每條長度與顏色代號，採購需要�
   const plan = act('savePlan', { year, name: '模擬主繩採購', budget: 1000000 }, role.PROCUREMENT);
   let current = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, quantity: 1, unitId });
   current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 299, unitPrice: 100 });
-  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /繩索救援繩」300 條，目前選品 299 條/);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /繩索救援繩」300 公尺，目前選品 299 公尺/);
   current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 300, unitPrice: 100 });
   assert.equal(act('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
@@ -309,7 +309,7 @@ test('系統等級是配發標準；分隊填已有數量後只申請需補的�
   assert.equal(line.owned, demand.owned);
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-carabiner', quantity: 6, unitPrice: 100 });
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-rope-a', quantity: 99, unitPrice: 100 });
-  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /繩索救援繩」100 條，目前選品 99 條/);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /繩索救援繩」100 公尺，目前選品 99 公尺/);
   assert.match(act('exportPlan', { planId: plan.id }), /已有：繩索救援繩 2/);
   // 全部已有時需補為 0；備份還原保留已有數量。
   act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [rope.id]: 4, [carabiner.id]: 6 } }, role.UNIT);
@@ -678,7 +678,7 @@ test('備品可多買，記錄發到分隊或存入局倉庫，倉庫備品可�
   assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 3, unitPrice: 100, spare: 4 }), /其中備品數量/);
   // 系統需要 2 條；採購 3 條其中備品 2 條時，非備品只有 1 條，不足。
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 3, unitPrice: 100, spare: 2 });
-  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /目前選品 1 條（已扣除備品）/);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /目前選品 1 公尺（已扣除備品）/);
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 5, unitPrice: 100, spare: 3 });
   assert.match(act('exportPlan', { planId: plan.id }), /"500","1000000","999500","3"/);
   plan = act('confirmPlan', { planId: plan.id, version: plan.version });
@@ -874,7 +874,7 @@ test('系統各級定義隨大清冊儲存，改名稱或只調整順序時保�
   assert.equal(target.act('dashboard').kits.find(item => item.id === kit.id).desc3, '模擬複合救援');
 });
 
-// 調查、最新數量與缺額共用的模擬系統：主繩每條 50 條（模擬計量單位）、鉤環、提拉套組。
+// 調查、最新數量與缺額共用的模擬系統：主繩每條 50 公尺、鉤環、提拉套組。
 function surveyFixture() {
   const env = fresh();
   const { act } = env;
@@ -962,7 +962,7 @@ test('缺額依建議等級×套數計算；需求填報的已有與現有數量
   assert.equal(line.quantity, 3);
   current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 349, unitPrice: 100 });
   for (const [equipmentId, quantity] of [['equipment-carabiner', 60], ['equipment-pulley', 10]]) current = act('selectItem', { planId: plan.id, version: current.version, equipmentId, quantity, unitPrice: 100 });
-  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /350 條，目前選品 349/);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /350 公尺，目前選品 349/);
   current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 350, unitPrice: 100 });
   current = act('confirmPlan', { planId: plan.id, version: current.version });
   // 配發同步：主繩 100（2 條×50）記為條數；鉤環記為個數。刪除配發扣回。

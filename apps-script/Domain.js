@@ -1300,7 +1300,7 @@ const FEM = (() => {
       { email: 'viewer@example.invalid', role: 'VIEWER', unitId: '', active: true });
     data.Groups.push({ id: 'group-light', name: '個人照明', measure: '支', active: true, tag: '照明' },
       { id: 'group-fan', name: '排煙通風', measure: '台', active: true, tag: '火場排煙' });
-    data.Groups.push({ id: 'group-rope', name: '繩索救援繩', measure: '條', active: true, tag: '繩索救援' },
+    data.Groups.push({ id: 'group-rope', name: '繩索救援繩', measure: '公尺', active: true, tag: '繩索救援' },
       { id: 'group-carabiner', name: '繩索救援鉤環', measure: '個', active: true, tag: '繩索救援' },
       { id: 'group-pulley', name: '繩索救援滑輪', measure: '個', active: true, tag: '繩索救援' });
     data.Equipment.push({ id: 'equipment-light-a', groupId: 'group-light', name: '頭燈', brand: '模擬甲牌', model: 'L-100', price: 1800, active: true },
