@@ -1,7 +1,8 @@
 function doGet() {
   const page = HtmlService.createTemplateFromFile('Index');
   page.styles = HtmlService.createHtmlOutputFromFile('Styles').getContent();
-  page.client = HtmlService.createHtmlOutputFromFile('Client').getContent();
+  // 地圖底圖資料（MapData）放在主程式之前，供戰力地圖使用。
+  page.client = HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
   return page.evaluate().setTitle('消防局器材需求管理系統').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 

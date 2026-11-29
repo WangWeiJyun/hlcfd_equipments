@@ -7,7 +7,7 @@ import { targetFrom, targets } from './targets.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const binary = join(root, 'node_modules/@google/clasp/build/src/index.js');
 const read = path => readFileSync(path, 'utf8');
-const filenames = ['Domain.js', 'Application.js', 'Code.js', 'Index.html', 'Styles.html', 'Client.html'];
+const filenames = ['Domain.js', 'Application.js', 'Code.js', 'Index.html', 'Styles.html', 'MapData.html', 'Client.html'];
 
 export function preparePersonalDev(directory, owner, project, target = targets.DEV) {
   for (const id of [project.scriptId, project.parentId]) {
