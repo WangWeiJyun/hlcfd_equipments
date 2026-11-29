@@ -19,7 +19,7 @@ const url = id => 'https://script.google.com/macros/s/' + id + '/exec';
 export function pilotSource() {
   const manifest = json(join(app, 'appsscript.json'));
   manifest.webapp = { access: 'ANYONE_ANONYMOUS', executeAs: 'USER_DEPLOYING' };
-  const files = Object.fromEntries(['Index.html', 'Styles.html', 'Client.html', 'Code.js', 'Domain.js', 'Application.js']
+  const files = Object.fromEntries(['Index.html', 'Styles.html', 'MapData.html', 'Client.html', 'Code.js', 'Domain.js', 'Application.js']
     .map(name => [name, read(join(app, name))]));
   files['Session.js'] = read(join(pilot, 'Session.js'));
   files['appsscript.json'] = JSON.stringify(manifest);

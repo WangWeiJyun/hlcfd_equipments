@@ -31,6 +31,7 @@
 [data-tab="catalog"] { --module: #2a6fb0; }
 [data-tab="kits"] { --module: #6a4bb5; }
 [data-tab="recommendations"] { --module: #b7791f; }
+[data-tab="map"] { --module: #2b6c8f; }
 [data-tab="demands"] { --module: #c0562b; }
 [data-tab="procurement"] { --module: #2f8a57; }
 [data-tab="quotes"] { --module: #56708a; }
@@ -289,6 +290,7 @@ details.kit-grid-card[open] > summary::before { transform: rotate(90deg); }
 details.kit-grid-card > summary h2 { margin: 0; }
 details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .kit-tools { justify-content: flex-end; margin-bottom: .4rem; }
+.summary-tools { margin-left: auto; }
 .basis-note { color: var(--kind); }
 .row-note { display: block; margin-top: .25rem; color: #6b5a2e; font-size: .78rem; font-weight: 400; white-space: normal; }
 .kit-note { flex-basis: 100%; color: #6b5a2e; font-size: .85rem; }
@@ -298,6 +300,26 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .spec-input { display: flex; align-items: center; gap: .3rem; }
 .spec-input input { width: 90px; min-height: 32px; padding: .2rem .4rem; }
 .level-detail { margin-top: .25rem; }
+/* 檢視模式：精簡列表，名稱與單位同一行，數字靠右對齊，列高壓低。 */
+.grid-table .part-name { font-weight: 600; }
+.grid-table .measure { margin-left: .35rem; color: var(--muted); font-size: .78rem; font-weight: 400; }
+.grid-table.grid-view th, .grid-table.grid-view td { padding: .4rem .65rem; vertical-align: top; }
+.grid-table.grid-view th[scope="row"] { min-width: 180px; }
+.grid-table.grid-view .num { font-weight: 600; }
+.grid-table.grid-view .level-detail:empty, .grid-table .set-detail:empty { display: none; }
+.grid-table.grid-view .level-detail { margin-top: .1rem; }
+.grid-table.grid-view .option-row th { padding-left: 1.4rem; }
+.grid-table.grid-view .choice-row th { background: var(--paper); }
+.grid-table .set-detail { display: block; color: #314644; font-size: .78rem; white-space: normal; min-width: 110px; }
+.grid-table .set-items { color: #314644; }
+.set-items-edit { margin: .2rem 0 .3rem; padding: .4rem .5rem; border: 1px dashed var(--border); border-radius: 8px; font-weight: 400; }
+.set-items-edit legend { font-size: .78rem; padding: 0 .25rem; }
+.set-list { display: grid; gap: .3rem; margin-bottom: .35rem; }
+.set-list .part-row { grid-template-columns: minmax(0, 1fr) 64px auto; gap: .3rem; }
+.set-list .part-row label { font-size: 0; gap: 0; }
+.set-list .part-row select, .set-list .part-row input { font-size: .85rem; min-height: 32px; padding: .2rem .35rem; }
+.set-list .part-row .btn { min-height: 32px; padding: .2rem .45rem; }
+details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2px color-mix(in srgb, var(--module) 25%, transparent); }
 .piece-note { display: block; color: #435957; font-size: .78rem; font-weight: 400; white-space: normal; }
 /* 已有數量：項目、標準、已有、需補四欄。 */
 .owned-picker { display: grid; gap: .4rem; }
@@ -334,7 +356,117 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .unit-table tr.row-dragging td { opacity: .45; }
 .unit-table .count { color: var(--muted); font-size: .78rem; font-weight: 500; }
 
-@media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+/* 區塊標題列：標題在左、操作按鈕在右。 */
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.panel-head h2 { display: flex; align-items: center; gap: .5rem; margin: 0; }
+.panel-head h2::before { content: ''; flex: none; width: 4px; height: 1.05em; border-radius: 2px; background: var(--module); }
+.panel-tools { display: flex; gap: .4rem; align-items: center; }
+
+/* 依大隊分區的單位勾選：每個大隊一張卡片，左側色條為大隊識別色。 */
+.unit-picker { display: grid; gap: .6rem; }
+.picker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.picker-tools output { margin-left: auto; font-weight: 650; color: var(--ink); }
+.brigade-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .6rem; align-items: start; }
+.brigade-card { margin: 0; padding: .45rem .6rem .55rem; border: 1px solid color-mix(in srgb, var(--brigade) 30%, var(--border)); border-left: 5px solid var(--brigade); border-radius: 10px;
+  background: color-mix(in srgb, var(--brigade) 4%, #fff); min-width: 0; }
+.brigade-card legend { padding: 0 .3rem; margin-left: -.3rem; }
+.brigade-head { display: flex; align-items: center; gap: .45rem; font-weight: 700; color: var(--brigade); cursor: pointer; }
+.brigade-head small { color: var(--muted); font-weight: 500; font-size: .78rem; }
+.brigade-units { display: grid; gap: .1rem; }
+.unit-check { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .22rem .3rem; border-radius: 6px; font-size: .9rem; cursor: pointer; }
+.unit-check:hover { background: color-mix(in srgb, var(--brigade) 9%, #fff); }
+.unit-check small { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.unit-check.unit-head .unit-check-name { font-weight: 650; }
+.unit-check:has(input:checked) { background: color-mix(in srgb, var(--brigade) 12%, #fff); }
+
+/* 個人裝備配發標準：組合為一個區塊，成員縮排。 */
+.personal-table { width: 100%; border-collapse: collapse; }
+.personal-table th, .personal-table td { padding: .45rem .6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.personal-table thead th { background: #f4f7f6; font-size: .8rem; color: var(--muted); }
+.personal-table td.num { white-space: nowrap; }
+.personal-table .set-head th { background: var(--kind-bg); font-weight: 700; }
+.personal-table .set-head small { display: block; font-weight: 400; color: #4a3b70; font-size: .8rem; }
+.personal-table .set-member th { font-weight: 500; padding-left: 1.4rem; }
+.member-mark { color: var(--kind); margin-right: .3rem; }
+.personal-table.editing input { min-height: 34px; }
+.personal-table.editing .spec-input input { width: 90px; }
+
+/* 建議配發大清冊：第一欄固定，大隊列加底色，等級以綠、黃、紅區分。 */
+.lv-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; margin-bottom: .6rem; font-size: .85rem; color: var(--muted); }
+.lv-legend span:not(.lv) { margin-right: .4rem; }
+.lv { display: inline-grid; place-items: center; min-width: 1.7rem; height: 1.5rem; padding: 0 .3rem; border-radius: 999px; font-weight: 700; font-size: .85rem; }
+.lv-1 { background: var(--l1); color: #fff; }
+.lv-2 { background: #e2a400; color: #2b2100; }
+.lv-3 { background: var(--l3); color: #fff; }
+.lv-0 { background: #eef1f0; color: #9aa6a4; }
+.rec-board-wrap { overflow: auto; max-height: 75vh; border: 1px solid var(--border); border-radius: 10px; }
+.rec-board { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: .9rem; }
+.rec-board th, .rec-board td { padding: .32rem .5rem; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+.rec-board thead th { position: sticky; top: 0; z-index: 2; background: #f4f7f6; font-size: .8rem; vertical-align: bottom; }
+.rec-board .kit-head { display: inline-block; max-width: 7.5rem; white-space: normal; line-height: 1.25; }
+.rec-board th[scope="row"] { position: sticky; left: 0; z-index: 1; background: var(--paper); text-align: left; font-weight: 500; border-left: 5px solid var(--brigade, transparent); min-width: 9rem; }
+.rec-board thead th:first-child { left: 0; z-index: 3; text-align: left; }
+.rec-board tr.brigade-row th[scope="row"], .rec-board tr.brigade-row td { background: color-mix(in srgb, var(--brigade) 13%, #fff); }
+.rec-board tr.brigade-row th[scope="row"] { font-weight: 750; color: color-mix(in srgb, var(--brigade) 80%, #000); }
+.rec-board tr.brigade-row td, .rec-board tr.brigade-row th { border-top: 2px solid color-mix(in srgb, var(--brigade) 45%, #fff); }
+.rec-board tbody tr:hover td, .rec-board tbody tr:hover th { background: #f3f8f6; }
+.rec-board tfoot th, .rec-board tfoot td { position: sticky; bottom: 0; background: #f4f7f6; font-size: .78rem; color: var(--muted); font-weight: 600; }
+.rec-board tfoot th { left: 0; z-index: 2; }
+.lv-select { min-height: 30px; padding: .1rem .3rem; font-weight: 700; border-radius: 8px; text-align: center; }
+.lv-cell[data-level="1"] .lv-select { background: var(--l1-bg); border-color: var(--l1); color: var(--l1); }
+.lv-cell[data-level="2"] .lv-select { background: var(--l2-bg); border-color: #e2a400; color: var(--l2); }
+.lv-cell[data-level="3"] .lv-select { background: var(--l3-bg); border-color: var(--l3); color: var(--l3); }
+
+/* 戰力地圖：桌機地圖在左、單位清單在右；手機上下排列。 */
+.map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 1rem; align-items: start; }
+.map-panel { display: grid; gap: .6rem; }
+.map-controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; }
+.map-controls label:not(.inline) { min-width: 160px; }
+.map-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: .86rem; }
+.legend-item { display: inline-flex; align-items: center; gap: .35rem; }
+.map-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); background: #fff; }
+.map-dot[data-level="1"] { background: #23a05a; }
+.map-dot[data-level="2"] { background: #f0b400; }
+.map-dot[data-level="3"] { background: #d63a2f; }
+.map-dot[data-level="0"] { background: #fff; box-shadow: 0 0 0 1.5px #8b9896; }
+.map-dot[data-level="none"] { background: #2b6c8f; }
+.map-frame { position: relative; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #dcebf2; }
+#fire-map { display: block; width: 100%; height: min(78vh, 900px); min-height: 460px; touch-action: none; cursor: grab; user-select: none; }
+.map-frame.placing #fire-map { cursor: crosshair; }
+.map-sea { fill: #dcebf2; }
+.map-towns path { fill: #fbfaf5; stroke: #9db0ad; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.map-roads path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.map-roads .major { stroke: #e3922b; stroke-width: 2.6; }
+.map-roads .minor { stroke: #eebf73; stroke-width: 1.5; }
+.map-town-labels text { fill: #7d8e8b; text-anchor: middle; font-weight: 600; paint-order: stroke; stroke: #fbfaf5; stroke-width: .25em; letter-spacing: .08em; }
+.map-road-labels text { fill: #9a5a00; text-anchor: middle; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: .3em; }
+.marker circle { stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; fill: #2b6c8f; cursor: pointer; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
+.marker[data-level="1"] circle { fill: #23a05a; }
+.marker[data-level="2"] circle { fill: #f0b400; }
+.marker[data-level="3"] circle { fill: #d63a2f; }
+.marker[data-level="0"] circle { fill: #fff; stroke: #7d8b89; }
+.marker text { fill: #1f2f2d; font-weight: 600; paint-order: stroke; stroke: rgba(255, 255, 255, .9); stroke-width: .28em; pointer-events: none; }
+.marker.focused circle { stroke: var(--brigade); stroke-width: 4; }
+.marker:focus { outline: none; }
+.marker:focus-visible circle { stroke: #000; stroke-width: 3; }
+.map-zoom { position: absolute; top: .5rem; right: .5rem; display: flex; flex-direction: column; gap: .3rem; }
+.map-zoom .btn { min-width: 2.4rem; background: rgba(255, 255, 255, .95); }
+.map-info { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: center; padding: .5rem .7rem; border-left: 5px solid var(--brigade); border-radius: 8px; background: #f6f9f8; }
+.map-info small { flex-basis: 100%; color: var(--muted); }
+.map-hint { margin: 0; padding: .45rem .7rem; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.map-credit { margin: 0; color: var(--muted); font-size: .74rem; }
+.map-side { max-height: calc(78vh + 120px); overflow: auto; }
+.map-brigade { margin-bottom: .7rem; }
+.map-brigade h3 { margin: 0 0 .25rem; padding-left: .5rem; border-left: 4px solid var(--brigade); color: color-mix(in srgb, var(--brigade) 85%, #000); font-size: .9rem; }
+.map-brigade ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
+.map-brigade li { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+.map-unit { flex: 1; display: flex; align-items: center; gap: .45rem; padding: .25rem .35rem; border: 0; border-radius: 6px; background: none; text-align: left; font: inherit; font-size: .88rem; cursor: pointer; color: var(--ink); }
+.map-unit:hover:not(:disabled) { background: #eef4f2; }
+.map-unit:disabled { cursor: default; color: var(--muted); }
+.map-unit small { color: var(--warn); font-size: .74rem; }
+.map-brigade .link-button { font-size: .76rem; }
+
+@media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } .map-layout { grid-template-columns: minmax(0, 1fr); } .map-side { max-height: none; } }
 
 /* 手機專用排版：底部分頁列（拇指可及）、輸入框 16px 避免 iPhone 自動放大、按鈕至少 44px、表格改卡片。 */
 @media (max-width: 720px) {
@@ -411,9 +543,22 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
   .grid-table .choice-name { min-width: 0; }
   .grid-table .option-cell { min-width: 0; font-size: .8rem; }
   .grid-table .option-row th { padding-left: .5rem; }
+  .grid-table.grid-view th, .grid-table.grid-view td { padding: .35rem .3rem; }
+  .grid-table.grid-view th[scope="row"] { min-width: 0; }
+  .grid-table .set-detail { min-width: 0; font-size: .74rem; }
+  .set-list .part-row { grid-template-columns: minmax(0, 1fr) 48px auto; }
   .board, #group-board { grid-template-columns: minmax(0, 1fr); }
   .row-editor { padding: .75rem; }
   .edit-actions { position: sticky; bottom: calc(4.4rem + env(safe-area-inset-bottom)); background: inherit; padding-top: .4rem; }
   #notice { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .brigade-grid { grid-template-columns: minmax(0, 1fr); }
+  .unit-check { padding: .4rem .3rem; }
+  .unit-check input { width: 20px; height: 20px; }
+  #fire-map { height: 62vh; min-height: 360px; }
+  .map-zoom { top: auto; bottom: .4rem; right: .4rem; flex-direction: row; }
+  .map-zoom .btn { min-height: 34px; min-width: 2.2rem; padding: .2rem .5rem; font-size: .8rem; }
+  .map-controls label:not(.inline) { min-width: 0; flex: 1 1 140px; }
+  .rec-board-wrap { max-height: 70vh; }
+  .rec-board th[scope="row"] { min-width: 7rem; max-width: 9rem; white-space: normal; }
 }
 </style>

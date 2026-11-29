@@ -14,7 +14,7 @@ const binary = fileURLToPath(new URL('../node_modules/@google/clasp/build/src/in
 const owner = 'dev-owner@example.invalid';
 const project = { scriptId: 'mock-private-script', parentId: 'mock-private-spreadsheet', rootDir: 'source' };
 
-test('個人 DEV 建置限定擁有者及存取者身分，clasp 收錄 8 個應用程式檔案', t => {
+test('個人 DEV 建置限定擁有者及存取者身分，clasp 收錄 9 個應用程式檔案', t => {
   const directory = mkdtempSync(join(tmpdir(), 'fem-personal-build-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   preparePersonalDev(directory, owner, project);
@@ -25,7 +25,7 @@ test('個人 DEV 建置限定擁有者及存取者身分，clasp 收錄 8 個應
   const result = spawnSync(process.execPath, [binary, '-P', directory, 'status'], { cwd: directory, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   const tracked = result.stdout.split('Untracked files:')[0];
-  for (const name of ['Initialize.js', 'Domain.js', 'Application.js', 'Code.js', 'Client.html', 'Styles.html', 'Index.html', 'appsscript.json']) assert.ok(tracked.includes(name), tracked);
+  for (const name of ['Initialize.js', 'Domain.js', 'Application.js', 'Code.js', 'MapData.html', 'Client.html', 'Styles.html', 'Index.html', 'appsscript.json']) assert.ok(tracked.includes(name), tracked);
   assert.ok(!tracked.includes('Code.gs'));
 });
 

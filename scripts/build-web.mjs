@@ -43,7 +43,7 @@ export function webPage() {
     .replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">' + mobileMeta)
     .replace('<base target="_top">', '')
     .replace('<?!= styles ?>', () => read('Styles.html'))
-    .replace('<?!= client ?>', () => bootstrap + read('Client.html'));
+    .replace('<?!= client ?>', () => bootstrap + read('MapData.html') + read('Client.html'));
 }
 
 export function buildWeb(out = join(root, 'dist', 'web')) {

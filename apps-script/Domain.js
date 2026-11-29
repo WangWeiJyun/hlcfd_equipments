@@ -1,8 +1,8 @@
 const FEM = (() => {
   const schema = {
-    Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId'],
+    Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId', 'lat', 'lng'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Kits: ['id', 'name', 'active', 'tag', 'note'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -192,6 +192,21 @@ const FEM = (() => {
   }
 
   const headcount = value => value === '' || value === null || value === undefined ? '' : integer(value, '人數', 0, 100000);
+  // 地圖位置：緯度與經度須同時填寫或同時空白，限臺灣及離島範圍，存到小數第 5 位（約 1 公尺）。
+  const coordRange = { lat: [21, 27, '緯度'], lng: [118, 123, '經度'] };
+  function coordinate(value, axis) {
+    if (value === '' || value === null || value === undefined) return '';
+    const [min, max, name] = coordRange[axis];
+    const number = Number(value);
+    ensure(typeof value !== 'boolean' && Number.isFinite(number) && number >= min && number <= max, name + '須介於 ' + min + ' 至 ' + max + ' 度。');
+    return Math.round(number * 100000) / 100000;
+  }
+  function location(input, old) {
+    const lat = coordinate(input.lat === undefined ? old?.lat : input.lat, 'lat');
+    const lng = coordinate(input.lng === undefined ? old?.lng : input.lng, 'lng');
+    ensure((lat === '') === (lng === ''), '緯度與經度須同時填寫。');
+    return { lat, lng };
+  }
 
   function saveCatalog(data, context, input) {
     const fields = { Units: '單位', Groups: '功能群組', Equipment: '器材' };
@@ -204,6 +219,7 @@ const FEM = (() => {
     const entry = { id: old ? old.id : context.id(), name, active: active(input.active) };
     if (table === 'Groups') {
       entry.perPerson = old?.perPerson ?? '';
+      entry.personalSet = old?.personalSet ?? '';
       entry.measure = label(input.measure, '計量單位', 20);
       entry.tag = tagValue(input.tags ?? input.tag);
       entry.note = noteOf(input, old);
@@ -220,6 +236,7 @@ const FEM = (() => {
       entry.staffQuota = headcount(input.staffQuota ?? old?.staffQuota);
       entry.staffActual = headcount(input.staffActual ?? old?.staffActual);
       entry.parentId = unitParent(data, entry.id, input.parentId ?? old?.parentId ?? '');
+      Object.assign(entry, location(input, old));
     }
     if (table === 'Equipment') {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: optionalText(input.brand, '品牌', 120), model: optionalText(input.model, '型號', 120),
@@ -339,6 +356,15 @@ const FEM = (() => {
     for (const level of levels) entry['q' + level] = integer(input['q' + level], '第' + level + '級數量', 0, 10000);
     ensure(levels.some(level => entry['q' + level] > 0), '「' + (entry.name || data.Groups.find(group => group.id === entry.groupId)?.name) + '」請至少為一個等級設定數量。');
     update(data.KitParts, entry);
+    // 套組（只有一種內容的組合）：大清冊可直接送出每組內容，存成與組合同名的唯一選項；已有多個選項的組合須逐一編輯選項。
+    if (choice && input.items !== undefined) {
+      const options = data.KitOptions.filter(item => item.partId === entry.id);
+      ensure(options.length <= 1, '「' + entry.name + '」已有多個選項，請用「編輯選項」調整各選項內容。');
+      const option = { id: options[0]?.id || context.id(), partId: entry.id, name: entry.name, active: true, note: options[0]?.note || '' };
+      const items = optionItems(data, option, input.items, '「' + entry.name + '」每組內容');
+      update(data.KitOptions, option);
+      data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== option.id).concat(items);
+    }
     return entry;
   }
 
@@ -362,19 +388,24 @@ const FEM = (() => {
     return { kitId: kit.id, parts: entries.length };
   }
 
+  function optionItems(data, option, list, caption) {
+    ensure(Array.isArray(list) && list.length >= 1 && list.length <= 30, caption + '須包含 1 至 30 項器材。');
+    const items = list.map(item => {
+      const group = row(data.Groups, item?.groupId, '功能群組');
+      ensure(!option.active || group.active, caption + '包含已停用的功能群組。');
+      return { optionId: option.id, groupId: group.id, quantity: integer(item.quantity, '每組器材數量', 1, 10000) };
+    });
+    ensure(new Set(items.map(item => item.groupId)).size === items.length, caption + '的功能群組不可重複，請合併數量。');
+    return items;
+  }
+
   function saveKitOption(data, context, input) {
     const old = input.id ? row(data.KitOptions, input.id, '組合選項') : null;
     const part = row(data.KitParts, old ? old.partId : input.partId, '組合');
     ensure(!part.groupId, '只有組合可以加入選項。');
     const entry = { id: old ? old.id : context.id(), partId: part.id, name: label(input.name, '選項名稱'), active: active(input.active), note: noteOf(input, old) };
     ensure(!data.KitOptions.some(item => item.id !== entry.id && item.partId === part.id && item.name === entry.name), '這個組合已有相同名稱的選項。');
-    ensure(Array.isArray(input.items) && input.items.length >= 1 && input.items.length <= 30, '每個選項須包含 1 至 30 項器材。');
-    const items = input.items.map(item => {
-      const group = row(data.Groups, item?.groupId, '功能群組');
-      ensure(!entry.active || group.active, '選項包含已停用的功能群組。');
-      return { optionId: entry.id, groupId: group.id, quantity: integer(item.quantity, '選項器材數量', 1, 10000) };
-    });
-    ensure(new Set(items.map(item => item.groupId)).size === items.length, '同一個選項的功能群組不可重複，請合併數量。');
+    const items = optionItems(data, entry, input.items, '每個選項');
     update(data.KitOptions, entry);
     data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== entry.id).concat(items);
     audit(data, context, 'SAVE_KIT_OPTION', entry.id);
@@ -394,7 +425,9 @@ const FEM = (() => {
     const given = input && typeof input === 'object' && !Array.isArray(input) ? input : choiceMap(input);
     const result = {};
     for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.groupId && item['q' + level] > 0)) {
-      const option = data.KitOptions.find(item => item.id === given[part.id]);
+      const usable = data.KitOptions.filter(item => item.partId === part.id && item.active);
+      // 只有一個啟用選項（套組）時不必選擇，直接採用。
+      const option = data.KitOptions.find(item => item.id === given[part.id]) || (!given[part.id] && usable.length === 1 ? usable[0] : null);
       ensure(option && option.partId === part.id && option.active, '請為「' + part.name + '」選擇一個啟用的選項。');
       result[part.id] = option.id;
     }
@@ -487,6 +520,32 @@ const FEM = (() => {
     update(data.Recommendations, entry);
     audit(data, context, 'SAVE_RECOMMENDATION', entry.id);
     return entry;
+  }
+
+  // 建議配發大清冊：一次儲存多個「單位×系統」的建議等級，0 代表不配發（刪除建議）；整批驗證後才套用。
+  function saveKitRecommendations(data, context, input) {
+    ensure(Array.isArray(input.changes) && input.changes.length >= 1 && input.changes.length <= 2000, '請送出 1 至 2000 筆建議等級。');
+    ensure(new Set(input.changes.map(change => change?.unitId + '|' + change?.kitId)).size === input.changes.length, '同一單位與系統不可重複送出。');
+    const plan = input.changes.map(change => {
+      const unit = row(data.Units, change?.unitId, '消防單位');
+      const kit = row(data.Kits, change.kitId, '系統');
+      const level = integer(change.level, '建議等級', 0, 3);
+      ensure(!level || (unit.active && kit.active), '「' + unit.name + '」或「' + kit.name + '」已停用，無法設定建議等級。');
+      return { unit, kit, level };
+    });
+    let saved = 0, removed = 0;
+    for (const { unit, kit, level } of plan) {
+      const existing = data.Recommendations.find(entry => entry.unitId === unit.id && entry.kitId === kit.id && !entry.groupId);
+      if (!level) {
+        if (existing) { data.Recommendations = data.Recommendations.filter(entry => entry !== existing); removed++; }
+        continue;
+      }
+      update(data.Recommendations, { id: existing ? existing.id : context.id(), unitId: unit.id, groupId: '', quantity: level,
+        updatedAt: context.now, updatedBy: context.user.email, kitId: kit.id });
+      saved++;
+    }
+    audit(data, context, 'SAVE_KIT_RECOMMENDATIONS', saved + '/' + removed);
+    return { saved, removed };
   }
 
   // 刪除後回到「未設定建議值」；既有填報保留當時的建議量快照。
@@ -652,7 +711,8 @@ const FEM = (() => {
   }
 
   function choiceText(data, choices) {
-    const names = Object.entries(choiceMap(choices)).map(([partId, optionId]) =>
+    // 套組只有一種內容，不必列出所選選項。
+    const names = Object.entries(choiceMap(choices)).filter(([partId]) => data.KitOptions.filter(item => item.partId === partId).length > 1).map(([partId, optionId]) =>
       (data.KitParts.find(item => item.id === partId)?.name || '—') + '：' + (data.KitOptions.find(item => item.id === optionId)?.name || '—'));
     return names.length ? '（' + names.join('；') + '）' : '';
   }
@@ -775,6 +835,29 @@ const FEM = (() => {
     return group;
   }
 
+  // 個人裝備配發標準一次儲存：每人配發量（空白為未設定）與所屬組合（例如半面罩、濾罐、濾棉同屬「呼吸防護組」）。
+  function savePersonalStandards(data, context, input) {
+    ensure(Array.isArray(input.entries) && input.entries.length >= 1 && input.entries.length <= 300, '請送出 1 至 300 項個人裝備。');
+    ensure(new Set(input.entries.map(entry => entry?.groupId)).size === input.entries.length, '同一項個人裝備不可重複送出。');
+    for (const entry of input.entries) {
+      const group = row(data.Groups, entry?.groupId, '功能群組');
+      ensure(group.active && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item))), '「' + group.name + '」不是個人裝備。');
+      group.perPerson = entry.perPerson === '' || entry.perPerson === null ? '' : integer(entry.perPerson, '「' + group.name + '」每人配發量', 0, 100000);
+      group.personalSet = entry.personalSet ? label(entry.personalSet, '組合名稱', 40) : '';
+    }
+    audit(data, context, 'SAVE_PERSONAL_STANDARDS', String(input.entries.length));
+    return { count: input.entries.length };
+  }
+
+  // 管理員在地圖上標定單位位置；緯度與經度皆空白時恢復預設位置。
+  function saveUnitLocation(data, context, input) {
+    ensure(context.user.role === 'ADMIN', '此角色無權維護消防單位。');
+    const unit = row(data.Units, input.id, '單位');
+    Object.assign(unit, location({ lat: input.lat ?? '', lng: input.lng ?? '' }, null));
+    audit(data, context, 'SAVE_UNIT_LOCATION', unit.id);
+    return unit;
+  }
+
   function allocatePersonal(data, context, input) {
     const item = row(data.PlanItems, input.planItemId, '採購選品');
     const group = row(data.Groups, item.groupId, '功能群組');
@@ -831,7 +914,8 @@ const FEM = (() => {
   }
 
   function seed(data, now, id) {
-    data.Units.push({ id: 'unit-east', name: '模擬東區分隊', active: true }, { id: 'unit-west', name: '模擬西區分隊', active: true });
+    // 模擬單位的位置為花蓮縣境內的虛構座標，僅供預覽地圖。
+    data.Units.push({ id: 'unit-east', name: '模擬東區分隊', active: true, lat: 23.97, lng: 121.58 }, { id: 'unit-west', name: '模擬西區分隊', active: true, lat: 23.66, lng: 121.42 });
     data.Users.push({ email: 'instructor@example.invalid', role: 'INSTRUCTOR', unitId: '', active: true },
       { email: 'procurement@example.invalid', role: 'PROCUREMENT', unitId: '', active: true },
       { email: 'unit@example.invalid', role: 'UNIT', unitId: 'unit-east', active: true },
@@ -856,6 +940,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, personalModel, savePersonalRate, allocatePersonal, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    authorize, personalModel, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();
