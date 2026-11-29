@@ -2,7 +2,7 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Kits: ['id', 'name', 'active', 'tag', 'note'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -203,6 +203,7 @@ const FEM = (() => {
     const name = table === 'Equipment' ? optionalText(input.name, '名稱', 120) : label(input.name, fields[table] + '名稱');
     const entry = { id: old ? old.id : context.id(), name, active: active(input.active) };
     if (table === 'Groups') {
+      entry.perPerson = old?.perPerson ?? '';
       entry.measure = label(input.measure, '計量單位', 20);
       entry.tag = tagValue(input.tags ?? input.tag);
       entry.note = noteOf(input, old);
@@ -761,6 +762,38 @@ const FEM = (() => {
     return entry;
   }
 
+  function personalModel(group, item) {
+    return group.active && item.active && groupsOf(item).includes(group.id) &&
+      (tagList(group.tag).includes('個人裝備') || tagList(item.tag).includes('個人裝備'));
+  }
+
+  function savePersonalRate(data, context, input) {
+    const group = row(data.Groups, input.groupId, '功能群組');
+    ensure(group.active && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item))), '請選擇個人裝備。');
+    group.perPerson = integer(input.perPerson, '每人配發量', 0, 100000);
+    audit(data, context, 'SAVE_PERSONAL_RATE', group.id);
+    return group;
+  }
+
+  function allocatePersonal(data, context, input) {
+    const item = row(data.PlanItems, input.planItemId, '採購選品');
+    const group = row(data.Groups, item.groupId, '功能群組');
+    ensure(!item.scope && personalModel(group, row(data.Equipment, item.equipmentId, '器材')), '請選擇個人裝備的全套選品。');
+    ensure(group.perPerson > 0 && group.perPerson === input.perPerson, '每人配發量已異動，請重新核對。');
+    ensure(Array.isArray(input.units) && input.units.length && new Set(input.units.map(entry => entry.id)).size === input.units.length, '請選擇單位且不可重複。');
+    ensure(typeof input.operationId === 'string' && /^[a-zA-Z0-9_-]{12,45}$/.test(input.operationId), '配發交易識別碼格式有誤。');
+    let total = 0;
+    input.units.forEach((entry, index) => {
+      const unit = row(data.Units, entry.id, '配發單位');
+      ensure(unit.active && Number.isSafeInteger(unit.staffActual) && unit.staffActual >= 0 && unit.staffActual === entry.people, '請核對「' + unit.name + '」的實際人數。');
+      const quantity = unit.staffActual * group.perPerson;
+      if (quantity) allocate(data, context, { operationId: input.operationId + '-' + index, planItemId: item.id, date: input.date, unitId: unit.id, quantity });
+      total += quantity;
+    });
+    ensure(total > 0, '所選單位的總人數為 0。');
+    return { quantity: total };
+  }
+
   function quoteLinks(data, quoteId, equipmentIds) {
     ensure(Array.isArray(equipmentIds) && equipmentIds.length > 0 && equipmentIds.length <= 100, '每張估價單須關聯 1 至 100 項器材。');
     const ids = [...new Set(equipmentIds)];
@@ -823,6 +856,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    authorize, personalModel, savePersonalRate, allocatePersonal, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

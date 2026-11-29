@@ -3,6 +3,8 @@ function createFEMApp_() {
   const admin = ['ADMIN'];
   const actions = {
     dashboard: readRoles,
+    savePersonalRate: FEM.catalogers,
+    allocatePersonal: FEM.staff,
     saveCatalog: FEM.catalogers,
     saveUnitOrder: admin,
     deleteCatalog: FEM.catalogers,
@@ -33,7 +35,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { savePersonalRate: FEM.savePersonalRate, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
@@ -174,9 +176,9 @@ function createFEMApp_() {
   }
 
   function validateTables(data) {
-    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare'];
+    const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId'];
+      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -217,6 +219,7 @@ function createFEMApp_() {
       return Object.keys(picked).length === parts.length &&
         parts.every(part => maps.KitOptions.get(picked[part.id])?.partId === part.id);
     };
+    for (const group of data.Groups) if (group.perPerson !== '') FEM.integer(group.perPerson, '每人配發量', 0, 100000);
     for (const part of data.KitParts) {
       FEM.ensure(maps.Kits.has(part.kitId) && (part.groupId ? maps.Groups.has(part.groupId) && part.name === '' : part.name !== '' && part.length === '') &&
         FEM.levels.every(level => part['q' + level] <= 10000) &&

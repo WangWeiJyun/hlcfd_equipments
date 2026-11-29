@@ -737,3 +737,25 @@ test('試算表寫入失敗時回收孤兒附件，且保留可能已提交的�
   runtime.write = write;
   assert.equal(act('uploadQuote', payload).id, payload.operationId);
 });
+
+test('個人裝備依所選單位實際人數配發，權限、庫存及紀錄整批一致', () => {
+  const { act } = fresh();
+  act('saveCatalog', { table: 'Groups', id: groupId, name: '模擬手套', measure: '雙', active: true, tags: ['個人裝備'] });
+  const standard = { groupId, perPerson: 2 };
+  assert.throws(() => act('savePersonalRate', standard, role.UNIT), /無權/);
+  act('savePersonalRate', standard, role.INSTRUCTOR);
+  const units = [{ id: unitId, people: 2 }, { id: 'unit-west', people: 3 }];
+  for (const unit of units) act('saveCatalog', { table: 'Units', id: unit.id, name: '模擬' + unit.id, active: true, staffActual: unit.people });
+  const plan = act('savePlan', { year, name: '模擬個裝', budget: 1000 });
+  const next = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 10, unitPrice: 10 });
+  act('confirmPlan', { planId: plan.id, version: next.version });
+  const payload = { planItemId: act('dashboard').items[0].id, perPerson: 2, units, date, operationId: 'mock-personal-batch' };
+  assert.throws(() => act('allocatePersonal', payload, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('allocatePersonal', { ...payload, units: [units[0], units[0]] }), /不可重複/);
+  assert.throws(() => act('allocatePersonal', { ...payload, units: [units[0], { ...units[1], people: 9 }] }), /核對/);
+  assert.equal(act('dashboard').history.length, 0);
+  assert.equal(act('allocatePersonal', payload).quantity, 10);
+  act('allocatePersonal', payload);
+  assert.deepEqual(Array.from(act('dashboard').history, entry => entry.quantity), [4, 6]);
+  assert.throws(() => act('allocatePersonal', { ...payload, operationId: 'second-personal-batch' }), /超過尚可/);
+});
