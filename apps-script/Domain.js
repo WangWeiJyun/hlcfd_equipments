@@ -198,6 +198,20 @@ const FEM = (() => {
     return { count: ids.length };
   }
 
+  function moveCatalogGroup(data, context, input) {
+    const group = row(data.Groups, input.id, '功能群組');
+    const target = row(data.Groups, input.targetId, '目標功能群組');
+    const tags = tagList(group.tag);
+    const targetTags = tagList(target.tag);
+    const sameSection = tags.length ? tags.some(tag => targetTags.includes(tag)) : !targetTags.length;
+    ensure(group.id !== target.id && sameSection && ['before', 'after'].includes(input.position), '請在同一標籤區段內調整功能群組順序。');
+    const groups = data.Groups.filter(entry => entry.id !== group.id);
+    groups.splice(groups.indexOf(target) + (input.position === 'after' ? 1 : 0), 0, group);
+    data.Groups = groups;
+    audit(data, context, 'SORT_GROUPS', group.id);
+    return { id: group.id };
+  }
+
   const headcount = value => value === '' || value === null || value === undefined ? '' : integer(value, '人數', 0, 100000);
   // 地圖位置：緯度與經度須同時填寫或同時空白，限臺灣及離島範圍，存到小數第 5 位（約 1 公尺）。
   const coordRange = { lat: [21, 27, '緯度'], lng: [118, 123, '經度'] };
@@ -1244,6 +1258,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

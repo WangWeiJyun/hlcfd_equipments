@@ -397,3 +397,7 @@ GitHub Actions 的瀏覽器流程在 `999bad5` 失敗：新增備註欄後器材
 ## 2026-11-29 採購系統分項與個人裝備
 
 以模擬資料執行 `npm ci`、`npm run check`、`npm test`（50 項）及 `npm run test:browser`（Chromium 桌機與 390px 手機），全部通過。驗證部分系統品項的試算、排除未勾選組合、依兩單位共 5 人每人 2 雙合計 10 雙，以及採購確認、CSV 與備份還原。Google DEV 實機待驗。
+
+## 2026-11-29 功能群組排序
+
+以模擬資料執行 `npm ci`、`npm run check`、`npm test`（51 項）和 `npm run test:browser`，全部通過。驗證桌機滑鼠拖曳、鍵盤上下鍵、390px 手機觸控、標籤區段限制、角色權限與備份保留順序。Google DEV 實機待驗。

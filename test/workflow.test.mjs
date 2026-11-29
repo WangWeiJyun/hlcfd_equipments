@@ -1064,3 +1064,20 @@ test('採購可指定系統品項與個人裝備，備份還原後仍按所選�
   current = restored('selectItem', { planId: plan.id, version: current.version, equipmentId: item.id, quantity: 10, unitPrice: 10 });
   assert.equal(restored('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
 });
+
+test('功能群組順序由教官團調整並保留於備份，禁止跨標籤移動', () => {
+  const { act } = fresh();
+  const move = { id: 'group-rope', targetId: 'group-carabiner', position: 'after' };
+  const ids = () => act('dashboard').groups.map(group => group.id);
+  const original = ids();
+  assert.throws(() => act('moveCatalogGroup', move, role.PROCUREMENT), /無權/);
+  assert.throws(() => act('moveCatalogGroup', { ...move, targetId: 'group-light' }, role.INSTRUCTOR), /同一標籤/);
+  same(ids(), original);
+  act('moveCatalogGroup', move, role.INSTRUCTOR);
+  const sorted = ids();
+  assert.equal(sorted.indexOf(move.id), sorted.indexOf(move.targetId) + 1);
+  same(sorted.filter(id => id !== move.id), original.filter(id => id !== move.id));
+  const restored = memoryEnvironment({ admin: 'newadmin@example.invalid' }).act;
+  restored('restoreBackup', { content: act('exportBackup').content });
+  same(restored('dashboard').groups.map(group => group.id), sorted);
+});

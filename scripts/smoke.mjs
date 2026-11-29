@@ -59,6 +59,23 @@ try {
   assert.equal((await groupRows.allTextContents()).every(row => row.includes('模擬備用鉤環')), true);
   await page.getByRole('button', { name: '清除篩選' }).click();
   assert.equal(await groupRows.count() > 2, true);
+  const ropeSection = groupTable.locator('tbody', { has: page.locator('.section-row', { hasText: '繩索救援' }) });
+  const ropeGroups = ropeSection.locator('tr[data-catalog-group]');
+  const groupOrder = () => ropeGroups.evaluateAll(rows => rows.map(row => row.dataset.catalogGroup));
+  const originalGroupOrder = await groupOrder();
+  const firstGroupHandle = ropeGroups.first().locator('[data-group-drag]');
+  await firstGroupHandle.evaluate(handle => handle.scrollIntoView({ block: 'center' }));
+  const sourceGroupBox = await firstGroupHandle.boundingBox();
+  const nextGroupBox = await ropeGroups.nth(1).boundingBox();
+  await page.mouse.move(sourceGroupBox.x + sourceGroupBox.width / 2, sourceGroupBox.y + sourceGroupBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(nextGroupBox.x + 16, nextGroupBox.y + nextGroupBox.height * .8, { steps: 6 });
+  await page.mouse.up();
+  await status('功能群組順序已儲存。');
+  assert.deepEqual(await groupOrder(), [originalGroupOrder[1], originalGroupOrder[0], ...originalGroupOrder.slice(2)]);
+  await ropeGroups.nth(1).locator('[data-group-drag]').press('ArrowUp');
+  await status('功能群組順序已儲存。');
+  assert.deepEqual(await groupOrder(), originalGroupOrder);
   await spareRow.getByRole('button', { name: '編輯' }).click();
   const editRow = page.locator('tr', { has: page.locator('[form="row-edit"][name="measure"]') });
   await editRow.locator('[name="measure"]').fill('組');
@@ -737,6 +754,19 @@ try {
   assert.ok((await editor.boundingBox()).width > 300, '手機就地編輯區太窄');
   await phone.locator('[form="row-edit"][name="name"]').press('Escape');
   assert.equal(await editor.count(), 0);
+
+  const mobileGroups = phone.locator('.group-table tbody', { has: phone.locator('.section-row', { hasText: '繩索救援' }) }).locator('tr[data-catalog-group]');
+  const startingGroup = await mobileGroups.first().getAttribute('data-catalog-group');
+  const touchHandle = mobileGroups.first().locator('[data-group-drag]');
+  await touchHandle.evaluate(handle => window.scrollBy(0, handle.getBoundingClientRect().top - 100));
+  const touchGroupBox = await touchHandle.boundingBox();
+  const touchNextBox = await mobileGroups.nth(1).boundingBox();
+  const groupTouch = await mobile.newCDPSession(phone);
+  await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touchGroupBox.x + 10, y: touchGroupBox.y + 10 }] });
+  await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: touchNextBox.x + 16, y: touchNextBox.y + touchNextBox.height * .7 }] });
+  await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await phone.getByRole('status').getByText('功能群組順序已儲存。').waitFor();
+  assert.equal(await mobileGroups.nth(1).getAttribute('data-catalog-group'), startingGroup);
 
   // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
   const pilotPage = await desktop.newPage();
