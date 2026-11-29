@@ -1027,3 +1027,40 @@ test('同一單位的多套系統共用同一器材：標準與採購需要量�
   current = act('selectItem', { planId: other.id, version: current.version, equipmentId: 'equipment-fan', quantity: 2, unitPrice: 100 });
   assert.throws(() => act('confirmPlan', { planId: other.id, version: current.version }), /排煙通風」3 台，目前選品 2 台/);
 });
+
+test('採購可指定系統品項與個人裝備，備份還原後仍按所選範圍確認', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬分項採購系統', active: true });
+  const rope = act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', length: 50, q1: 2, q2: 0, q3: 0 });
+  act('saveKitPart', { kitId: kit.id, name: '本次不買的組合', q1: 1, q2: 1, q3: 1 });
+  const personal = act('saveCatalog', { table: 'Groups', name: '模擬個人裝備手套', tags: ['個人裝備'], measure: '雙', active: true });
+  const item = act('saveCatalog', { table: 'Equipment', groupId: personal.id, name: '模擬手套', price: 10, active: true });
+  act('savePersonalRate', { groupId: personal.id, perPerson: 2 });
+  act('saveCatalog', { table: 'Units', id: unitId, name: '模擬東區分隊', active: true, staffActual: 2 });
+  const plan = act('savePlan', { year, name: '模擬分項採購案', budget: 100000 });
+  const regular = { planId: plan.id, version: plan.version, kitId: kit.id,
+    lines: [{ unitId, level: 1, quantity: 1, owned: { [rope.id]: 1 } }] };
+  assert.throws(() => act('savePlanKits', { ...regular, partIds: [] }), /勾選有效/);
+  assert.throws(() => act('savePlanKits', { ...regular, partIds: ['其他系統'] }), /勾選有效/);
+  const partial = act('savePlanKits', { ...regular, partIds: [rope.id] });
+  const personalInput = { planId: plan.id, version: partial.version, personal: true, groupIds: [personal.id] };
+  assert.throws(() => act('savePlanKits', { ...personalInput, lines: [{ unitId }, { unitId: 'unit-west' }] }), /實際人數/);
+  assert.equal(act('dashboard').planKits.filter(line => line.planId === plan.id).length, 1);
+  act('saveCatalog', { table: 'Units', id: 'unit-west', name: '模擬西區分隊', active: true, staffActual: 3 });
+  let current = act('savePlanKits', { ...personalInput, lines: [{ unitId }, { unitId: 'unit-west' }] });
+  const sameUnit = act('savePlanKits', { ...personalInput, version: current.version, lines: [{ unitId }] });
+  const rows = act('dashboard').planKits.filter(line => line.planId === plan.id);
+  assert.equal(rows.length, 3);
+  assert.equal(rows.find(line => line.kitId === kit.id).partIds, JSON.stringify([rope.id]));
+  same(rows.filter(line => line.personalNeeds).map(line => JSON.parse(line.personalNeeds)[personal.id]).sort(), [4, 6]);
+
+  const restored = memoryEnvironment({ admin: 'newadmin@example.invalid' }).act;
+  restored('restoreBackup', { content: act('exportBackup').content });
+  assert.match(restored('exportPlan', { planId: plan.id }), /指定品項：繩索救援繩/);
+  assert.match(restored('exportPlan', { planId: plan.id }), /個人裝備：模擬個人裝備手套/);
+  current = restored('selectItem', { planId: plan.id, version: sameUnit.version, equipmentId: 'equipment-rope-a', quantity: 50, unitPrice: 2 });
+  current = restored('selectItem', { planId: plan.id, version: current.version, equipmentId: item.id, quantity: 9, unitPrice: 10 });
+  assert.throws(() => restored('confirmPlan', { planId: plan.id, version: current.version }), /手套」10 雙/);
+  current = restored('selectItem', { planId: plan.id, version: current.version, equipmentId: item.id, quantity: 10, unitPrice: 10 });
+  assert.equal(restored('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
+});

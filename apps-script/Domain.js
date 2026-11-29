@@ -14,7 +14,7 @@ const FEM = (() => {
     QuoteEquipment: ['quoteId', 'equipmentId'],
     Plans: ['id', 'year', 'name', 'budget', 'status', 'version', 'updatedAt'],
     PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare'],
-    PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned'],
+    PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned', 'partIds', 'personalNeeds'],
     Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind', 'stockKey'],
     // 各單位器材的最新數量：以「單位＋功能群組＋每條長度」為鍵（長度空白時以計量單位計，有長度時以條數計）。
     Stocks: ['unitId', 'groupId', 'length', 'quantity', 'updatedAt', 'updatedBy', 'source'],
@@ -25,7 +25,7 @@ const FEM = (() => {
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
-    Recommendations: ['kitId', 'sets'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
+    Recommendations: ['kitId', 'sets'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
@@ -303,7 +303,7 @@ const FEM = (() => {
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const entry = row(data[table], input.id, fields[table]);
     const references = {
-      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId']],
+      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId']],
       Groups: [['器材型號', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['組合選項', data.KitOptionItems, 'groupId'],
         ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId']],
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
@@ -318,6 +318,8 @@ const FEM = (() => {
       if (picked(data.Demands)) used.push('需求填報');
       if (picked(data.PlanKits)) used.push('採購案');
     }
+    if (table === 'KitParts' && data.PlanKits.some(line => planPartIds(line.partIds).includes(entry.id))) used.push('採購範圍');
+    if (table === 'Groups' && data.PlanKits.some(line => Object.prototype.hasOwnProperty.call(choiceMap(line.personalNeeds), entry.id))) used.push('個人裝備採購');
     ensure(!used.length, fields[table] + '已用於' + used.join('、') + '，無法刪除。請先移除相關資料，或改為停用。');
     data[table] = data[table].filter(item => item.id !== entry.id);
     if (table === 'KitOptions') data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== entry.id);
@@ -435,11 +437,18 @@ const FEM = (() => {
     } catch { return {}; }
   }
 
+  function planPartIds(value) {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  }
+
   // 依等級整理需要選擇的組合，回傳固定順序的 JSON，例如 {"提拉組合ID":"選項二ID"}；該級數量為 0 的組合不需選擇。
-  function resolveChoices(data, kitId, level, input) {
+  function resolveChoices(data, kitId, level, input, partIds = []) {
     const given = input && typeof input === 'object' && !Array.isArray(input) ? input : choiceMap(input);
     const result = {};
-    for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.groupId && item['q' + level] > 0)) {
+    for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.groupId && item['q' + level] > 0 && (!partIds.length || partIds.includes(item.id)))) {
       const usable = data.KitOptions.filter(item => item.partId === part.id && item.active);
       // 只有一個啟用選項（套組）時不必選擇，直接採用。
       const option = data.KitOptions.find(item => item.id === given[part.id]) || (!given[part.id] && usable.length === 1 ? usable[0] : null);
@@ -458,13 +467,13 @@ const FEM = (() => {
   }
 
   // 系統等級是配發標準；單位已有的數量以 {"系統內容ID":數量} 記錄（功能群組列為條數或個數，組合列為組數），實際需補＝標準－已有，最少 0。
-  function resolveOwned(data, kitId, level, input, unitId, sets = 1) {
+  function resolveOwned(data, kitId, level, input, unitId, sets = 1, partIds = []) {
     const given = input && typeof input === 'object' && !Array.isArray(input) ? input : choiceMap(input);
     const unit = unitId ? data.Units.find(item => item.id === unitId) : null;
     const result = {};
     for (const [partId, value] of Object.entries(given)) {
       const part = data.KitParts.find(item => item.id === partId && item.kitId === kitId);
-      ensure(part, '已有數量對應的系統內容有誤。');
+      ensure(part && (!partIds.length || partIds.includes(partId)), '已有數量對應的系統內容有誤。');
       const owned = integer(value, '「' + (part.name || data.Groups.find(group => group.id === part.groupId)?.name || '') + '」已有數量', 0, 100000);
       ensure(owned <= partCount(part, level, unit) * sets, '「' + (part.name || data.Groups.find(group => group.id === part.groupId)?.name || '') + '」已有數量不可超過該級標準。');
       if (owned) result[partId] = owned;
@@ -473,13 +482,13 @@ const FEM = (() => {
   }
 
   // 需補數量以整批計：標準×套數－已有（已有為各套合計），最少 0。
-  function kitNeeds(data, kitId, level, choices, unitId, owned, sets = 1) {
+  function kitNeeds(data, kitId, level, choices, unitId, owned, sets = 1, partIds = []) {
     const picked = choiceMap(choices);
     const have = choiceMap(owned);
     const unit = unitId ? data.Units.find(item => item.id === unitId) : null;
     const needs = {};
     const add = (groupId, quantity) => { if (quantity) needs[groupId] = (needs[groupId] || 0) + quantity; };
-    for (const part of data.KitParts.filter(item => item.kitId === kitId)) {
+    for (const part of data.KitParts.filter(item => item.kitId === kitId && (!partIds.length || partIds.includes(item.id)))) {
       const count = Math.max(0, partCount(part, level, unit) * sets - (Number(have[part.id]) || 0));
       if (part.groupId) add(part.groupId, count * (part.length || 1));
       else for (const item of data.KitOptionItems.filter(entry => entry.optionId === picked[part.id])) add(item.groupId, count * item.quantity);
@@ -707,29 +716,56 @@ const FEM = (() => {
   }
 
   // 採購案的系統一律對應單位（分隊），才能依單位人數、已有數量與跨系統共用計算需要量。
-  function placePlanKit(data, context, plan, kit, level, input, unitId, quantity, ownedInput) {
+  function placePlanKit(data, context, plan, kit, level, input, unitId, quantity, ownedInput, partIds = []) {
     ensure(unitId, '請指定單位：採購案的系統須對應到分隊。');
     ensure(row(data.Units, unitId, '單位').active, '單位須為啟用狀態。');
-    const choices = resolveChoices(data, kit.id, level, input);
-    const owned = resolveOwned(data, kit.id, level, ownedInput, unitId, quantity);
+    const partIdsText = partIds.length ? label(JSON.stringify(partIds), '採購品項', 50000) : '';
+    ensure(!partIds.length || data.KitParts.some(part => partIds.includes(part.id) && part['q' + level] > 0), '所選品項在此單位的等級沒有配發數量。');
+    const choices = resolveChoices(data, kit.id, level, input, partIds);
+    const owned = resolveOwned(data, kit.id, level, ownedInput, unitId, quantity, partIds);
     const same = data.PlanKits.find(line => line.planId === plan.id && line.kitId === kit.id && line.level === level && line.choices === choices &&
-      (line.unitId || '') === unitId && (line.owned || '') === owned);
-    return update(data.PlanKits, { id: same ? same.id : context.id(), planId: plan.id, kitId: kit.id, level, choices, quantity, unitId, owned });
+      (line.unitId || '') === unitId && (line.owned || '') === owned && (line.partIds || '') === partIdsText);
+    return update(data.PlanKits, { id: same ? same.id : context.id(), planId: plan.id, kitId: kit.id, level, choices, quantity, unitId, owned, partIds: partIdsText, personalNeeds: '' });
   }
 
   // 一次為多個單位加入同一系統：每個單位各一列，等級、套數、組合選項與已有數量可各不相同；整批驗證後才套用。
   function savePlanKits(data, context, input) {
     const plan = draft(data, input);
-    const kit = row(data.Kits, input.kitId, '系統');
-    ensure(kit.active, '系統必須為啟用狀態。');
     ensure(Array.isArray(input.lines) && input.lines.length >= 1 && input.lines.length <= 500, '請選擇 1 至 500 個單位。');
     ensure(new Set(input.lines.map(line => line?.unitId)).size === input.lines.length, '同一單位不可重複。');
-    for (const line of input.lines) {
-      placePlanKit(data, context, plan, kit, integer(line.level, '等級', 1, 3), line.choices, line.unitId, integer(line.quantity, '套數', 1, 100000), line.owned);
+    if (input.personal === true) {
+      const eligible = data.Groups.filter(group => group.perPerson > 0 && data.Equipment.some(item => personalModel(group, item)));
+      const groupIds = selectedPlanIds(input.groupIds, eligible, '個人裝備');
+      for (const line of input.lines) placePlanPersonal(data, context, plan, line.unitId, groupIds);
+    } else {
+      const kit = row(data.Kits, input.kitId, '系統');
+      ensure(kit.active, '系統必須為啟用狀態。');
+      const parts = data.KitParts.filter(part => part.kitId === kit.id);
+      const ids = input.partIds === undefined ? [] : selectedPlanIds(input.partIds, parts, '系統品項');
+      const partIds = ids.length === parts.length ? [] : ids;
+      for (const line of input.lines) {
+        placePlanKit(data, context, plan, kit, integer(line.level, '等級', 1, 3), line.choices, line.unitId, integer(line.quantity, '套數', 1, 100000), line.owned, partIds);
+      }
     }
     touchPlan(plan, context);
     audit(data, context, 'SAVE_PLAN_KITS', plan.id + '/' + input.lines.length);
     return { ...plan, added: input.lines.length };
+  }
+
+  function selectedPlanIds(ids, eligible, caption) {
+    ensure(Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length &&
+      ids.every(id => eligible.some(entry => entry.id === id)), '請勾選有效的' + caption + '。');
+    return [...ids].sort();
+  }
+
+  function placePlanPersonal(data, context, plan, unitId, groupIds) {
+    const unit = row(data.Units, unitId, '單位');
+    ensure(unit.active, '單位須為啟用狀態。');
+    const people = integer(unit.staffActual, '「' + unit.name + '」實際人數', 0, 100000);
+    const needs = Object.fromEntries(groupIds.map(id => [id, people * row(data.Groups, id, '功能群組').perPerson]));
+    const same = data.PlanKits.find(line => line.planId === plan.id && !line.kitId && line.unitId === unitId);
+    update(data.PlanKits, { id: same?.id || context.id(), planId: plan.id, kitId: '', level: '', choices: '', quantity: 1,
+      unitId, owned: '', partIds: '', personalNeeds: label(JSON.stringify(needs), '個人裝備需要量', 50000) });
   }
 
   // 依當年度需求一次帶入：每個填報此系統的單位各一列、一套，保留各單位的等級與組合選項。
@@ -755,7 +791,9 @@ const FEM = (() => {
       const kits = units.get(unitKey);
       if (!kits.has(line.kitId)) kits.set(line.kitId, {});
       const sum = kits.get(line.kitId);
-      for (const [groupId, count] of Object.entries(kitNeeds(data, line.kitId, line.level, line.choices, line.unitId, line.owned, line.quantity))) sum[groupId] = (sum[groupId] || 0) + count;
+      const counts = line.personalNeeds ? choiceMap(line.personalNeeds) :
+        kitNeeds(data, line.kitId, line.level, line.choices, line.unitId, line.owned, line.quantity, planPartIds(line.partIds));
+      for (const [groupId, count] of Object.entries(counts)) if (count) sum[groupId] = (sum[groupId] || 0) + count;
     }
     for (const kits of units.values()) {
       const shared = {};
@@ -1161,7 +1199,17 @@ const FEM = (() => {
     const remaining = plan.budget - planTotal(data, plan.id);
     const status = plan.status === 'CONFIRMED' ? '已確認' : '草稿';
     for (const line of data.PlanKits.filter(entry => entry.planId === plan.id)) {
-      rows.push([plan.year, plan.name, status, '系統：' + row(data.Kits, line.kitId, '系統').name + '／第' + line.level + '級' + choiceText(data, line.choices) + ownedText(data, line.owned) + (line.unitId ? '／' + (data.Units.find(unit => unit.id === line.unitId)?.name || '—') : ''), '套', line.quantity, '', '', plan.budget, remaining]);
+      if (line.personalNeeds) {
+        for (const [groupId, count] of Object.entries(choiceMap(line.personalNeeds))) {
+          const group = row(data.Groups, groupId, '功能群組');
+          rows.push([plan.year, plan.name, status, '個人裝備：' + group.name + '／' + row(data.Units, line.unitId, '單位').name, group.measure, count, '', '', plan.budget, remaining]);
+        }
+        continue;
+      }
+      const partIds = planPartIds(line.partIds);
+      const selected = data.KitParts.filter(part => partIds.includes(part.id)).map(part => part.name || row(data.Groups, part.groupId, '功能群組').name + (part.length ? '（每條 ' + part.length + '）' : ''));
+      const scopeText = selected.length ? '／指定品項：' + selected.join('、') : '';
+      rows.push([plan.year, plan.name, status, '系統：' + row(data.Kits, line.kitId, '系統').name + '／第' + line.level + '級' + choiceText(data, line.choices) + scopeText + ownedText(data, line.owned) + (line.unitId ? '／' + (data.Units.find(unit => unit.id === line.unitId)?.name || '—') : ''), '套', line.quantity, '', '', plan.budget, remaining]);
     }
     for (const item of items) rows.push([plan.year, plan.name, status, item.itemLabel, item.measure, item.quantity, item.unitPrice, item.quantity * item.unitPrice, plan.budget, remaining, item.spare || 0,
       categoryNames[categoryOf(data.Equipment.find(entry => entry.id === item.equipmentId), item.unitPrice)] || '未分類']);
@@ -1197,5 +1245,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

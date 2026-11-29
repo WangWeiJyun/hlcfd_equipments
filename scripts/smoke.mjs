@@ -638,6 +638,16 @@ try {
   await eastLine.getByText('第三級').waitFor();
   assert.match(await eastLine.innerText(), /繩索救援繩 200 條[\s\S]*繩索救援滑輪 2 個/);
   assert.match(await kitAdd.locator('.budget-box').innerText(), /本次加入估算\s*NT\$ [\d,]+～[\d,]+[\s\S]*採購案預算\s*NT\$ 100,000/);
+  const partPicker = kitAdd.locator('#plan-item-picker');
+  await partPicker.locator('summary').click();
+  await partPicker.getByRole('button', { name: '清除品項勾選' }).click();
+  await eastLine.getByText('請勾選至少一項器材').waitFor();
+  await partPicker.getByLabel(/繩索救援繩/).check();
+  await eastLine.getByText(/繩索救援繩 200 條/).waitFor();
+  assert.doesNotMatch(await eastLine.innerText(), /滑輪|鉤環/);
+  assert.equal(await kitAdd.locator('#plan-kit-choices select').count(), 0);
+  await partPicker.getByRole('button', { name: '全勾選品項' }).click();
+  await eastLine.getByText(/繩索救援滑輪 2 個/).waitFor();
   // 改套數即時更新需補數量。
   await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('2');
   await page.waitForFunction(() => /繩索救援繩 400 條/.test(document.querySelector('#plan-kit-preview').textContent));
@@ -832,6 +842,8 @@ try {
 
   // 獨立模擬工作階段，以兩個單位驗證手機上的個裝配發。
   const issuePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  issuePage.setDefaultTimeout(8000);
+  issuePage.on('pageerror', error => errors.push(error.message));
   await issuePage.goto(url);
   const fixture = async (name, input) => {
     const response = await issuePage.request.post(url + '/api', { data: { name, input } });
@@ -877,6 +889,25 @@ try {
   assert.match(await issuePage.locator('#personal-issue-detail').textContent(), /unit-east 4 雙、unit-west 6 雙/);
   await issueForm.getByRole('button', { name: '登錄所選單位配發' }).click();
   await issuePage.getByRole('status').getByText('個人裝備已依各單位人數登錄配發。').waitFor();
+  await issuePage.getByRole('navigation').getByRole('button', { name: '採購選品' }).click();
+  const personalPlan = issuePage.locator('#plan-form');
+  await personalPlan.getByLabel('採購案名稱').fill('模擬個人裝備分項採購');
+  await personalPlan.getByLabel('預算金額（元）').fill('200');
+  await personalPlan.getByRole('button', { name: '建立採購案' }).click();
+  await issuePage.getByRole('status').getByText('採購案已儲存。').waitFor();
+  const personalAdd = issuePage.locator('#plan-kit-form');
+  await personalAdd.locator('[name="kitId"]').selectOption({ label: '個人裝備' });
+  assert.equal(await personalAdd.locator('[name="level"]').isVisible(), false);
+  await personalAdd.locator('#plan-item-picker summary').click();
+  assert.equal(await personalAdd.getByLabel(/模擬救助手套/).isChecked(), true);
+  await personalAdd.getByLabel(/unit-east/).check();
+  await personalAdd.getByLabel(/unit-west/).check();
+  await personalAdd.locator('#plan-kit-preview').getByText('模擬救助手套 4 雙').waitFor();
+  await personalAdd.locator('#plan-kit-preview').getByText('模擬救助手套 6 雙').waitFor();
+  await personalAdd.getByRole('button', { name: '加入採購案' }).click();
+  await issuePage.getByRole('status').getByText('已為 2 個單位加入「個人裝備」。').waitFor();
+  const gloveNeed = issuePage.getByRole('row').filter({ hasText: '模擬救助手套' }).filter({ hasText: '尚未選品' });
+  await gloveNeed.getByText('10 雙').waitFor();
   await issuePage.close();
 
   const forged = await fetch(url + '/api', {
