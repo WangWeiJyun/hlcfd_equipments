@@ -164,6 +164,8 @@ try {
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
   assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
+  // 等級定義：說明各級代表的能力，隨大清冊一起儲存。
+  await kitGrid.getByLabel('第三級定義').fill('模擬：可執行長距離橫渡');
   await kitGrid.getByRole('button', { name: '儲存大清冊' }).click();
   await status('大清冊已儲存。');
   // 儲存後回到檢視模式：精簡列表，沒有輸入欄位、拖曳把手與刪除按鈕。
@@ -180,11 +182,26 @@ try {
   assert.equal(await page.locator('form[id^="grid-"]').isVisible(), false);
   await page.locator('details.kit-grid-card > summary').click();
   assert.equal(await page.locator('form[id^="grid-"]').isVisible(), true);
+  assert.equal(await kitCard.locator('tr.level-def td[data-level="3"]').textContent(), '模擬：可執行長距離橫渡');
   await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
+  // 編輯模式各列預設收合，只顯示名稱、摘要與數量；點列名才展開該列。
+  const ropeGridRow = page.locator('tr[data-group="group-rope"]');
+  assert.equal(await ropeGridRow.locator('[name="length"]').isVisible(), false);
+  assert.equal(await ropeGridRow.locator('.level-value').first().textContent(), '2 條');
+  assert.match(await ropeGridRow.locator('.row-summary').textContent(), /每條 50 條・顏色代號/);
+  await ropeGridRow.locator('[data-row-toggle]').click();
+  assert.equal(await ropeGridRow.locator('[name="length"]').isVisible(), true);
+  assert.equal(await page.locator('tr.set-row [name="setQty"]').isVisible(), false);
+  await ropeGridRow.locator('[data-row-toggle]').click();
+  assert.equal(await ropeGridRow.locator('[name="length"]').isVisible(), false);
+  // 點收合列的數量直接展開並選取該級輸入框。
+  await ropeGridRow.locator('td[data-level="2"]').click();
+  assert.equal(await ropeGridRow.locator('[name="q2"]').evaluate(field => field === document.activeElement), true);
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="q3"]').inputValue(), '4');
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="length"]').inputValue(), '50');
   assert.equal(await page.locator('tr.set-row [name="setQty"]').inputValue(), '3');
   // 新增替代選項後，套組改為擇一組合。
+  await page.locator('tr.set-row [data-row-toggle]').click();
   await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
   const optionForm = page.locator('#option-form');
   await optionForm.locator('[name="name"]').fill('選項二');
@@ -197,6 +214,9 @@ try {
   await status('組合選項已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });
   assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
+  assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), false);
+  await page.locator('tr.choice-row [data-row-toggle]').click();
+  assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), true);
   await page.locator('tr.choice-row [name="q3"]').fill('3');
   assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 6、繩索救援鉤環 6');
   await page.locator('tr.choice-row [name="q3"]').fill('2');
@@ -292,6 +312,10 @@ try {
   await eastLevel.selectOption('3');
   assert.equal(await eastLevel.evaluate(field => field.closest('td').dataset.level), '3');
   await recBoard.getByLabel('模擬西區分隊－模擬繩索救援系統建議等級').selectOption('1');
+  // 表尾單位數隨編輯即時更新；各系統欄等寬，不隨系統名稱長短改變。
+  assert.equal(await recBoard.locator('tfoot td').first().textContent(), '1／0／1');
+  const kitWidths = await recBoard.locator('thead th:not(:first-child)').evaluateAll(cells => cells.map(cell => Math.round(cell.getBoundingClientRect().width)));
+  assert.ok(kitWidths.every(width => Math.abs(width - kitWidths[0]) <= 1), '系統欄應等寬：' + kitWidths.join(','));
   await recBoard.getByRole('button', { name: '儲存建議等級' }).click();
   await status('建議等級已儲存。');
   assert.deepEqual(await recBoard.locator('tbody tr').evaluateAll(rows => rows.map(row => row.querySelector('th').textContent + ':' + row.querySelector('.lv').textContent)),
@@ -333,6 +357,7 @@ try {
   await demand.locator('[name="level"]').selectOption('1');
   assert.equal(await page.locator('#demand-kit').isHidden(), true);
   await demand.locator('[name="level"]').selectOption('3');
+  assert.equal(await page.locator('#demand-level-note').textContent(), '第三級定義：模擬：可執行長距離橫渡');
   await demand.locator('[name="choice"]').selectOption({ index: 2 });
   // 系統等級是標準：已有 1 組提拉組合，只需補 1 組。
   const ownedChoice = demand.getByLabel('提拉組合已有數量');

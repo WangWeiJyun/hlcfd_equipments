@@ -853,3 +853,21 @@ test('個人裝備配發標準可設組合並一次儲存，管理員可標定�
   act('saveUnitLocation', { id: 'unit-east', lat: '', lng: '' });
   same([east().lat, east().lng], ['', '']);
 });
+
+test('系統各級定義隨大清冊儲存，改名稱或只調整順序時保留，備份一併還原', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
+  const parts = [{ groupId: 'group-rope', q1: 1, q2: 2, q3: 3 }];
+  act('saveKitLayout', { kitId: kit.id, parts, descriptions: ['模擬一般救援', '', '模擬複合救援'] }, role.INSTRUCTOR);
+  const stored = () => { const entry = act('dashboard').kits.find(item => item.id === kit.id); return [entry.desc1, entry.desc2, entry.desc3]; };
+  same(stored(), ['模擬一般救援', '', '模擬複合救援']);
+  const rope = act('dashboard').kitParts.find(part => part.kitId === kit.id);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ id: rope.id, q1: 1, q2: 2, q3: 3 }] });
+  act('saveKit', { id: kit.id, name: '模擬繩索救援系統', active: true });
+  same(stored(), ['模擬一般救援', '', '模擬複合救援']);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [], descriptions: ['x'.repeat(501), '', ''] }), /第1級說明/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [], descriptions: ['只有一級'] }), /等級說明格式/);
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').kits.find(item => item.id === kit.id).desc3, '模擬複合救援');
+});
