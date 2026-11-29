@@ -137,7 +137,7 @@ Chrome 同時登入機關帳號與個人 Gmail 時，直接開 `script.google.co
 3. 合併到 `main` 後（或在 **Actions → Publish web entry → Run workflow** 手動執行），網頁會發布到 `https://<帳號>.github.io/<儲存庫>/`。
 4. 以 `https://<帳號>.github.io/<儲存庫>/#api=https://script.google.com/macros/s/<部署ID>/exec` 開啟（也可只貼部署 ID），網址列會整理成 `…/#api=<部署ID>`。把這個網址加入書籤，或在手機用「分享 → 加入主畫面」（iPhone Safari）、「⋮ → 加到主畫面」（Android Chrome）建立捷徑；也可把同一個連結傳給名單上的成員。
 
-本機可執行 `npm run build:web` 產生 `dist/web/index.html` 檢查內容。
+本機可執行 `npm run build:web` 產生 `dist/web/index.html` 與 `dist/web/favicon.png`。GitHub Pages 與 Apps Script 入口的書籤及分頁使用同一張圖示。若 Chrome 仍顯示地球，開啟原書籤後重新整理，讓瀏覽器更新圖示快取。
 
 ## Google Workspace 網域的 DEV 設定
 

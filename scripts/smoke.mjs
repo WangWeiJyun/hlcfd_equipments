@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { demoPdf } from './model.mjs';
@@ -835,6 +835,7 @@ try {
   // 外部網頁入口（GitHub Pages）：網頁不在 Google 網域，呼叫部署網址時不帶 Google 帳號 Cookie。
   // 桌機 Chrome、iPhone Safari 與 Android Chrome 各跑一次；瀏覽器先放入 Google 帳號 Cookie，確認不會送出。
   const webUrl = 'https://pages.example.invalid/hlcfd_equipments/';
+  const favicon = readFileSync(new URL('../assets/favicon.png', import.meta.url));
   const deployment = 'AKfy' + 'c'.repeat(40);
   const devices = [
     ['桌機 Chrome', { viewport: { width: 1366, height: 900 } }],
@@ -849,7 +850,8 @@ try {
     const web = await webContext.newPage();
     web.setDefaultTimeout(8000);
     web.on('pageerror', error => errors.push(deviceName + '：' + error.message));
-    await web.route(webUrl + '**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: webPage() }));
+    await web.route(webUrl, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: webPage() }));
+    await web.route(webUrl + 'favicon.png', route => route.fulfill({ contentType: 'image/png', body: favicon }));
     let webSignedIn = false;
     const cookies = [];
     await web.route('https://script.google.com/macros/s/' + deployment + '/exec', async route => {
@@ -864,6 +866,14 @@ try {
       await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(value) });
     });
     await web.goto(webUrl);
+    const icon = web.locator('link[rel="icon"]');
+    assert.equal(await icon.getAttribute('href'), './favicon.png');
+    assert.deepEqual(await icon.evaluate(async entry => {
+      const image = new Image();
+      image.src = entry.href;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }), [64, 64]);
     await web.getByRole('heading', { name: '請使用完整連結開啟' }).waitFor();
     await web.goto(webUrl + '#api=https://evil.example.invalid/steal');
     await web.getByRole('heading', { name: '請使用完整連結開啟' }).waitFor();
