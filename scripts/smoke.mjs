@@ -382,6 +382,16 @@ try {
   // 型號標籤與功能群組標籤相同時只顯示一次。
   assert.equal(await ropeModel.locator('.tag', { hasText: '繩索救援' }).count(), 1);
   await nav('帳號與備份');
+  async function checkSettingsAlignment(view) {
+    const edges = await view.locator('.settings-page .settings-actions > button:last-child').evaluateAll(buttons =>
+      buttons.map(button => Math.round(button.getBoundingClientRect().right)));
+    assert.equal(edges.length, 4);
+    assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, '帳號、單位、備份與還原操作列須對齊右緣：' + edges);
+    const edits = await view.locator('.settings-page td.actions button:first-child').evaluateAll(buttons =>
+      buttons.map(button => Math.round(button.getBoundingClientRect().left)));
+    assert.ok(Math.max(...edits) - Math.min(...edits) <= 1, '各列編輯按鈕須對齊：' + edits);
+  }
+  await checkSettingsAlignment(page);
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
   const backupFile = await (await backup).path();
@@ -488,7 +498,7 @@ try {
   await page.getByRole('row').filter({ hasText: '繩索救援繩' }).getByText(/紅 1、藍 1、第 3 色 1、第 4 色 1）［型號只設定 2 種顏色］/).waitFor();
   await page.locator('.title-row').getByRole('button', { name: '確認採購' }).click();
   await page.getByRole('status').getByText(/系統需要「繩索救援鉤環」2 個/).waitFor();
-  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const phone = await mobile.newPage();
   phone.on('pageerror', error => errors.push(error.message));
   phone.on('dialog', dialog => dialog.accept());
@@ -498,6 +508,26 @@ try {
   await restore.locator('input[type="file"]').setInputFiles(backupFile);
   await restore.getByRole('button', { name: '驗證並還原' }).click();
   await phone.getByRole('status').getByText('備份已還原。', { exact: true }).waitFor();
+  await checkSettingsAlignment(phone);
+  await phone.locator('#unit-form [name="name"]').fill('模擬手機大隊');
+  await phone.getByRole('button', { name: '新增單位' }).click();
+  const brigade = phone.locator('#unit-table tr[data-unit]', { hasText: '模擬手機大隊' });
+  const east = phone.locator('#unit-table tr[data-unit]', { hasText: '模擬東區分隊' });
+  await brigade.waitFor();
+  await brigade.evaluate(row => row.scrollIntoView({ block: 'center' }));
+  const start = await east.locator('.unit-grip b').boundingBox();
+  const dest = await brigade.locator('.unit-grip b').boundingBox();
+  const touch = await mobile.newCDPSession(phone);
+  const center = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center(start)] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [center(dest)] });
+  await phone.locator('#unit-table tr.drop-into', { hasText: '模擬手機大隊' }).waitFor();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await phone.getByRole('status').getByText('已移到「模擬手機大隊」底下並儲存。').waitFor();
+  await phone.reload();
+  await phone.getByRole('navigation').getByRole('button', { name: '帳號與備份' }).click();
+  await brigade.waitFor();
+  assert.equal(await east.getAttribute('data-parent'), await brigade.getAttribute('data-unit'));
   await phone.getByRole('navigation').getByRole('button', { name: '建議配發量' }).click();
   await phone.getByRole('cell', { name: '繩索救援繩', exact: true }).waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);

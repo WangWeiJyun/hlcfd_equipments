@@ -1233,8 +1233,8 @@
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
       select('unitId', '填報單位', unitOptions(entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>') +
-      enabled(entry?.active ?? true) + '<div class="buttons">' + btn('儲存帳號', 'primary') + action('新增帳號', 'newUser', '') + '</div>') +
-      fixedTable('', 'account-table', accountHeaders, ['36%', '16%', '22%', '10%', '16%'], accountRows));
+      '<div class="buttons settings-actions">' + enabled(entry?.active ?? true) + btn('儲存帳號', 'primary') + action('新增帳號', 'newUser', '') + '</div>') +
+      fixedTable('', 'account-table', accountHeaders, ['auto', '16%', '22%', '10%', '9rem'], accountRows));
     const people = (name, caption, value, owner = '') => '<label>' + caption + '<input name="' + name + '" type="number" min="0" max="100000" step="1" placeholder="未填" value="' +
       text(value ?? '') + '"' + owner + '></label>';
     // 上級單位選單：編輯時排除自己與自己的下轄單位。
@@ -1254,33 +1254,33 @@
         return '<tr class="edit-row"' + attrs + '><td colspan="5"><div class="row-editor"><h3>編輯消防單位</h3><div class="fields">' +
           '<label>單位名稱<input name="name" required maxlength="120" value="' + text(item.name) + '"' + owner + '></label>' + parentSelect(item.parentId, item.id, owner) +
           people('staffQuota', '編制人數', item.staffQuota, owner) + people('staffActual', '實際人數', item.staffActual, owner) + '</div>' +
-          '<div class="buttons edit-actions"><label class="inline"><input type="checkbox" name="active"' + owner + (item.active ? ' checked' : '') + '>啟用</label>' +
+          '<div class="buttons settings-actions"><label class="inline"><input type="checkbox" name="active"' + owner + (item.active ? ' checked' : '') + '>啟用</label>' +
           '<button class="btn primary" form="unit-edit">儲存</button>' + action('取消', 'cancelInline', '', '') + '</div></div></td></tr>';
       }
       return '<tr' + attrs + '>' +
         cellHtml('單位', '<span class="unit-name" style="--depth:' + depth + '">' +
-          '<button type="button" class="handle row-handle" data-unit-drag aria-label="拖曳調整「' + text(item.name) + '」的順序或隸屬；上下鍵調整順序，右鍵併入上一個單位，左鍵移出" title="按住拖曳：放在單位中間成為下轄單位，放在上下緣調整順序">⠿</button>' +
-          (depth ? '<span class="muted tree-mark">└</span>' : '') + '<b>' + text(item.name) + '</b>' +
+          '<button type="button" class="handle unit-grip" data-unit-drag aria-label="拖曳調整「' + text(item.name) + '」的順序或隸屬；上下鍵調整順序，右鍵併入上一個單位，左鍵移出" title="按住拖曳：放在單位中間成為下轄單位，放在上下緣調整順序"><span aria-hidden="true">⠿</span>' +
+          (depth ? '<span class="muted tree-mark">└</span>' : '') + '<b>' + text(item.name) + '</b></button>' +
           (children ? '<span class="count">' + amt(children) + ' 個下轄單位</span>' : '') + '</span>') +
         cellHtml('編制人數', headcountText(item.staffQuota)) + cellHtml('實際人數', headcountText(item.staffActual)) +
         cellHtml('狀態', item.active ? tag('啟用') : tag('停用', true)) +
         cellHtml('操作', actions(action('編輯', 'editUnit', item.id), remove('deleteUnit', item.id))) + '</tr>';
     }).join('');
-    const unitTable = data.units.length ? fixedTable('unit-table', 'unit-table', unitHeaders, ['50%', '12%', '12%', '10%', '16%'], unitRows) + '<form id="unit-edit"></form>' +
-      help('按住 ⠿ 拖曳：放在其他單位的中間會成為它的下轄單位，放在上緣或下緣則排在它前面或後面；下轄單位會跟著一起移動。') : '<p class="empty">尚無消防單位。</p>';
+    const unitTable = data.units.length ? help('按住單位名稱，拖到所屬大隊，看到「併入」後放開。拖到列的上緣或下緣可調整同層順序。') +
+      fixedTable('unit-table', 'unit-table', unitHeaders, ['auto', '12%', '12%', '10%', '9rem'], unitRows) + '<form id="unit-edit"></form>' : '<p class="empty">尚無消防單位。</p>';
     const units = panel('消防單位', form('unit-form', group(input('name', '單位名稱', '', 'text', 'required maxlength="120"') + parentSelect('') +
       people('staffQuota', '編制人數', '') + people('staffActual', '實際人數', '')) +
       help('系統分級中「依人數配發」的內容，會依這裡的編制或實際人數計算。') +
-      enabled(true) + '<div class="buttons">' + btn('新增單位', 'primary') + '</div>') + unitTable);
+      '<div class="buttons settings-actions">' + enabled(true) + btn('新增單位', 'primary') + '</div>') + unitTable);
     const backup = panel('備份與搬遷', stack(help('備份包含試算表紀錄及 PDF 檔案。請將備份保存在有存取管控的位置。') +
-      '<div>' + action('下載備份 JSON', 'exportBackup', '', 'primary') + '</div>' + form('backup-form',
+      '<div class="buttons settings-actions">' + action('下載備份 JSON', 'exportBackup', '', 'primary') + '</div>' + form('backup-form',
         input('file', '備份 JSON（上限 10 MiB）', '', 'file', 'required accept=".json,application/json"') +
-        help('還原對象須為相同環境類型的全新空白專案。') + '<div>' + btn('驗證並還原') + '</div>')));
+        help('還原對象須為相同環境類型的全新空白專案。') + '<div class="buttons settings-actions">' + btn('驗證並還原') + '</div>')));
     const auditHeaders = ['時間（台灣）', '操作', '資料識別碼', '帳號'];
     const audit = panel('近期異動紀錄', data.audit.length ? fixedTable('', 'audit-table', auditHeaders, ['24%', '24%', '16%', '36%'], data.audit.map(item => rowHtml(auditHeaders,
       [text(new Date(item.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(item.action), '<span title="' + text(item.entityId) + '">' + text(String(item.entityId).slice(0, 8)) + '…</span>', text(item.by)])).join('')) :
       '<p class="empty">目前沒有資料。</p>');
-    return stack(accounts + units + backup + audit);
+    return '<div class="stack settings-page">' + accounts + units + backup + audit + '</div>';
   }
 
   const screens = { overview, catalog, kits, recommendations, demands, procurement, quotes, history, settings };
@@ -1422,11 +1422,11 @@
       startDrag(event, point => {
         clear();
         drop = null;
-        const target = rows().find(row => { const box = row.getBoundingClientRect(); return !block.includes(row) && point.clientY >= box.top && point.clientY <= box.bottom; });
-        if (!target) return;
+        const target = document.elementFromPoint(point.clientX, point.clientY)?.closest('tr[data-unit]');
+        if (!target || target.parentElement !== body || block.includes(target) || target.classList.contains('edit-row')) return;
         const box = target.getBoundingClientRect();
-        const ratio = (point.clientY - box.top) / box.height;
-        const zone = ratio < .28 ? 'before' : ratio > .72 ? 'after' : 'into';
+        const edge = Math.min(8, box.height * .16);
+        const zone = point.clientY < box.top + edge ? 'before' : point.clientY > box.bottom - edge ? 'after' : 'into';
         drop = { target, zone };
         target.classList.add('drop-' + zone);
       }, end => {
