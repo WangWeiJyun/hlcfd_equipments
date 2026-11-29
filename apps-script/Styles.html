@@ -310,6 +310,10 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .owned-need { white-space: nowrap; color: var(--accent); }
 .option-editor { border-top: 1px solid var(--border); margin-top: .8rem; padding-top: .8rem; display: grid; gap: .6rem; }
 .group-table td:first-child { min-width: 7em; }
+.unit-name { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.unit-table .row-handle { width: 30px; height: 30px; font-size: .95rem; }
+.unit-table tr.row-dragging td { background: var(--accent-soft); }
+.unit-table .count { color: var(--muted); font-size: .78rem; font-weight: 500; }
 
 @media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 
@@ -374,6 +378,9 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
   .data-table tr.edit-row > td { padding: 0 0 .55rem; border: 0; }
   .item-cell { min-width: 0; max-width: none; }
   .note-line { max-width: 100%; }
+  .unit-table tr[data-depth="1"] { margin-left: 1.1rem; width: calc(100% - 1.1rem); }
+  .unit-table tr[data-depth="2"] { margin-left: 2.2rem; width: calc(100% - 2.2rem); }
+  .unit-table .unit-name { padding-left: 0 !important; white-space: normal; }
   .note-text { min-width: 0; max-width: none; }
   .table-wrap { overflow-x: visible; }
   .panel .table-wrap:has(.grid-table) { overflow-x: auto; margin-inline: -.25rem; }
