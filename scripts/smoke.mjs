@@ -185,12 +185,45 @@ try {
   await catalogForm.locator('[name="name"]').fill('模擬膠帶組');
   await catalogForm.locator('[name="brand"]').fill('模擬戊牌');
   await catalogForm.locator('[name="model"]').fill('T-1');
+  // 種類：單價 1 萬元以上自動為財產並鎖定選單；未滿 1 萬元不能選財產。
+  await catalogForm.locator('[name="price"]').fill('12000');
+  assert.equal(await catalogForm.locator('[name="category"]').inputValue(), 'PROPERTY');
+  assert.equal(await catalogForm.locator('[name="category"]').isDisabled(), true);
   await catalogForm.locator('[name="price"]').fill('300');
+  assert.equal(await catalogForm.locator('[name="category"]').isDisabled(), false);
+  assert.equal(await catalogForm.locator('[name="category"] option[value="PROPERTY"]').evaluate(option => option.disabled), true);
+  await catalogForm.locator('[name="category"]').selectOption('CONSUMABLE');
   await catalogForm.locator('[name="basePrice"]').fill('220');
   await catalogForm.locator('[name="refillPrice"]').fill('80');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('主件 NT$ 220　耗材 NT$ 80').waitFor();
+  // 副廠器材只填名稱與規格；品牌型號與名稱都沒填時拒絕。
+  await page.getByRole('button', { name: '＋ 新增器材型號' }).click();
+  await catalogForm.locator('[name="spec"]').fill('48 mm × 40 m');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('請填寫品牌與型號；副廠或沒有正式品牌型號時，請填寫名稱。');
+  await catalogForm.locator('[name="name"]').fill('模擬副廠膠帶');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  const genericRow = page.locator('.item-table tbody tr', { hasText: '模擬副廠膠帶' });
+  assert.equal(await genericRow.locator('.item-name').textContent(), '模擬副廠膠帶');
+  await genericRow.getByText('48 mm × 40 m').waitFor();
+  const tapeRow = page.locator('.item-table tbody tr', { hasText: '模擬膠帶組' });
+  // 有品牌型號時第一行為品牌＋型號，名稱在第二行。
+  assert.equal(await tapeRow.locator('.item-name').textContent(), '模擬戊牌 T-1');
+  await tapeRow.locator('.tag', { hasText: '物品－消耗品' }).waitFor();
+  // 型號名稱與「廠商＋型號」分兩行。
+  const nameBox = await tapeRow.locator('.item-name').boundingBox();
+  const specBox = await tapeRow.locator('.item-spec').first().boundingBox();
+  assert.ok(specBox.y >= nameBox.y + nameBox.height - 1, '型號名稱與廠商型號應分兩行');
+  // 拖拉區同一列的分組框等高。
+  const heights = await page.locator('#group-board .zone').evaluateAll(zones => {
+    const rows = {};
+    for (const zone of zones) { const box = zone.getBoundingClientRect(); (rows[Math.round(box.top)] ||= []).push(Math.round(box.height)); }
+    return Object.values(rows).filter(row => row.length > 1);
+  });
+  assert.ok(heights.length && heights.every(row => row.every(height => height === row[0])), '拖拉區同一列的分組框應等高');
   await nav('建議配發量');
   const rec = page.locator('#recommendation-form');
   await rec.getByLabel('消防單位').selectOption('unit-east');
@@ -262,7 +295,7 @@ try {
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   await page.getByText('其中備品 1', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('cell', { name: '救援繩／模擬甲牌／R-100' }).count(), 0);
+  assert.equal(await page.getByRole('cell', { name: '模擬甲牌 R-100（救援繩）' }).count(), 0);
   // 同一功能群組可另選只買耗材，單價自動帶入耗材參考單價。
   const tapeOption = await item.locator('[name="equipmentId"] option', { hasText: '模擬膠帶組' }).getAttribute('value');
   await item.locator('[name="equipmentId"]').selectOption(tapeOption);
@@ -272,7 +305,7 @@ try {
   await item.getByLabel('採購數量').fill('10');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
-  await page.getByText('模擬膠帶組／模擬戊牌／T-1（只買耗材：膠帶）').waitFor();
+  await page.getByText('模擬戊牌 T-1（模擬膠帶組）（只買耗材：膠帶）').waitFor();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: '匯出 CSV' }).click();
   assert.match((await csv).suggestedFilename(), /\.csv$/);
@@ -302,13 +335,13 @@ try {
   const quote = page.locator('#quote-form');
   const filename = '模擬瀏覽器估價單.pdf';
   await quote.locator('input[type="file"]').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: demoPdf() });
-  await quote.getByLabel('救援繩／模擬甲牌／R-100').check();
-  await quote.getByLabel('救援繩／模擬乙牌／R-200').check();
+  await quote.getByLabel('模擬甲牌 R-100（救援繩）').check();
+  await quote.getByLabel('模擬乙牌 R-200（救援繩）').check();
   await quote.getByRole('button', { name: '上傳並關聯' }).click();
   await status('估價單已上傳並關聯器材。');
   const row = page.getByRole('row').filter({ hasText: filename });
   await row.getByRole('button', { name: '編輯關聯' }).click();
-  await quote.getByLabel('救援繩／模擬乙牌／R-200').uncheck();
+  await quote.getByLabel('模擬乙牌 R-200（救援繩）').uncheck();
   await quote.getByRole('button', { name: '儲存關聯' }).click();
   await status('估價單關聯已儲存。');
   const pdf = page.waitForEvent('download');
@@ -331,11 +364,13 @@ try {
   await ropeEdit.locator('[name="hasColors"]').check();
   await ropeEdit.getByLabel('紅', { exact: true }).check();
   await ropeEdit.getByLabel('藍', { exact: true }).check();
-  await ropeEdit.locator('[name="tagNew"]').fill('靜力繩');
+  await ropeEdit.locator('[name="tagNew"]').fill('靜力繩、繩索救援');
   await ropeEdit.getByRole('button', { name: '儲存' }).click();
   await status('清冊已儲存。');
   assert.equal(await ropeModel.locator('.color-chip').allTextContents().then(names => names.join('、')), '紅、藍');
   await ropeModel.getByText('靜力繩', { exact: true }).waitFor();
+  // 型號標籤與功能群組標籤相同時只顯示一次。
+  assert.equal(await ropeModel.locator('.tag', { hasText: '繩索救援' }).count(), 1);
   await nav('帳號與備份');
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
