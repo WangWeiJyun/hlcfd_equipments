@@ -446,6 +446,12 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .rec-board tfoot th { left: 0; z-index: 2; }
 .lv-edit { display: inline-flex; align-items: center; gap: .25rem; }
 .lv-sets { display: inline-flex; align-items: center; gap: .1rem; font-size: .8rem; color: var(--muted); }
+.lv-addons, .lv-addon-summary { display: block; margin-top: .25rem; font-size: .78rem; overflow-wrap: anywhere; }
+.lv-addons summary, .kit-addon-units summary { cursor: pointer; }
+.lv-addons label { display: grid; grid-template-columns: minmax(0, 1fr) 2.8rem auto; align-items: center; gap: .2rem; margin-top: .25rem; }
+.lv-addons input { min-width: 0; min-height: 30px; padding: .1rem .25rem; }
+.kit-addon-units { margin-top: .3rem; }
+.kit-addon-units ul { margin: .2rem 0; padding-inline-start: 1.25rem; }
 .lv-sets[hidden] { display: none; }
 .lv-sets input { width: 2.9rem; min-height: 30px; padding: .1rem .25rem; text-align: center; }
 .lv-select { width: 100%; max-width: 4.2rem; min-height: 30px; padding: .1rem .3rem; font-weight: 700; border-radius: 8px; text-align: center; text-align-last: center; }
