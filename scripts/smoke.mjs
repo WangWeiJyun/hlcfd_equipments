@@ -99,6 +99,16 @@ try {
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
+  // 在拖拉區點器材名稱直接開啟編輯；按 Esc 取消後回到拖拉區原本的位置。
+  const boardChip = page.locator('.zone[data-group="group-carabiner"] .chip', { hasText: '模擬拖曳器材' });
+  await boardChip.scrollIntoViewIfNeeded();
+  const boardY = await page.evaluate(() => window.scrollY);
+  await boardChip.locator('[data-action="editFromBoard"]').click();
+  assert.equal(await page.locator('[form="row-edit"][name="brand"]').inputValue(), '模擬己牌');
+  assert.equal(await page.locator('[form="row-edit"][name="brand"]').evaluate(field => field === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('tr.edit-row').count(), 0);
+  assert.ok(Math.abs(await page.evaluate(() => window.scrollY) - boardY) < 5, '取消編輯後應回到拖拉區');
   const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
   await dragModel.getByRole('button', { name: '編輯' }).click();
   await page.locator('[form="row-edit"][name="groupIds"][value="group-pulley"]').check();
