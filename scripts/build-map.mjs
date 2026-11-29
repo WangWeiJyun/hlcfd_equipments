@@ -1,8 +1,9 @@
 // 產生戰力地圖的底圖資料 apps-script/MapData.html（只在更新底圖時手動執行，CI 不需要）。
-// 資料來源皆為政府開放資料，產生的檔案只含公開的行政區界、道路與消防單位位置，不含任何配發數量：
+// 產生的檔案只含公開地理資料：
 // 1. 鄉鎮市界：內政部「鄉鎮市區界線（TWD97 經緯度）」，取自 npm 套件 taiwan-atlas 的 towns-10t.json（TopoJSON）。
 // 2. 省道：交通部「國省道（含快速公路）」圖資，取自 yunching0513/taiwan-mobility-atlas 的 data/hualien.highways.geojson。
 // 3. 消防單位位置：內政部消防署「全國消防單位位置」（TWD97 二度分帶座標），取自 tazz7420/house_price_prediction 的 firestation.geojson。
+// 4. 河流與鐵路：OpenStreetMap（ODbL 1.0），來源與處理方式見 data/map/README.md。
 // 用法：node scripts/build-map.mjs <towns-10t.json> <hualien.highways.geojson> <firestation.geojson>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -134,9 +135,20 @@ for (const feature of json(stationsPath).features) {
   stations.push({ name, lat, lng });
 }
 
+const overlays = { river: [], rail: [] };
+const overlaySource = new URL('../data/map/hualien-water-rail.geojson', import.meta.url);
+for (const { geometry, properties } of json(overlaySource).features) {
+  const lines = geometry.type === 'LineString' ? [geometry.coordinates] : geometry.coordinates;
+  const paths = lines.map(line => simplify(line.map(project), 0.4))
+    .filter(points => points.some(([x, y]) => x !== points[0][0] || y !== points[0][1]));
+  if (paths.length) overlays[properties.layer].push({ name: properties.name, d: path(paths) });
+}
 const data = { width, height: 1000, lon0, lat0, k, scale, towns: townData, roads: roadData, stations };
 const target = fileURLToPath(new URL('../apps-script/MapData.html', import.meta.url));
 writeFileSync(target, '<script>\n// 由 scripts/build-map.mjs 產生，請勿手動修改。來源：內政部鄉鎮市區界線、交通部國省道圖資、內政部消防署消防單位位置（政府資料開放授權）。\n' +
-  'const FEM_MAP = ' + JSON.stringify(data) + ';\n</script>\n');
+  '// 河流及鐵路 © OpenStreetMap contributors（ODbL 1.0），見 data/map/README.md。\n' +
+  'const FEM_MAP = { ...' + JSON.stringify(data) + ',\n  overlays: {\n' +
+  Object.entries(overlays).map(([layer, entries]) => '    ' + layer + ': [\n      ' + entries.map(entry => JSON.stringify(entry)).join(',\n      ') + '\n    ]').join(',\n') +
+  '\n  }\n};\n</script>\n');
 console.log('已產生 apps-script/MapData.html：' + townData.length + ' 個鄉鎮市、' + roadData.length + ' 條省道、' + stations.length + ' 個消防單位，' +
   Math.round(readFileSync(target).length / 1024) + ' KB。');
