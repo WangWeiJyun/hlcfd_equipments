@@ -192,6 +192,8 @@ body.loading { cursor: progress; }
 
 /* 標籤與勾選：膠囊樣式，勾選後填色。 */
 .tag-picker { display: grid; gap: .45rem; }
+[data-group-filter][aria-pressed="true"] { background: #195e50; color: white; }
+[data-group-picker] .tag-options + .tag-options:has(label:not([hidden])) { margin-top: .5rem; }
 .tag-options { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
 .tag-option { display: inline-flex; align-items: center; gap: .35rem; padding: .28rem .65rem; border: 1px solid #c3d3d0; border-radius: 99px; font-size: .84rem; font-weight: 500; cursor: pointer; background: #fff; white-space: nowrap; }
 .tag-option input { width: auto; min-height: auto; accent-color: var(--label); }
