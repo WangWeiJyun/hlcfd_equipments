@@ -543,6 +543,10 @@ b.short { color: var(--danger); }
 .receipt-unit { border: 1px solid var(--border); border-radius: 10px; padding: .4rem .7rem; margin-bottom: .5rem; }
 .receipt-unit > summary { cursor: pointer; display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
 .receipt-unit[open] > summary { margin-bottom: .5rem; }
+.receipt-unit .panel-tools { margin-left: auto; }
+.receipt-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .8rem; margin-bottom: .8rem; }
+.receipt-actions > div { padding: .7rem .8rem; border: 1px solid var(--border); border-radius: 10px; background: #f7faf9; }
+.receipt-actions .help { margin: .2rem 0 .5rem; }
 /* 調查：回覆進度與回報表。 */
 .survey-progress summary { cursor: pointer; color: var(--accent); font-weight: 600; white-space: nowrap; }
 .survey-progress ul { margin: .3rem 0 0; padding-left: 1rem; font-size: .82rem; }

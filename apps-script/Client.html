@@ -2132,30 +2132,79 @@
       return { unitId, rows };
     }).filter(entry => entry.rows.length);
   }
-  function receiptDocument(plan) {
-    const units = receiptUnits(plan);
+  // 列印文件共用的樣式與外框。
+  const printShell = (title, landscape, body) => '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><title>' + text(title) + '</title><style>' +
+    'body{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#111;margin:0;padding:16px}.sheet{page-break-after:always;margin-bottom:32px}.sheet:last-child{page-break-after:auto}' +
+    'h1{font-size:18px;margin:0 0 6px}.meta{display:flex;flex-wrap:wrap;gap:4px 24px;font-size:13px;margin:0 0 10px}table{width:100%;border-collapse:collapse;font-size:12.5px}' +
+    'th,td{border:1px solid #333;padding:5px 6px;vertical-align:top;text-align:left}th{background:#eee}td.c{text-align:center}td.n{white-space:nowrap}' +
+    'small{display:block;color:#555;font-size:10.5px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:28px 24px;margin-top:28px;font-size:14px}.sign span{border-bottom:1px solid #333;padding-bottom:22px}' +
+    'td.signature{height:34px}tfoot td{font-weight:700;background:#f6f6f6}table.dense{font-size:10.5px}table.dense td,table.dense th{padding:2px 4px}' +
+    'table.dense td.signature{height:22px}table.dense small{display:inline;margin-left:4px;font-size:9px}' +
+    '@page{size:A4' + (landscape ? ' landscape' : '') + ';margin:12mm}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
+  // 各單位領取明細：每個單位一頁，領用人可看著自己單位的表格領取。
+  function receiptDocument(plan, unitId = '') {
+    const units = receiptUnits(plan).filter(entry => !unitId || entry.unitId === unitId);
     const printed = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
-    const body = units.map(({ unitId, rows }) => '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材領取清冊') + '</h1>' +
-      '<p class="meta"><span>領取單位：<b>' + text(unitName(unitId)) + '</b></span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
-      '<table><thead><tr><th>項次</th><th>器材（品牌型號）</th><th>規格明細</th><th>應領數量</th><th>已配發</th><th>實領數量</th><th>簽收</th></tr></thead><tbody>' +
+    const body = units.map(({ unitId: id, rows }) => '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材領取明細') + '</h1>' +
+      '<p class="meta"><span>領取單位：<b>' + text(unitName(id)) + '</b></span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
+      '<table><thead><tr><th>項次</th><th>器材（品牌型號）</th><th>規格明細</th><th>應領數量</th><th>已配發</th><th>實領數量</th><th>點收</th></tr></thead><tbody>' +
       rows.map((row, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(row.name) + '</td><td>' + text(row.spec || '—') + '</td><td class="n">' +
         (row.need ? amt(row.need) + ' ' + text(row.measure) : '—') + '</td><td class="n">' + amt(row.issued) + (row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') + '</td><td></td><td></td></tr>').join('') +
-      '</tbody></table><div class="sign"><span>領取人（簽章）：</span><span>單位主管（簽章）：</span><span>發放人（簽章）：</span><span>領取日期：　　年　　月　　日</span></div></section>').join('');
-    return '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><title>' + text(plan.name + ' 領取清冊') + '</title><style>' +
-      'body{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#111;margin:0;padding:16px}.sheet{page-break-after:always;margin-bottom:32px}.sheet:last-child{page-break-after:auto}' +
-      'h1{font-size:18px;margin:0 0 6px}.meta{display:flex;flex-wrap:wrap;gap:4px 24px;font-size:13px;margin:0 0 10px}table{width:100%;border-collapse:collapse;font-size:13px}' +
-      'th,td{border:1px solid #333;padding:6px 6px;vertical-align:top;text-align:left}th{background:#eee}td.c{text-align:center;width:36px}td.n{white-space:nowrap}td:nth-child(6),td:nth-child(7){width:80px}' +
-      'small{display:block;color:#555;font-size:11px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:28px 24px;margin-top:28px;font-size:14px}.sign span{border-bottom:1px solid #333;padding-bottom:22px}' +
-      '@page{size:A4;margin:14mm}@media print{body{padding:0}}</style></head><body>' +
-      (body || '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>') + '</body></html>';
+      '</tbody></table><p class="meta">簽收請於「' + text(plan.name) + '」器材簽收總表簽章。</p></section>').join('');
+    return printShell(plan.name + (unitId ? '－' + unitName(unitId) : '') + ' 領取明細', false, body || '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
+  }
+  // 簽收總表（核銷用）：所有單位在同一張表，列為單位、欄為器材，每列一個簽收欄，核銷只需附這一張。
+  function signoffDocument(plan) {
+    const units = receiptUnits(plan);
+    const names = [...new Set(units.flatMap(entry => entry.rows.map(row => row.name)))];
+    const measureOf = name => units.flatMap(entry => entry.rows).find(row => row.name === name)?.measure || '';
+    const printed = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+    const cell = (entry, name) => {
+      const row = entry.rows.find(item => item.name === name);
+      if (!row) return '<td class="c">—</td>';
+      const quantity = row.need || row.issued;
+      return '<td class="c">' + amt(quantity) + (row.spec ? '<small>' + text(row.spec) + '</small>' : row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') +
+        (row.need && row.issued && row.issued !== row.need ? '<small>已配發 ' + amt(row.issued) + '</small>' : '') + '</td>';
+    };
+    const totals = names.map(name => units.reduce((sum, entry) => { const row = entry.rows.find(item => item.name === name); return sum + (row ? row.need || row.issued : 0); }, 0));
+    const body = '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材簽收總表') + '</h1>' +
+      '<p class="meta"><span>單位數：' + amt(units.length) + '</span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
+      // 單位多時（例如全局 30 個分隊）縮小行距與字級，盡量容納在同一張紙。
+      '<table' + (units.length > 14 ? ' class="dense"' : '') + '><thead><tr><th>項次</th><th>領取單位</th>' + names.map(name => '<th>' + text(name) + '<small>（' + text(measureOf(name)) + '）</small></th>').join('') +
+      '<th>領取人簽章</th><th>日期</th></tr></thead><tbody>' +
+      units.map((entry, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(unitName(entry.unitId)) + '</td>' + names.map(name => cell(entry, name)).join('') +
+        '<td class="signature"></td><td></td></tr>').join('') +
+      '</tbody><tfoot><tr><td></td><td>合計</td>' + totals.map(total => '<td class="c">' + amt(total) + '</td>').join('') + '<td></td><td></td></tr></tfoot></table>' +
+      '<div class="sign"><span>發放人（簽章）：</span><span>承辦人（簽章）：</span><span>單位主管（簽章）：</span><span>發放日期：　　年　　月　　日</span></div></section>';
+    return printShell(plan.name + ' 簽收總表', true, units.length ? body : '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
   }
   function receiptPreview(plan) {
     const units = receiptUnits(plan);
     if (!units.length) return '<p class="empty">這個採購案目前沒有指定單位的需要量或配發紀錄。</p>';
     return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + amt(rows.length) + ' 項，' +
-      amt(rows.filter(row => row.issued >= row.need && row.need).length) + ' 項已配發足量</span></summary>' +
+      amt(rows.filter(row => row.issued >= row.need && row.need).length) + ' 項已配發足量</span><span class="panel-tools">' +
+      action('列印本單位明細', 'printUnitReceipt', plan.id + '|' + unitId) + action('下載本單位明細', 'downloadUnitReceipt', plan.id + '|' + unitId) + '</span></summary>' +
       table(['器材', '規格明細', '應領數量', '已配發'], rows.map(row => [text(row.name), text(row.spec || '—'), row.need ? amt(row.need) + ' ' + text(row.measure) : '—',
         amt(row.issued) + (row.issuedSpec ? '<small class="item-spec">' + text(row.issuedSpec) + '</small>' : '')])) + '</details>').join('');
+  }
+
+  const planById = id => state.data.plans.find(entry => entry.id === id);
+  function saveDocument(html, name) {
+    download(name, html, 'text/html;charset=utf-8');
+    notify('已下載「' + name + '」，開啟後可列印或另存為 PDF。');
+  }
+  function printDocument(html, name) {
+    const view = window.open('', '_blank');
+    if (!view) {
+      download(name, html, 'text/html;charset=utf-8');
+      notify('瀏覽器擋下列印視窗，已改為下載，開啟後即可列印或另存為 PDF。');
+      return;
+    }
+    view.document.open();
+    view.document.write(html);
+    view.document.close();
+    view.focus();
+    setTimeout(() => view.print(), 300);
   }
 
   function procurement() {
@@ -2269,9 +2318,12 @@
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
         '</section>' + setPanel + refillPanel + selector + allocation + sparePanel +
-        (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('列印', 'printReceipt', plan.id, 'small primary') +
-          action('下載（HTML）', 'downloadReceipt', plan.id) + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
-          help('每個單位一頁，列出應領數量（依採購案中該單位的系統、套數與已有數量計算）、規格明細、已配發數量，以及實領數量、簽收與簽章欄。') + receiptPreview(plan) + '</section>' : '');
+        (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
+          '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。</p>' +
+          '<div class="buttons">' + action('列印簽收總表', 'printSignoff', plan.id, 'small primary') + action('下載簽收總表', 'downloadSignoff', plan.id) + '</div></div>' +
+          '<div><b>各單位領取明細</b><p class="help">每個單位一份，列出器材、規格明細、應領與已配發數量，領用人看著自己單位的表格領取。列印時選「另存為 PDF」即可存成 PDF。</p>' +
+          '<div class="buttons">' + action('列印全部單位明細', 'printReceipt', plan.id) + action('下載全部單位明細', 'downloadReceipt', plan.id) + '</div></div></div>' +
+          help('應領數量依採購案中該單位的系統、套數與已有數量計算；各單位也可在下方展開後個別列印或下載。') + receiptPreview(plan) + '</section>' : '');
     }
     return stack(panel('採購案', stack(planForm)) + detail + (isStaff() || state.data.user.role === 'VIEWER' ? shortagePanel(editable) : ''));
   }
@@ -3293,27 +3345,13 @@
     },
     openReceipt: id => { state.receiptPlan = id; render(); $('.receipt-panel')?.scrollIntoView({ block: 'start' }); },
     closeReceipt: () => { state.receiptPlan = ''; render(); },
-    // 列印：開新視窗列印；瀏覽器擋下彈出視窗時改為下載，開啟後再列印。
-    printReceipt: id => {
-      const plan = state.data.plans.find(entry => entry.id === id);
-      const html = receiptDocument(plan);
-      const view = window.open('', '_blank');
-      if (!view) {
-        download(plan.name + '－領取清冊.html', html, 'text/html;charset=utf-8');
-        notify('瀏覽器擋下列印視窗，已改為下載領取清冊，開啟後即可列印。');
-        return;
-      }
-      view.document.open();
-      view.document.write(html);
-      view.document.close();
-      view.focus();
-      setTimeout(() => view.print(), 300);
-    },
-    downloadReceipt: id => {
-      const plan = state.data.plans.find(entry => entry.id === id);
-      download(plan.name + '－領取清冊.html', receiptDocument(plan), 'text/html;charset=utf-8');
-      notify('領取清冊已下載，開啟後可直接列印。');
-    },
+    // 列印：開新視窗列印（可另存為 PDF）；瀏覽器擋下彈出視窗時改為下載，開啟後再列印。
+    printReceipt: id => printDocument(receiptDocument(planById(id)), planById(id).name + '－各單位領取明細.html'),
+    downloadReceipt: id => saveDocument(receiptDocument(planById(id)), planById(id).name + '－各單位領取明細.html'),
+    printUnitReceipt: key => { const [id, unitId] = key.split('|'); printDocument(receiptDocument(planById(id), unitId), planById(id).name + '－' + unitName(unitId) + '領取明細.html'); },
+    downloadUnitReceipt: key => { const [id, unitId] = key.split('|'); saveDocument(receiptDocument(planById(id), unitId), planById(id).name + '－' + unitName(unitId) + '領取明細.html'); },
+    printSignoff: id => printDocument(signoffDocument(planById(id)), planById(id).name + '－簽收總表.html'),
+    downloadSignoff: id => saveDocument(signoffDocument(planById(id)), planById(id).name + '－簽收總表.html'),
     fillShortage: key => {
       const [groupId, rawLength, rawSize = ''] = key.split('|');
       const entry = shortageRanking(stockRows({ brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory }), state.stockCategory)
