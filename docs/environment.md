@@ -102,6 +102,26 @@
 
 **回復**：發現新版有問題時，在正式版 Apps Script「部署 → 管理部署作業」編輯「FEM PROD 正式版」，改回前一個版本即可立即恢復，網址不變；之後再修正程式並合併。資料不會因部署回復而改變。重要異動前，請在「帳號與備份」下載備份 JSON，保存在有存取管控的位置，勿提交到 Git。
 
+## 一般瀏覽器試用入口（先選 Google 帳號）
+
+Chrome 同時登入多個 Google 帳號時，直接開 Apps Script 的 `/exec` 網址，有時在系統載入前就顯示「無法打開這個檔案」，無痕視窗則可以開啟。試用入口先開 Google 官方的帳號選擇頁，使用者選好自己的 Gmail 後，再返回同一個 `/exec` 網址。這是**待實機驗證**的改善方式：Google 不一定採用所選帳號，若仍失敗，請改用上一節以外的外部網頁入口或無痕視窗。
+
+- 入口格式為 `https://accounts.google.com/AccountChooser?continue=<編碼後的 /exec 網址>`。沿用現有部署 ID，不需要重新部署，也不改變部署權限；原始 `/exec` 網址照常可用。
+- 系統登入仍是信箱驗證碼，名單、角色與單位檢查不變。目前系統內沒有另外開啟的 Google 驗證分頁，因此只需要處理 `/exec` 這個入口。
+- `npm run deploy:pilot` 與 `npm run deploy:prod` 發布後會同時印出「一般瀏覽器試用入口」與「原始 /exec 網址」。
+- 已發布的網址可直接產生試用入口，不必為了取得連結重新部署。只接受 Google Apps Script 的 HTTPS `/exec` 網址（含 Workspace 的 `/a/macros/<網域>/s/…/exec`），不接受查詢參數。以下為模擬部署 ID，請換成實際的 `/exec` 網址，實際網址不要寫入 Git：
+
+  ```sh
+  npm run entry:link -- https://script.google.com/macros/s/AKfycbSIMULATED-deployment_ID0000000000/exec
+  ```
+
+**傳給同仁的測試說明**（請保持平常已登入多個 Gmail 的一般 Chrome 視窗，不開無痕、不登出其他帳號）：
+
+1. 點開管理員提供的「試用入口」連結，在 Google 帳號選擇頁點你自己的 Gmail。
+2. 回到器材系統後，輸入同一個 Gmail 收驗證碼並登入。
+3. 教官確認能進入「建議配發量」並修改；分隊填報人確認只能填報自己分隊的需求。
+4. 若失敗，請截圖並告知卡在哪一步：①開啟連結後就出現 Google 錯誤頁、②Google 帳號選擇頁、③回到系統後無法完成登入。
+
 ## 外部網頁入口（不受 Chrome 登入帳號影響）
 
 Chrome 同時登入機關帳號與個人 Gmail 時，直接開 `script.google.com` 的網址會帶著目前的 Google 帳號，可能出現 Google 錯誤頁；手機瀏覽器同時登入多個 Google 帳號時也一樣。外部網頁入口把同樣的畫面放在 GitHub Pages，呼叫正式版時不帶任何 Google 帳號 Cookie，因此不論電腦或手機（iPhone、Android 的各種瀏覽器）登入哪些 Google 帳號，都能進入器材系統的信箱驗證碼登入畫面，並以名單上的任一信箱登入。原本的正式版網址照常可用。

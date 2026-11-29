@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { targetFrom, targets } from './targets.mjs';
+import { entryLines } from './account-entry.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFileSync(path, 'utf8');
@@ -152,6 +153,12 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
   }
 }
 
+// 同時輸出先選帳號的一般瀏覽器試用入口與原始 /exec 網址，兩者都指向同一個部署 ID。
+export function releaseMessage(target, result) {
+  const name = target.environment === 'PROD' ? '正式版' : '教官與分隊試用版';
+  return [name + ' v' + result.versionNumber + ' 已部署。', ...entryLines(url(result.deploymentId))].join('\n');
+}
+
 function main() {
   const { target, args } = targetFrom(process.argv.slice(2));
   const local = join(root, target.dir);
@@ -167,8 +174,7 @@ function main() {
   const identity = clasp(local, ['show-authorized-user'], true);
   if (!identity.loggedIn || identity.email?.toLowerCase() !== owner) throw new Error('請用已綁定的擁有者帳號登入 clasp fem-dev。');
   const result = releasePilot({ staging: join(local, 'pilot-release'), project, owner, log: console.log, target });
-  const name = target.environment === 'PROD' ? '正式版' : '教官與分隊試用版';
-  console.log(name + ' v' + result.versionNumber + ' 已部署。網址：\n' + url(result.deploymentId));
+  console.log(releaseMessage(target, result));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
