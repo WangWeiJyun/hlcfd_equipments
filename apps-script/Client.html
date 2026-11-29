@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', receiptPlan: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -115,10 +115,12 @@
   const unitName = id => label(directoryUnits(), id);
   const isBrigadeUser = () => state.data.user.role === 'UNIT' && directoryUnits().some(unit => unit.parentId === state.data.user.unitId);
   // 最新數量以「功能群組＋每條長度」為鍵；有長度時以條數計。
-  const stockKey = (groupId, length) => groupId + '|' + (length || '');
-  const itemName = (groupId, length) => label(state.data.groups, groupId) + (length ? '（每條 ' + amt(length) + ' ' + (state.data.groups.find(group => group.id === groupId)?.measure || '') + '）' : '');
+  // 鍵為「功能群組＋每條長度＋尺寸」；顏色只在調查回報與明細中區分，缺額以各顏色合計。
+  const stockKey = (groupId, length, size = '') => groupId + '|' + (length || '') + '|' + (size || '');
+  const itemName = (groupId, length, size = '', color = '') => label(state.data.groups, groupId) + (length ? '（每條 ' + amt(length) + ' ' + (state.data.groups.find(group => group.id === groupId)?.measure || '') + '）' : '') +
+    (size ? '（' + size + '）' : '') + (color ? '－' + color : '');
   const itemMeasure = (groupId, length) => length ? '條' : state.data.groups.find(group => group.id === groupId)?.measure || '';
-  const stockRow = (unitId, groupId, length) => (state.data.inventory || []).find(entry => entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || ''));
+  const stockRow = (unitId, groupId, length, size = '') => (state.data.inventory || []).find(entry => entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || '') && (entry.size || '') === (size || ''));
   const isAdmin = () => state.data.user.role === 'ADMIN';
   const isInstructor = () => state.data.user.role === 'INSTRUCTOR';
   const isUnit = () => state.data.user.role === 'UNIT';
@@ -425,7 +427,7 @@
   const kitHasBasis = kitId => partsOf(kitId).some(part => part.basis);
   // 系統等級是配發標準；已有數量以 {"系統內容ID":數量} 記錄，需補＝標準－已有，最少 0。
   const ownedOf = (owned, part) => Number(choiceMap(owned)[part.id]) || 0;
-  const partName = part => part.groupId ? purchaseName(part.groupId, part.scope) : part.name;
+  const partName = part => part.groupId ? purchaseName(part.groupId, part.scope) + (part.size ? '（' + part.size + '）' : '') : part.name;
   const ownedLabel = owned => Object.entries(choiceMap(owned)).map(([partId, count]) => {
     const part = partOf(partId);
     return (part ? partName(part) : '—') + ' ' + amt(count);
@@ -473,16 +475,16 @@
   function stockOwned(kitId, level, unitId, choices, sets = 1, partIds = [], addons = {}) {
     const parts = partsOf(kitId).filter(part => !partIds.length || partIds.includes(part.id));
     const pool = new Map();
-    const take = (groupId, length) => {
-      const key = stockKey(groupId, length);
-      if (!pool.has(key)) pool.set(key, stockRow(unitId, groupId, length)?.current || 0);
+    const take = (groupId, length, size = '') => {
+      const key = stockKey(groupId, length, size);
+      if (!pool.has(key)) pool.set(key, stockRow(unitId, groupId, length, size)?.current || 0);
       return key;
     };
     const picked = choiceMap(choices);
     const result = {};
     for (const part of parts.filter(item => item.groupId && !item.scope)) {
       const standard = partTotal(part, level, unitId, sets, addons);
-      const key = take(part.groupId, part.length);
+      const key = take(part.groupId, part.length, part.size);
       const have = Math.min(standard, pool.get(key));
       pool.set(key, pool.get(key) - have);
       if (have) result[part.id] = have;
@@ -582,6 +584,26 @@
       '<label>耗材<input name="refillName" maxlength="40" placeholder="例如膠帶" value="' + text(group?.refillName || '') + '"' + owner + '></label>' +
       '<label>耗材計量單位（選填）<input name="refillMeasure" maxlength="20" placeholder="例如捲，留白沿用群組單位" value="' + text(group?.refillMeasure || '') + '"' + owner + '></label></div></fieldset>';
   }
+  // 功能群組的分類：長度（每條長度）、尺寸（例如 S／M／L）、顏色（顏色代號）。系統大清冊只顯示啟用的分類。
+  // 未設定時，計量單位為長度單位（公尺、公分等）的群組自動啟用長度與顏色；全部取消時存為 NONE。
+  const variantNames = { LENGTH: '長度（每條長度，各級改填條數）', SIZE: '尺寸（例如 S／M／L、10 mm，可依尺寸分列）', COLOR: '顏色（顏色代號區分）' };
+  const lengthMeasure = measure => /^(公尺|米|公分|厘米|釐米|公厘|毫米|公里|尺|呎|英呎|吋|碼|m|cm|mm|km|ft|yd)$/i.test(String(measure || '').trim());
+  function groupVariants(groupId) {
+    const group = state.data.groups.find(entry => entry.id === groupId);
+    if (!group) return [];
+    if (group.variants === 'NONE') return [];
+    if (group.variants) return String(group.variants).split('、');
+    return lengthMeasure(group.measure) ? ['LENGTH', 'COLOR'] : [];
+  }
+  function variantField(group, formId = '') {
+    const owner = formId ? ' form="' + formId + '"' : '';
+    const chosen = group ? groupVariants(group.id) : [];
+    return '<fieldset class="variant-picker"><legend>分類（系統分級時可設定，可複選）</legend><div class="tag-options">' +
+      Object.entries(variantNames).map(([value, name]) => '<label class="tag-option"><input type="checkbox" name="variants" value="' + value + '"' + owner +
+        (chosen.includes(value) ? ' checked' : '') + '>' + text(name) + '</label>').join('') + '</div></fieldset>';
+  }
+  // 編輯既有群組時全部取消代表不使用分類（NONE）；新增時未勾選則依計量單位自動判斷。
+  const readVariants = (f, existing = true) => { const list = f.getAll('variants'); return list.length ? list : existing ? ['NONE'] : []; };
   const readRefill = f => f.has('hasRefill') ? { baseName: String(f.get('baseName') || '').trim(), refillName: String(f.get('refillName') || '').trim(), refillMeasure: String(f.get('refillMeasure') || '').trim() } : { baseName: '', refillName: '', refillMeasure: '' };
   const priceValue = value => value === '' || value === null ? '' : Number(value);
   // 器材屬於有耗材的功能群組時，另填主件與耗材的參考單價（選填）。
@@ -657,25 +679,34 @@
   const levelValue = (value, unit) => '<span class="num level-value">' + amt(Number(value) || 0) + (unit ? ' ' + unit : '') + '</span>';
   const basisSummary = part => part?.basis ? '依' + basisNames[part.basis] + '每 ' + amt(part.perPeople || 1) + ' 人' : '';
   const summaryOf = items => items.filter(Boolean).join('・');
+  // 進階設定只顯示功能群組啟用的分類（長度、尺寸、顏色）；已設定過的舊資料照常顯示。
+  const sizesOf = groupId => [...new Set(state.data.kitParts.filter(part => part.groupId === groupId && part.size).map(part => part.size))];
   function groupRow(part, groupId, canEdit, scope = part?.scope || '') {
     const id = part?.groupId || groupId;
     const measure = purchaseMeasure(id, scope);
-    const name = purchaseName(id, scope);
+    const name = purchaseName(id, scope) + (part?.size ? '（' + part.size + '）' : '');
+    const variants = scope ? [] : groupVariants(id);
+    const byLength = !scope && (variants.includes('LENGTH') || Boolean(part?.length));
+    const byColor = !scope && (variants.includes('COLOR') || Boolean(part?.colorCoded));
+    const bySize = !scope && (variants.includes('SIZE') || Boolean(part?.size));
+    const specNames = [byLength ? '每條長度' : '', bySize ? '尺寸' : '', byColor ? '顏色代號' : '', '依人數', '備註'].filter(Boolean).join('、');
     const cells = [1, 2, 3].map(level => '<td data-level="' + level + '">' + (canEdit ? levelValue(part?.['q' + level], part?.length ? '條' : '') + '<input class="level-input" name="q' + level +
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + (part?.length ? '條數' : '數量') + '">'
       : '<span class="num">' + amt(part['q' + level]) + (part.length ? ' 條' : '') + '</span>') +
       '<div class="level-detail">' + levelDetail(part, level, measure) + '</div></td>').join('');
-    const shown = Boolean(part?.length || part?.colorCoded || part?.basis || part?.note);
-    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（' + (scope ? '依人數、備註' : '每條長度、顏色代號、依人數、備註') + '）</button>') +
-      '<div class="row-spec"' + (shown ? '' : ' hidden') + '>' + (scope ? '' : '<label>每條長度<span class="spec-input"><input name="length" type="number" min="1" max="100000" step="1" value="' +
-      text(part?.length || '') + '" placeholder="不分條">' + text(measure) + '</span></label>' +
-      '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>') + basisFields(part) + noteField(part) + '</div>'
+    const shown = Boolean(part?.length || part?.colorCoded || part?.size || part?.basis || part?.note);
+    const spec = canEdit ? (shown ? '' : '<button type="button" class="link-button" data-spec-open>＋ 進階設定（' + specNames + '）</button>') +
+      '<div class="row-spec"' + (shown ? '' : ' hidden') + '>' + (!byLength ? '' : '<label>每條長度<span class="spec-input"><input name="length" type="number" min="1" max="100000" step="1" value="' +
+      text(part?.length || '') + '" placeholder="不分條">' + text(measure) + '</span></label>') +
+      (!bySize ? '' : '<label>尺寸<input name="size" maxlength="40" list="sizes-' + text(id) + '" value="' + text(part?.size || '') + '" placeholder="例如 L，不分尺寸請留白">' +
+        '<datalist id="sizes-' + text(id) + '">' + sizesOf(id).map(size => '<option value="' + text(size) + '">').join('') + '</datalist></label>') +
+      (!byColor ? '' : '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>') + basisFields(part) + noteField(part) + '</div>'
       : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '') +
         (part.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '') + noteText(part);
     const drop = canEdit ? '<span class="row-tools">' + (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') + '</span>' : '';
     if (!canEdit) return '<tr data-row data-part="' + text(part.id) + '" data-group="' + text(id) + '" data-scope="' + text(scope) + '" data-measure="' + text(measure) + '"><th scope="row">' +
       rowName(name, measure) + spec + '</th>' + cells + '</tr>';
-    const summary = summaryOf([part?.length ? '每條 ' + amt(part.length) + ' ' + measure : '', part?.colorCoded ? '顏色代號' : '', basisSummary(part), part?.note ? '有備註' : '']);
+    const summary = summaryOf([part?.length ? '每條 ' + amt(part.length) + ' ' + measure : '', part?.size ? '尺寸 ' + part.size : '', part?.colorCoded ? '顏色代號' : '', basisSummary(part), part?.note ? '有備註' : '']);
     return '<tr class="editable' + rowState(part) + '" data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-scope="' + text(scope) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(true) +
       rowHead(rowName(name, measure), summary, !part) + '<div class="row-body">' + spec + drop + '</div></th>' + cells + '</tr>';
   }
@@ -1035,10 +1066,11 @@
           const name = row.querySelector('[name="name"]');
           if (name) entry.name = name.value;
           const length = row.querySelector('[name="length"]');
-          if (length) {
-            entry.length = length.value ? Number(length.value) : '';
-            entry.colorCoded = row.querySelector('[name="colorCoded"]').checked;
-          }
+          if (length) entry.length = length.value ? Number(length.value) : '';
+          const colorCoded = row.querySelector('[name="colorCoded"]');
+          if (colorCoded) entry.colorCoded = colorCoded.checked;
+          const size = row.querySelector('[name="size"]');
+          if (size) entry.size = size.value.trim();
           const note = row.querySelector('[name="note"]');
           if (note) entry.note = note.value;
           const basis = row.querySelector('[name="basis"]');
@@ -1305,7 +1337,7 @@
         input('name', '名稱（副廠或無品牌型號時填寫）', entry?.name, 'text', 'maxlength="120"') + input('spec', '規格（選填）', entry?.spec, 'text', 'maxlength="200" placeholder="例如 10.5 mm × 50 m"')) +
         help('品牌＋型號與名稱擇一填寫；兩者都填時，以品牌＋型號為主、名稱為輔。') :
         input('name', '名稱', entry?.name, 'text', 'required maxlength="120"')) +
-      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') + refillField(entry) : '') +
+      (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') + refillField(entry) + variantField(entry) : '') +
       tagField('標籤（選填，可複選）', entry?.tag) + (type === 'Equipment' ? colorField(entry?.colors) : '') +
       (type === 'Equipment' ? group(whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000) + categoryField(entry) + refillPrices(entry, '', data.groups.some(group => group.baseName))) : '') +
       input('note', '備註（選填）', entry?.note, 'text', 'maxlength="500"') +
@@ -1352,9 +1384,10 @@
     const headers = ['群組', '標籤', '計量單位', '備註', '狀態', ...(canEdit ? ['操作'] : [])];
     const groupRow = (item, sortable) => editingGroup(item.id) && !editShown && (editShown = true) ? { full: '<div class="row-editor"><h3>編輯功能群組</h3><div class="fields">' +
       cell('name', '群組名稱', item.name, 'required maxlength="120"') + cell('measure', '計量單位', item.measure, 'required maxlength="20"') +
-      cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
+      cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + variantField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
       [(sortable ? '<button type="button" class="handle row-handle" data-group-drag aria-label="' +
-        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">含耗材：' + text(item.baseName) + '＋' + text(item.refillName) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
+        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">含耗材：' + text(item.baseName) + '＋' + text(item.refillName) + '</small>' : '') +
+        (groupVariants(item.id).length ? '<small class="item-spec">分類：' + text(groupVariants(item.id).map(value => variantNames[value].split('（')[0]).join('、')) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])];
     const groupSections = groupsByTag(groupList);
     const sortable = canEdit && !inline;
@@ -1655,18 +1688,27 @@
     const unitId = isUnit() ? state.data.user.unitId : answer.unitId || idList(survey.unitIds)[0];
     const items = state.data.surveyItems[survey.id] || [];
     const unitSelect = isUnit() ? '' : select('surveyUnit', '代填單位', idList(survey.unitIds).map(id => [id, unitName(id) + (surveyReply(survey, id) ? '（已回覆）' : '')]), unitId);
+    // 規格只限教官團開出的長度、尺寸與顏色；同一器材分顏色時，標準與缺額以各顏色合計（同一組列共用）。
+    const exact = item => (state.data.stocks || []).find(entry => entry.unitId === unitId && entry.groupId === item.groupId && (entry.length || '') === (item.length || '') &&
+      (entry.size || '') === (item.size || '') && (entry.color || '') === (item.color || ''));
+    const peers = item => items.filter(other => stockKey(other.groupId, other.length, other.size) === stockKey(item.groupId, item.length, item.size));
     const rows = items.map(item => {
-      const record = stockRow(unitId, item.groupId, item.length);
+      const record = stockRow(unitId, item.groupId, item.length, item.size);
       const standard = record?.standard || 0;
-      const current = record?.current;
-      return '<tr><th scope="row">' + text(itemName(item.groupId, item.length)) + '</th><td class="num">' + (standard ? amt(standard) + ' ' + text(itemMeasure(item.groupId, item.length)) : '—') + '</td>' +
-        '<td><input type="number" name="stock" min="0" max="100000" step="1" required data-group="' + text(item.groupId) + '" data-length="' + text(item.length) + '" data-standard="' + standard + '" value="' +
-        (current === null || current === undefined ? '' : current) + '" aria-label="' + text(itemName(item.groupId, item.length)) + '現有數量"></td>' +
-        '<td class="num" data-gap>' + (standard && current !== null && current !== undefined ? amt(Math.max(0, standard - current)) : '—') + '</td>' +
-        '<td><small class="muted">' + (record?.updatedAt ? text(new Date(record.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[record.source] || '') : '尚無紀錄') + '</small></td></tr>';
+      const single = peers(item).length === 1;
+      const current = exact(item)?.quantity ?? (single ? record?.current : null);
+      const first = peers(item)[0] === item;
+      const key = stockKey(item.groupId, item.length, item.size);
+      return '<tr' + (first ? '' : ' class="spec-row"') + '><th scope="row">' + text(itemName(item.groupId, item.length, item.size, item.color)) + '</th><td class="num">' +
+        (first && standard ? amt(standard) + ' ' + text(itemMeasure(item.groupId, item.length)) + (single ? '' : '<small class="muted">（各顏色合計）</small>') : first ? '—' : '') + '</td>' +
+        '<td><input type="number" name="stock" min="0" max="100000" step="1" required data-group="' + text(item.groupId) + '" data-length="' + text(item.length) + '" data-size="' + text(item.size || '') +
+        '" data-color="' + text(item.color || '') + '" data-key="' + text(key) + '" data-standard="' + standard + '" value="' +
+        (current === null || current === undefined ? '' : current) + '" aria-label="' + text(itemName(item.groupId, item.length, item.size, item.color)) + '現有數量"></td>' +
+        '<td class="num"' + (first ? ' data-gap="' + text(key) + '"' : '') + '></td>' +
+        '<td><small class="muted">' + (first ? (record?.updatedAt ? text(new Date(record.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[record.source] || '') : '尚無紀錄') : '') + '</small></td></tr>';
     }).join('');
     return '<section class="panel survey-answer"><div class="panel-head"><h2>回報：' + text(survey.title) + '</h2></div>' + form('survey-answer', (unitSelect ? group(unitSelect) : '') +
-      '<p class="help">回報單位：' + text(unitName(unitId)) + '。請填每項器材目前實際的數量（沒有請填 0），缺額依建議配發標準即時計算。</p>' +
+      '<p class="help">回報單位：' + text(unitName(unitId)) + '。請依規格（長度、尺寸、顏色）填每項器材目前實際的數量（沒有請填 0），缺額依建議配發標準即時計算。</p>' +
       '<div class="table-wrap"><table class="survey-table"><thead><tr><th scope="col">器材</th><th scope="col">標準</th><th scope="col">現有數量</th><th scope="col">缺額</th><th scope="col">目前紀錄</th></tr></thead><tbody>' +
       rows + '</tbody></table></div><div class="buttons">' + btn('送出回報', 'primary') + action('取消', 'cancelSurveyAnswer', '') + '</div>') + '</section>';
   }
@@ -1741,10 +1783,11 @@
   }
 
   // 依長度分條的器材，列出每種長度的條數與各顏色代號的條數，供廠商裁切與分隊核對。
-  function planPieces(planId) {
+  const planPieces = planId => piecesOfLines(planLines(planId));
+  function piecesOfLines(planLinesList) {
     const pieces = {};
     // 同一單位跨系統共用：每種長度取條數最多的系統計入，同一系統的多列相加。
-    for (const kits of byUnitKit(planLines(planId)).values()) {
+    for (const kits of byUnitKit(planLinesList).values()) {
       const best = {};
       for (const lines of kits.values()) {
         const kitPieces = linePieces(lines);
@@ -1760,6 +1803,27 @@
       }
     }
     return pieces;
+  }
+  // 依尺寸分列的器材：需要量依尺寸列出（同單位跨系統取最大值、不同單位相加），供採購與配發核對。
+  const planSizes = planId => sizesOfLines(planLines(planId));
+  function sizesOfLines(planLinesList) {
+    const sizes = {};
+    for (const kits of byUnitKit(planLinesList).values()) {
+      const best = {};
+      for (const lines of kits.values()) {
+        const sum = {};
+        for (const line of lines) {
+          const ids = planPartIds(line);
+          for (const part of partsOf(line.kitId).filter(item => item.groupId && item.size && !item.scope && (!ids.length || ids.includes(item.id)))) {
+            const count = Math.max(0, partCount(part, line.level, line.unitId) * line.quantity - ownedOf(line.owned, part));
+            if (count) (sum[part.groupId] ||= {})[part.size] = (sum[part.groupId][part.size] || 0) + count;
+          }
+        }
+        for (const [groupId, list] of Object.entries(sum)) for (const [size, count] of Object.entries(list)) (best[groupId] ||= {})[size] = Math.max(best[groupId][size] || 0, count);
+      }
+      for (const [groupId, list] of Object.entries(best)) for (const [size, count] of Object.entries(list)) (sizes[groupId] ||= {})[size] = (sizes[groupId][size] || 0) + count;
+    }
+    return sizes;
   }
   function linePieces(lines) {
     const pieces = {};
@@ -1815,8 +1879,8 @@
   function shortageRanking(rows, category = '') {
     const totals = new Map();
     for (const entry of rows) {
-      const key = stockKey(entry.groupId, entry.length);
-      if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, standard: 0, current: 0, short: 0, shortUnits: 0, unknown: 0 });
+      const key = stockKey(entry.groupId, entry.length, entry.size);
+      if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, size: entry.size || '', standard: 0, current: 0, short: 0, shortUnits: 0, unknown: 0 });
       const total = totals.get(key);
       total.standard += entry.standard;
       total.current += entry.current ?? 0;
@@ -1828,7 +1892,7 @@
       const price = groupPrice(total.groupId, category);
       const amount = total.short * (total.length || 1);
       return { ...total, price, low: price ? price[0] * amount : 0, high: price ? price[1] * amount : 0 };
-    }).sort((a, b) => b.short - a.short || itemName(a.groupId, a.length).localeCompare(itemName(b.groupId, b.length), 'zh-Hant'));
+    }).sort((a, b) => b.short - a.short || itemName(a.groupId, a.length, a.size).localeCompare(itemName(b.groupId, b.length, b.size), 'zh-Hant'));
   }
   const costText = entry => !entry.price ? '未設定單價' : entry.low === entry.high ? money(entry.low) : money(entry.low) + '～' + amt(entry.high);
   function stockFilters(prefix, values, withCategory) {
@@ -1852,20 +1916,20 @@
     const toggle = '<div class="segmented" role="group" aria-label="檢視方式">' + [['rank', '缺額排行'], ['matrix', '單位明細']].map(([value, name]) =>
       '<button type="button" class="btn small" data-stock-view="' + value + '" aria-pressed="' + (state.stockView === value) + '">' + name + '</button>').join('') + '</div>';
     const rankTable = table(['器材', '標準合計', '最新數量合計', '缺額', '缺額單位', '未回報', '估算補足金額'], ranking.map(entry => [
-      text(itemName(entry.groupId, entry.length)), amt(entry.standard) + ' ' + text(itemMeasure(entry.groupId, entry.length)), amt(entry.current),
+      text(itemName(entry.groupId, entry.length, entry.size)), amt(entry.standard) + ' ' + text(itemMeasure(entry.groupId, entry.length)), amt(entry.current),
       entry.short ? '<b class="short">' + amt(entry.short) + '</b>' : '0', amt(entry.shortUnits), entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—', text(costText(entry))]),
       '目前沒有符合篩選的器材標準或最新數量。');
     // 單位明細：列為單位（依大隊分區），欄為缺額最多的前 30 項器材，格內為「最新／標準」，缺額以紅色標示。
     const columns = ranking.slice(0, 30);
     const matrix = columns.length ? '<div class="table-wrap rec-board-wrap"><table class="rec-board stock-board" style="--kits:' + columns.length + '"><colgroup><col class="unit-col">' +
       columns.map(() => '<col class="kit-col">').join('') + '</colgroup><thead><tr><th scope="col">消防單位</th>' + columns.map(entry => '<th scope="col"><span class="kit-head">' +
-      text(itemName(entry.groupId, entry.length)) + '</span></th>').join('') + '</tr></thead><tbody>' + brigades(directoryUnits()).map(section => section.members.filter(({ unit }) => units.includes(unit)).map(({ unit, depth }) =>
+      text(itemName(entry.groupId, entry.length, entry.size)) + '</span></th>').join('') + '</tr></thead><tbody>' + brigades(directoryUnits()).map(section => section.members.filter(({ unit }) => units.includes(unit)).map(({ unit, depth }) =>
       '<tr class="' + (section.head && !depth ? 'brigade-row' : 'unit-row') + '" style="--brigade:' + section.color + '"><th scope="row"><span class="unit-label" style="padding-left:' + Math.max(0, depth - 1) * .9 + 'rem">' + text(unit.name) + '</span></th>' +
       columns.map(column => {
-        const entry = rows.find(item => item.unitId === unit.id && item.groupId === column.groupId && item.length === column.length);
+        const entry = rows.find(item => item.unitId === unit.id && item.groupId === column.groupId && item.length === column.length && (item.size || '') === (column.size || ''));
         if (!entry) return '<td class="stock-cell" data-state="none">—</td>';
         const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : 'ok';
-        return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + itemName(entry.groupId, entry.length) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
+        return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + itemName(entry.groupId, entry.length, entry.size) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
           (entry.current === null ? '未回報' : amt(entry.current)) + (entry.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') + '</td>';
       }).join('') + '</tr>').join('')).join('') + '</tbody></table></div>' +
       (ranking.length > 30 ? help('只列缺額最多的前 30 項，請用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
@@ -1896,10 +1960,10 @@
     const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
     const ranking = shortageRanking(stockRows(filters), filters.category).filter(entry => entry.short > 0);
     const models = groupId => state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId) && (!filters.category || categoryOf(item) === filters.category));
-    const rows = ranking.map(entry => [text(itemName(entry.groupId, entry.length)) + '<small class="item-spec">' + text(models(entry.groupId).map(equipmentLabel).join('、') || '尚無型號') + '</small>',
+    const rows = ranking.map(entry => [text(itemName(entry.groupId, entry.length, entry.size)) + '<small class="item-spec">' + text(models(entry.groupId).map(equipmentLabel).join('、') || '尚無型號') + '</small>',
       amt(entry.short) + ' ' + text(itemMeasure(entry.groupId, entry.length)) + (entry.length ? '<small class="item-spec">＝' + amt(entry.short * entry.length) + ' ' + text(state.data.groups.find(group => group.id === entry.groupId)?.measure || '') + '</small>' : ''),
       amt(entry.shortUnits) + ' 個單位', entry.price ? (entry.price[0] === entry.price[1] ? money(entry.price[0]) : money(entry.price[0]) + '～' + amt(entry.price[1])) : '—', text(costText(entry)),
-      ...(editable ? [models(entry.groupId).length ? action('帶入選品', 'fillShortage', stockKey(entry.groupId, entry.length)) : ''] : [])]);
+      ...(editable ? [models(entry.groupId).length ? action('帶入選品', 'fillShortage', stockKey(entry.groupId, entry.length, entry.size)) : ''] : [])]);
     const low = ranking.reduce((sum, entry) => sum + entry.low, 0), high = ranking.reduce((sum, entry) => sum + entry.high, 0);
     return '<section class="panel"><div class="panel-head"><h2>缺額清冊</h2>' + (high ? '<span class="muted">合計估算 ' + text(low === high ? money(low) : money(low) + '～' + amt(high)) + '</span>' : '') + '</div>' +
       stockFilters('stock', filters, true) + table(['器材（型號）', '缺額', '缺額單位', '參考單價', '估算金額', ...(editable ? ['操作'] : [])], rows, '目前沒有符合篩選的缺額。') +
@@ -2033,6 +2097,116 @@
   }
 
   const refillDemand = plan => state.data.demandSummary.filter(entry => entry.year === plan.year && entry.scope === 'REFILL' && entry.quantity > 0);
+  // 領取清冊：依採購案列出每個單位應領取的器材、規格明細（長度、尺寸、顏色）、已配發數量與簽收欄，每個單位一頁，可列印或下載。
+  function receiptUnits(plan) {
+    const items = state.data.items.filter(item => item.planId === plan.id);
+    const itemIds = new Set(items.map(item => item.id));
+    const lines = planLines(plan.id);
+    const issued = state.data.history.filter(entry => itemIds.has(entry.planItemId) && entry.unitId);
+    const ids = new Set([...lines.map(line => line.unitId).filter(Boolean), ...issued.map(entry => entry.unitId)]);
+    const order = unitTree(directoryUnits()).map(({ unit }) => unit.id);
+    return [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(unitId => {
+      const unitLines = lines.filter(line => line.unitId === unitId);
+      const needs = needsOfLines(unitLines);
+      const pieces = piecesOfLines(unitLines);
+      const sizes = sizesOfLines(unitLines);
+      const unitIssued = issued.filter(entry => entry.unitId === unitId);
+      const rows = [];
+      const keys = new Set([...Object.keys(needs).filter(key => needs[key] > 0),
+        ...unitIssued.map(entry => { const item = items.find(row => row.id === entry.planItemId); return item.scope ? item.groupId + '|' + item.scope : item.groupId; })]);
+      for (const key of keys) {
+        const [groupId, scope = ''] = key.split('|');
+        const item = items.find(row => row.groupId === groupId && (row.scope || '') === scope);
+        const palette = tagList(state.data.equipment.find(entry => entry.id === item?.equipmentId)?.colors);
+        const colorName = index => palette[index] || '第 ' + (Number(index) + 1) + ' 色';
+        const measure = item?.measure || purchaseMeasure(groupId, scope);
+        const spec = [
+          ...Object.entries((!scope && pieces[groupId]) || {}).map(([length, slot]) => amt(length) + ' ' + measure + ' × ' + amt(slot.count) + ' 條' +
+            (Object.keys(slot.codes).length ? '（' + Object.entries(slot.codes).map(([index, count]) => colorName(index) + ' ' + amt(count)).join('、') + '）' : '')),
+          ...(!scope && sizes[groupId] ? ['尺寸 ' + Object.entries(sizes[groupId]).map(([size, count]) => size + ' ' + amt(count)).join('、')] : [])].join('；');
+        const given = unitIssued.filter(entry => entry.planItemId === item?.id);
+        const issuedSpec = given.filter(specText).map(entry => specText(entry) + ' ' + amt(entry.quantity)).join('、');
+        rows.push({ name: item ? item.itemLabel : purchaseName(groupId, scope), need: needs[key] || 0, measure, spec,
+          issued: given.reduce((sum, entry) => sum + entry.quantity, 0), issuedSpec });
+      }
+      return { unitId, rows };
+    }).filter(entry => entry.rows.length);
+  }
+  // 列印文件共用的樣式與外框。
+  const printShell = (title, landscape, body) => '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><title>' + text(title) + '</title><style>' +
+    'body{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#111;margin:0;padding:16px}.sheet{page-break-after:always;margin-bottom:32px}.sheet:last-child{page-break-after:auto}' +
+    'h1{font-size:18px;margin:0 0 6px}.meta{display:flex;flex-wrap:wrap;gap:4px 24px;font-size:13px;margin:0 0 10px}table{width:100%;border-collapse:collapse;font-size:12.5px}' +
+    'th,td{border:1px solid #333;padding:5px 6px;vertical-align:top;text-align:left}th{background:#eee}td.c{text-align:center}td.n{white-space:nowrap}' +
+    'small{display:block;color:#555;font-size:10.5px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:28px 24px;margin-top:28px;font-size:14px}.sign span{border-bottom:1px solid #333;padding-bottom:22px}' +
+    'td.signature{height:34px}tfoot td{font-weight:700;background:#f6f6f6}table.dense{font-size:10.5px}table.dense td,table.dense th{padding:2px 4px}' +
+    'table.dense td.signature{height:22px}table.dense small{display:inline;margin-left:4px;font-size:9px}' +
+    '@page{size:A4' + (landscape ? ' landscape' : '') + ';margin:12mm}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
+  // 各單位領取明細：每個單位一頁，領用人可看著自己單位的表格領取。
+  function receiptDocument(plan, unitId = '') {
+    const units = receiptUnits(plan).filter(entry => !unitId || entry.unitId === unitId);
+    const printed = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+    const body = units.map(({ unitId: id, rows }) => '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材領取明細') + '</h1>' +
+      '<p class="meta"><span>領取單位：<b>' + text(unitName(id)) + '</b></span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
+      '<table><thead><tr><th>項次</th><th>器材（品牌型號）</th><th>規格明細</th><th>應領數量</th><th>已配發</th><th>實領數量</th><th>點收</th></tr></thead><tbody>' +
+      rows.map((row, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(row.name) + '</td><td>' + text(row.spec || '—') + '</td><td class="n">' +
+        (row.need ? amt(row.need) + ' ' + text(row.measure) : '—') + '</td><td class="n">' + amt(row.issued) + (row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') + '</td><td></td><td></td></tr>').join('') +
+      '</tbody></table><p class="meta">簽收請於「' + text(plan.name) + '」器材簽收總表簽章。</p></section>').join('');
+    return printShell(plan.name + (unitId ? '－' + unitName(unitId) : '') + ' 領取明細', false, body || '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
+  }
+  // 簽收總表（核銷用）：所有單位在同一張表，列為單位、欄為器材，每列一個簽收欄，核銷只需附這一張。
+  function signoffDocument(plan) {
+    const units = receiptUnits(plan);
+    const names = [...new Set(units.flatMap(entry => entry.rows.map(row => row.name)))];
+    const measureOf = name => units.flatMap(entry => entry.rows).find(row => row.name === name)?.measure || '';
+    const printed = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+    const cell = (entry, name) => {
+      const row = entry.rows.find(item => item.name === name);
+      if (!row) return '<td class="c">—</td>';
+      const quantity = row.need || row.issued;
+      return '<td class="c">' + amt(quantity) + (row.spec ? '<small>' + text(row.spec) + '</small>' : row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') +
+        (row.need && row.issued && row.issued !== row.need ? '<small>已配發 ' + amt(row.issued) + '</small>' : '') + '</td>';
+    };
+    const totals = names.map(name => units.reduce((sum, entry) => { const row = entry.rows.find(item => item.name === name); return sum + (row ? row.need || row.issued : 0); }, 0));
+    const body = '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材簽收總表') + '</h1>' +
+      '<p class="meta"><span>單位數：' + amt(units.length) + '</span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
+      // 單位多時（例如全局 30 個分隊）縮小行距與字級，盡量容納在同一張紙。
+      '<table' + (units.length > 14 ? ' class="dense"' : '') + '><thead><tr><th>項次</th><th>領取單位</th>' + names.map(name => '<th>' + text(name) + '<small>（' + text(measureOf(name)) + '）</small></th>').join('') +
+      '<th>領取人簽章</th><th>日期</th></tr></thead><tbody>' +
+      units.map((entry, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(unitName(entry.unitId)) + '</td>' + names.map(name => cell(entry, name)).join('') +
+        '<td class="signature"></td><td></td></tr>').join('') +
+      '</tbody><tfoot><tr><td></td><td>合計</td>' + totals.map(total => '<td class="c">' + amt(total) + '</td>').join('') + '<td></td><td></td></tr></tfoot></table>' +
+      '<div class="sign"><span>發放人（簽章）：</span><span>承辦人（簽章）：</span><span>單位主管（簽章）：</span><span>發放日期：　　年　　月　　日</span></div></section>';
+    return printShell(plan.name + ' 簽收總表', true, units.length ? body : '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
+  }
+  function receiptPreview(plan) {
+    const units = receiptUnits(plan);
+    if (!units.length) return '<p class="empty">這個採購案目前沒有指定單位的需要量或配發紀錄。</p>';
+    return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + amt(rows.length) + ' 項，' +
+      amt(rows.filter(row => row.issued >= row.need && row.need).length) + ' 項已配發足量</span><span class="panel-tools">' +
+      action('列印本單位明細', 'printUnitReceipt', plan.id + '|' + unitId) + action('下載本單位明細', 'downloadUnitReceipt', plan.id + '|' + unitId) + '</span></summary>' +
+      table(['器材', '規格明細', '應領數量', '已配發'], rows.map(row => [text(row.name), text(row.spec || '—'), row.need ? amt(row.need) + ' ' + text(row.measure) : '—',
+        amt(row.issued) + (row.issuedSpec ? '<small class="item-spec">' + text(row.issuedSpec) + '</small>' : '')])) + '</details>').join('');
+  }
+
+  const planById = id => state.data.plans.find(entry => entry.id === id);
+  function saveDocument(html, name) {
+    download(name, html, 'text/html;charset=utf-8');
+    notify('已下載「' + name + '」，開啟後可列印或另存為 PDF。');
+  }
+  function printDocument(html, name) {
+    const view = window.open('', '_blank');
+    if (!view) {
+      download(name, html, 'text/html;charset=utf-8');
+      notify('瀏覽器擋下列印視窗，已改為下載，開啟後即可列印或另存為 PDF。');
+      return;
+    }
+    view.document.open();
+    view.document.write(html);
+    view.document.close();
+    view.focus();
+    setTimeout(() => view.print(), 300);
+  }
+
   function procurement() {
     const data = state.data;
     const plan = selectedPlan();
@@ -2086,6 +2260,7 @@
         return [text(kitOf(entry.kitId)?.name || '—'), amt(entry.quantity) + ' 個單位', text(spread), action('依需求全部帶入', 'importKit', entry.kitId)];
       }) : [];
       const pieces = planPieces(plan.id);
+      const sizes = planSizes(plan.id);
       const needRows = Object.entries(needs).map(([key, need]) => {
         const [groupId, scope = ''] = key.split('|');
         const picked = items.find(item => item.groupId === groupId && (item.scope || '') === scope);
@@ -2100,7 +2275,8 @@
           return amt(length) + ' ' + measure + ' × ' + amt(slot.count) + ' 條' + (codes.length ? '（' + codes.map(([index, count]) => colorName(index) + ' ' + amt(count)).join('、') + '）' +
             (short ? '［型號只設定 ' + palette.length + ' 種顏色］' : '') : '');
         }).join('；');
-        return [text(purchaseName(groupId, scope)) + (detail ? '<small class="piece-note">' + text(detail) + '</small>' : ''), amt(need) + ' ' + text(measure),
+        const sizeDetail = !scope && sizes[groupId] ? '尺寸：' + Object.entries(sizes[groupId]).map(([size, count]) => size + ' ' + amt(count)).join('、') : '';
+        return [text(purchaseName(groupId, scope)) + (detail ? '<small class="piece-note">' + text(detail) + '</small>' : '') + (sizeDetail ? '<small class="piece-note">' + text(sizeDetail) + '</small>' : ''), amt(need) + ' ' + text(measure),
           picked ? text(picked.itemLabel) + ' ×' + amt(picked.quantity) + (picked.spare ? '（含備品 ' + amt(picked.spare) + '）' : '') : '—',
           short ? tag(picked ? '數量不足' : '尚未選品', 'danger') : tag('足夠'),
           ...(editable ? [short ? action('帶入選品', 'fillNeed', key) : ''] : [])];
@@ -2125,7 +2301,7 @@
         select('planItemId', '器材', available.map(item => [item.id, item.itemLabel + '（可配發：' + leftText(item) + '）']), '', '選擇器材') +
         '<label>用途<select name="kind">' + Object.entries(kindNames).map(([value, name]) => option(value === 'SPARE' ? '備品發到分隊' : value === 'TRANSFER' ? '局倉庫備品調撥到分隊' : name, value, '')).join('') + '</select></label>' +
         '<div id="allocate-unit">' + select('unitId', '配發單位', unitOptions(), '', '選擇消防單位') + '</div>' +
-        whole('quantity', '配發數量', 1, 1, 100000) + input('date', '配發日期', today, 'date', 'required')) +
+        whole('quantity', '配發數量', 1, 1, 100000) + input('date', '配發日期', today, 'date', 'required') + '<div id="allocate-spec" class="fields"></div>') +
         help('多買的備品請選「備品」：可直接發到分隊，或存入局倉庫，之後再從局倉庫調撥到分隊。') + '<div>' + btn('登錄配發', 'primary') + '</div>')) : '';
       // 備品去向：每項有備品的選品，列出發到哪些分隊、局倉庫現存與尚未分配的數量。
       const spareItems = plan.status === 'CONFIRMED' ? items.filter(item => item.spare) : [];
@@ -2138,10 +2314,16 @@
       });
       const sparePanel = spareRows.length ? panel('備品去向', table(['器材', '備品數', '已發分隊', '局倉庫現存', '尚未分配'], spareRows)) : '';
       detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
-        action('匯出 CSV', 'exportPlan', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
+        action('匯出 CSV', 'exportPlan', plan.id) + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
-        '</section>' + setPanel + refillPanel + selector + allocation + sparePanel;
+        '</section>' + setPanel + refillPanel + selector + allocation + sparePanel +
+        (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
+          '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。</p>' +
+          '<div class="buttons">' + action('列印簽收總表', 'printSignoff', plan.id, 'small primary') + action('下載簽收總表', 'downloadSignoff', plan.id) + '</div></div>' +
+          '<div><b>各單位領取明細</b><p class="help">每個單位一份，列出器材、規格明細、應領與已配發數量，領用人看著自己單位的表格領取。列印時選「另存為 PDF」即可存成 PDF。</p>' +
+          '<div class="buttons">' + action('列印全部單位明細', 'printReceipt', plan.id) + action('下載全部單位明細', 'downloadReceipt', plan.id) + '</div></div></div>' +
+          help('應領數量依採購案中該單位的系統、套數與已有數量計算；各單位也可在下方展開後個別列印或下載。') + receiptPreview(plan) + '</section>' : '');
     }
     return stack(panel('採購案', stack(planForm)) + detail + (isStaff() || state.data.user.role === 'VIEWER' ? shortagePanel(editable) : ''));
   }
@@ -2168,9 +2350,18 @@
     return stack(grid(control + listing) + cleanup);
   }
 
+  // 配發規格：尺寸取系統分級中該功能群組的尺寸，顏色取配發型號的顏色清單（沒有時取群組各型號的顏色）。
+  function specOptions(groupId, equipmentId) {
+    const variants = groupVariants(groupId);
+    const sizes = variants.includes('SIZE') ? [...new Set(state.data.kitParts.filter(part => part.groupId === groupId && !part.scope && part.size).map(part => part.size))] : [];
+    const own = tagList(state.data.equipment.find(item => item.id === equipmentId)?.colors);
+    const all = [...new Set(state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId)).flatMap(item => tagList(item.colors)))];
+    return { sizes, colors: variants.includes('COLOR') ? (own.length ? own : all) : [] };
+  }
+  const specText = entry => [entry.size, entry.color].filter(Boolean).join('・');
   function historyTable(rows, editable = false) {
     return table(['配發日期', '消防單位', '採購案', '器材', '數量', '用途', ...(editable ? ['操作'] : [])], rows.map(entry =>
-      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure), kindTag(entry.kind),
+      [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure) + (specText(entry) ? '<small class="item-spec">' + text(specText(entry)) + '</small>' : ''), kindTag(entry.kind),
         ...(editable ? [remove('deleteAllocation', entry.id)] : [])]), '尚無配發紀錄。');
   }
 
@@ -2728,7 +2919,7 @@
     bind('row-edit', f => {
       const { table, id } = state.inline;
       const payload = table === 'Groups'
-        ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active'), ...readRefill(f) }
+        ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active'), ...readRefill(f), variants: readVariants(f) }
         : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), spec: f.get('spec'), groupIds: f.getAll('groupIds'), price: Number(f.get('price')), category: readCategory(f), note: f.get('note'), active: f.has('active'),
           tags: readTags(f), colors: readColors(f), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) };
       const back = returnTo;
@@ -2739,7 +2930,7 @@
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
       active: f.has('active'), groupIds: f.getAll('groupIds'), measure: f.get('measure'), tags: readTags(f), colors: readColors(f), brand: f.get('brand'), model: f.get('model'), spec: f.get('spec'), price: Number(f.get('price')), note: f.get('note'),
-      ...(f.get('table') === 'Equipment' ? { category: readCategory(f) } : {}), ...(f.get('table') === 'Groups' ? readRefill(f) : {}), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) },
+      ...(f.get('table') === 'Equipment' ? { category: readCategory(f) } : {}), ...(f.get('table') === 'Groups' ? { ...readRefill(f), variants: readVariants(f, Boolean(state.catalog?.entry?.id)) } : {}), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
     unitFilter?.addEventListener('change', event => { state.recommendationUnit = event.target.value; render(); });
@@ -2788,15 +2979,19 @@
       return save('saveSurvey', payload, '調查已發起。');
     });
     $('[name="surveyUnit"]')?.addEventListener('change', event => { state.surveyAnswer = { ...state.surveyAnswer, unitId: event.target.value }; render(); });
-    $('#survey-answer')?.addEventListener('input', event => {
-      const field = event.target.closest('[name="stock"]');
-      if (!field) return;
-      const standard = Number(field.dataset.standard);
-      field.closest('tr').querySelector('[data-gap]').textContent = standard && field.value !== '' ? amt(Math.max(0, standard - Number(field.value))) : '—';
+    // 缺額：同一器材各顏色合計後與標準比較。
+    const surveyGaps = () => document.querySelectorAll('#survey-answer [data-gap]').forEach(cell => {
+      const fields = [...document.querySelectorAll('#survey-answer [name="stock"]')].filter(field => field.dataset.key === cell.dataset.gap);
+      const standard = Number(fields[0]?.dataset.standard) || 0;
+      const filled = fields.filter(field => field.value !== '');
+      cell.textContent = standard && filled.length === fields.length ? amt(Math.max(0, standard - filled.reduce((sum, field) => sum + Number(field.value), 0))) : '—';
     });
+    $('#survey-answer')?.addEventListener('input', event => { if (event.target.closest('[name="stock"]')) surveyGaps(); });
+    if ($('#survey-answer')) surveyGaps();
     bind('survey-answer', (f, element) => {
       const answer = state.surveyAnswer;
-      const entries = [...element.querySelectorAll('[name="stock"]')].map(field => ({ groupId: field.dataset.group, length: field.dataset.length ? Number(field.dataset.length) : '', quantity: Number(field.value) }));
+      const entries = [...element.querySelectorAll('[name="stock"]')].map(field => ({ groupId: field.dataset.group, length: field.dataset.length ? Number(field.dataset.length) : '',
+        size: field.dataset.size || '', color: field.dataset.color || '', quantity: Number(field.value) }));
       const survey = state.data.surveys.find(entry => entry.id === answer.id);
       const unitId = isUnit() ? undefined : answer.unitId || idList(survey.unitIds)[0];
       return save('answerSurvey', { surveyId: answer.id, unitId, entries }, '調查已回報，最新數量已更新。', () => { state.surveyAnswer = null; });
@@ -3005,9 +3200,18 @@
       $('#allocate-unit').hidden = store;
       $('#allocate-unit select').required = !store;
     });
+    // 選擇器材後，依功能群組的分類顯示尺寸與顏色（只限教官團開出的規格）。
+    const allocateItem = $('#allocate-form [name="planItemId"]');
+    allocateItem?.addEventListener('change', () => {
+      const item = state.data.items.find(entry => entry.id === allocateItem.value);
+      const specs = item && !item.scope ? specOptions(item.groupId, item.equipmentId) : { sizes: [], colors: [] };
+      $('#allocate-spec').innerHTML = (specs.sizes.length ? '<label>尺寸<select name="size">' + option('不分尺寸', '', '') + specs.sizes.map(size => option(size, size, '')).join('') + '</select></label>' : '') +
+        (specs.colors.length ? '<label>顏色<select name="color">' + option('不分顏色', '', '') + specs.colors.map(color => option(color, color, '')).join('') + '</select></label>' : '');
+    });
     bind('allocate-form', (f, element) => {
       const kind = f.get('kind') || '';
-      const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date') };
+      const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date'),
+        size: f.get('size') || '', color: f.get('color') || '' };
       return save('allocate', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '配發已登錄。');
     });
     bind('quote-form', async (f, element) => {
@@ -3139,10 +3343,19 @@
       const plan = selectedPlan();
       return save('importPlanKits', { planId: plan.id, version: plan.version, kitId: id }, '已依需求帶入各單位的系統。');
     },
+    openReceipt: id => { state.receiptPlan = id; render(); $('.receipt-panel')?.scrollIntoView({ block: 'start' }); },
+    closeReceipt: () => { state.receiptPlan = ''; render(); },
+    // 列印：開新視窗列印（可另存為 PDF）；瀏覽器擋下彈出視窗時改為下載，開啟後再列印。
+    printReceipt: id => printDocument(receiptDocument(planById(id)), planById(id).name + '－各單位領取明細.html'),
+    downloadReceipt: id => saveDocument(receiptDocument(planById(id)), planById(id).name + '－各單位領取明細.html'),
+    printUnitReceipt: key => { const [id, unitId] = key.split('|'); printDocument(receiptDocument(planById(id), unitId), planById(id).name + '－' + unitName(unitId) + '領取明細.html'); },
+    downloadUnitReceipt: key => { const [id, unitId] = key.split('|'); saveDocument(receiptDocument(planById(id), unitId), planById(id).name + '－' + unitName(unitId) + '領取明細.html'); },
+    printSignoff: id => printDocument(signoffDocument(planById(id)), planById(id).name + '－簽收總表.html'),
+    downloadSignoff: id => saveDocument(signoffDocument(planById(id)), planById(id).name + '－簽收總表.html'),
     fillShortage: key => {
-      const [groupId, rawLength] = key.split('|');
+      const [groupId, rawLength, rawSize = ''] = key.split('|');
       const entry = shortageRanking(stockRows({ brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory }), state.stockCategory)
-        .find(item => item.groupId === groupId && String(item.length || '') === rawLength);
+        .find(item => item.groupId === groupId && String(item.length || '') === rawLength && (item.size || '') === rawSize);
       const candidates = state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId) && (!state.stockCategory || categoryOf(item) === state.stockCategory))
         .sort((a, b) => (a.price || Infinity) - (b.price || Infinity));
       const equipment = $('#item-form [name="equipmentId"]');
@@ -3155,7 +3368,7 @@
       $('#item-form [name="unitPrice"]').value = candidates[0].price ?? '';
       equipment.scrollIntoView({ block: 'center' });
       equipment.focus();
-      notify('已帶入「' + itemName(groupId, rawLength ? Number(rawLength) : '') + '」的缺額，請確認型號與單價後儲存選品。');
+      notify('已帶入「' + itemName(groupId, rawLength ? Number(rawLength) : '', rawSize) + '」的缺額，請確認型號與單價後儲存選品。');
     },
     fillNeed: key => {
       const plan = selectedPlan();
