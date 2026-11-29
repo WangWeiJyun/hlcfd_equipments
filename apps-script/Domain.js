@@ -2,10 +2,10 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId', 'lat', 'lng'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Kits: ['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3'],
-    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon'],
+    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
     KitOptionItems: ['optionId', 'groupId', 'quantity'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId', 'sets', 'addons'],
@@ -24,8 +24,8 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
-    Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
+    Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
@@ -42,6 +42,15 @@ const FEM = (() => {
   // 依人數配發的基準：編制人數或實際人數。
   const bases = { QUOTA: 'staffQuota', ACTUAL: 'staffActual' };
   // 架構版 1 之後新增的資料表；舊試算表缺少時視為空表，第一次寫入時建立工作表。
+  // 功能群組可設定的分類：長度（每條長度，以條數計）、尺寸（例如 S／M／L）、顏色（顏色代號）。系統大清冊只顯示該群組啟用的分類。
+  const variantKinds = ['LENGTH', 'SIZE', 'COLOR'];
+  // 空白為依計量單位自動判斷（長度單位啟用長度與顏色）；NONE 為明確不使用任何分類。
+  function variantValue(value) {
+    const list = Array.isArray(value) ? value : String(value || '').split('、').filter(Boolean);
+    if (list.length === 1 && list[0] === 'NONE') return 'NONE';
+    ensure(list.every(item => variantKinds.includes(item)), '分類設定有誤。');
+    return variantKinds.filter(item => list.includes(item)).join('、');
+  }
   const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies'];
   // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
   const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION'];
@@ -255,6 +264,7 @@ const FEM = (() => {
       entry.baseName = baseName ? label(baseName, '主件名稱', 40) : '';
       entry.refillName = refillName ? label(refillName, '耗材名稱', 40) : '';
       entry.refillMeasure = entry.refillName ? optionalText(input.refillMeasure ?? old?.refillMeasure ?? '', '耗材計量單位', 20) : '';
+      entry.variants = variantValue(input.variants ?? old?.variants ?? '');
       ensure(entry.baseName || !old || ![...data.Demands, ...data.PlanItems, ...data.KitParts].some(item => item.groupId === old.id && item.scope),
         '已有主件或耗材的系統品項、需求或選品，無法取消耗材設定。');
     }
@@ -378,7 +388,7 @@ const FEM = (() => {
     ensure(!old || !kitId || old.kitId === kitId, '系統內容不屬於這個系統，請重新載入。');
     const kit = row(data.Kits, old ? old.kitId : kitId || input.kitId, '系統');
     const choice = old ? !old.groupId : !input.groupId;
-    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false, note: noteOf(input, old), scope: '', unitAddon: input.unitAddon ?? old?.unitAddon ?? false };
+    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false, note: noteOf(input, old), scope: '', unitAddon: input.unitAddon ?? old?.unitAddon ?? false, size: '' };
     if (entry.unitAddon === '') entry.unitAddon = false;
     ensure(typeof entry.unitAddon === 'boolean' && (!entry.unitAddon || choice) &&
       (!old || Boolean(old.unitAddon) === entry.unitAddon), '單位加配須以獨立套組建立。');
@@ -395,9 +405,12 @@ const FEM = (() => {
       const length = input.length ?? old?.length ?? '';
       entry.length = length === '' || length === null || length === 0 ? '' : integer(length, '每條長度', 1, 100000);
       entry.colorCoded = (input.colorCoded ?? old?.colorCoded) === true;
-      ensure(!entry.scope || (!entry.length && !entry.colorCoded), '主件或耗材單列按數量設定。');
-      ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && item.groupId === entry.groupId && (item.scope || '') === entry.scope && (item.length || '') === entry.length),
-        entry.length ? '這個系統已有相同長度的此功能群組，請直接調整各級條數。' : '這個系統已有此功能群組，請直接調整各級數量。');
+      // 尺寸：同一功能群組可依尺寸分列（例如背心 M、L 各一列）。
+      entry.size = optionalText(input.size ?? old?.size ?? '', '尺寸', 40);
+      ensure(!entry.scope || (!entry.length && !entry.colorCoded && !entry.size), '主件或耗材單列按數量設定。');
+      ensure(!data.KitParts.some(item => item.id !== entry.id && item.kitId === kit.id && item.groupId === entry.groupId && (item.scope || '') === entry.scope &&
+        (item.length || '') === entry.length && (item.size || '') === entry.size),
+        entry.length || entry.size ? '這個系統已有相同' + (entry.length ? '長度' : '') + (entry.length && entry.size ? '與' : '') + (entry.size ? '尺寸' : '') + '的此功能群組，請直接調整各級數量。' : '這個系統已有此功能群組，請直接調整各級數量。');
     }
     // 依人數配發：各級數量為「每 N 人配 M 個」，需要量為 M×人數÷N 無條件進位。
     const basis = input.basis ?? old?.basis ?? '';
@@ -1318,6 +1331,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    variantKinds, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

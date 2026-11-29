@@ -1151,3 +1151,26 @@ test('指定單位在基礎分級外加配固定套組，需求與採購保留�
   restored('restoreBackup', { content: act('exportBackup').content });
   assert.match(restored('exportPlan', { planId: importTarget.id }), /第3級＋1 組 模擬 RIT 套組/);
 });
+
+test('功能群組可設定分類（長度、尺寸、顏色）；系統內容可依尺寸分列', () => {
+  const { act } = fresh();
+  const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
+  assert.equal(vest.variants, 'SIZE、COLOR');
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: vest.id, name: '模擬背心', measure: '件', active: true, variants: ['WEIGHT'] }), /分類設定有誤/);
+  // 修改其他欄位時保留分類；明確全部取消存為 NONE，空白代表依計量單位自動判斷。
+  assert.equal(act('saveCatalog', { table: 'Groups', id: vest.id, name: '模擬背心A', measure: '件', active: true }).variants, 'SIZE、COLOR');
+  assert.equal(act('saveCatalog', { table: 'Groups', id: vest.id, name: '模擬背心A', measure: '件', active: true, variants: ['NONE'] }).variants, 'NONE');
+  act('saveCatalog', { table: 'Groups', id: vest.id, name: '模擬背心', measure: '件', active: true, variants: ['SIZE'] });
+  const kit = act('saveKit', { name: '模擬尺寸系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: vest.id, size: 'M', q1: 1, q2: 2, q3: 2 }, { groupId: vest.id, size: 'L', q1: 1, q2: 1, q3: 3 }] }, role.INSTRUCTOR);
+  same(act('dashboard').kitParts.filter(part => part.kitId === kit.id).map(part => [part.size, part.q3]), [['M', 2], ['L', 3]]);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: vest.id, size: 'M', q1: 1, q2: 1, q3: 1 }] }), /相同尺寸/);
+  // 採購需要量仍以功能群組合計（M＋L）。
+  const plan = act('savePlan', { year, name: '模擬尺寸採購', budget: 1000000 }, role.PROCUREMENT);
+  const current = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, quantity: 1, unitId, choices: {} });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /請至少完成一項選品/);
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  same(target.act('dashboard').kitParts.filter(part => part.kitId === kit.id).map(part => part.size), ['M', 'L']);
+  assert.equal(target.act('dashboard').groups.find(group => group.id === vest.id).variants, 'SIZE');
+});

@@ -43,6 +43,8 @@ try {
   await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
   await page.locator('#catalog-form').getByLabel('計量單位', { exact: true }).fill('個');
   await page.locator('#catalog-form [name="tagNew"]').fill('繩索救援、高處救援');
+  // 功能群組可設定分類：這個群組啟用「尺寸」。
+  await page.locator('#catalog-form').getByLabel(/^尺寸/).check();
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   // 有兩個標籤的群組會同時出現在「繩索救援」與「高處救援」兩段。
@@ -169,6 +171,13 @@ try {
   assert.equal(await hookRow.locator('[name="length"], [name="colorCoded"]').count(), 0);
   await hookRow.locator('[name="basis"]').waitFor();
   await hookRow.getByRole('button', { name: '移除' }).click();
+  // 啟用「尺寸」的群組只出現尺寸，沒有每條長度與顏色代號；同一群組可依尺寸分列。
+  await kitGrid.locator('[data-add-group]').selectOption({ label: '模擬備用鉤環' });
+  const sizeRow = kitGrid.locator('tr[data-row]').filter({ hasText: '模擬備用鉤環' });
+  await sizeRow.getByRole('button', { name: '＋ 進階設定（尺寸、依人數、備註）' }).click();
+  assert.equal(await sizeRow.locator('[name="length"], [name="colorCoded"]').count(), 0);
+  await sizeRow.getByLabel('尺寸').fill('L');
+  await sizeRow.getByRole('button', { name: '移除' }).click();
   await kitGrid.locator('[data-add-group]').selectOption('group-rope');
   const ropeRow = kitGrid.locator('tr[data-group="group-rope"]');
   for (const [level, value] of [['q1', '2'], ['q2', '2'], ['q3', '4']]) await ropeRow.locator('[name="' + level + '"]').fill(value);
