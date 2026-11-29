@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { demoEnvironment, demoRoles, memoryEnvironment } from './model.mjs';
 
 const read = file => readFileSync(new URL('../apps-script/' + file, import.meta.url), 'utf8');
-const page = () => read('Index.html').replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1">').replace('<?!= styles ?>', () => read('Styles.html')).replace('<?!= client ?>', () => read('Client.html'));
+const page = () => read('Index.html').replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1">').replace('<?!= styles ?>', () => read('Styles.html')).replace('<?!= client ?>', () => read('MapData.html') + read('Client.html'));
 const idle = 60 * 60 * 1000;
 
 export function previewServer({ fresh = false } = {}) {

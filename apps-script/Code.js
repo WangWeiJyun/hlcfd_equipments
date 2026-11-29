@@ -1,7 +1,8 @@
 function doGet() {
   const page = HtmlService.createTemplateFromFile('Index');
   page.styles = HtmlService.createHtmlOutputFromFile('Styles').getContent();
-  page.client = HtmlService.createHtmlOutputFromFile('Client').getContent();
+  // 地圖底圖資料（MapData）放在主程式之前，供戰力地圖使用。
+  page.client = HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
   return page.evaluate().setTitle('消防局器材需求管理系統').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
@@ -212,7 +213,7 @@ function read_(config) {
       const required = columns.length - (FEM.addedColumns[name]?.length || 0);
       FEM.ensure(header.length >= required && header.length <= columns.length && header.every((column, cell) => column === columns[cell]),
         '資料表欄位不符，請聯絡管理員。');
-      const rows = values.slice(1).map(entry => entry.slice(0, columns.length)).filter(entry => entry.some(value => value !== ''));
+      const rows = values.slice(1).map(entry => entry.slice(0, header.length)).filter(entry => entry.some(value => value !== ''));
       return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
     })));
   });

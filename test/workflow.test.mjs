@@ -234,6 +234,40 @@ test('系統大清冊一次儲存所有內容與三級數量', () => {
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: rope.id, q1: 1, q2: 1, q3: 1 }, { id: rope.id, q1: 1, q2: 1, q3: 1 }] }), /不可重複/);
 });
 
+test('套組直接在大清冊設定每組內容，填報時不必選擇；新增替代選項後才需擇一', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬個人行進系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ name: '個人行進組合', q1: 2, q2: 2, q3: 4,
+    items: [{ groupId: 'group-carabiner', quantity: 5 }, { groupId: 'group-pulley', quantity: 1 }] }] }, role.INSTRUCTOR);
+  const data = () => act('dashboard');
+  const set = data().kitParts.find(part => part.kitId === kit.id);
+  const options = () => data().kitOptions.filter(option => option.partId === set.id);
+  assert.deepEqual(options().map(option => [option.name, option.active]), [['個人行進組合', true]]);
+  const only = options()[0];
+  assert.deepEqual(data().kitOptionItems.filter(item => item.optionId === only.id).map(item => [item.groupId, item.quantity]),
+    [['group-carabiner', 5], ['group-pulley', 1]]);
+  // 改名稱與內容時沿用同一個選項。
+  act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, name: '行進組', q1: 2, q2: 2, q3: 4, items: [{ groupId: 'group-carabiner', quantity: 4 }] }] });
+  assert.deepEqual(options().map(option => [option.id, option.name]), [[only.id, '行進組']]);
+  assert.deepEqual(data().kitOptionItems.filter(item => item.optionId === only.id).map(item => [item.groupId, item.quantity]), [['group-carabiner', 4]]);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4, items: [] }] }), /每組內容須包含 1 至 30 項器材/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4,
+    items: [{ groupId: 'group-carabiner', quantity: 1 }, { groupId: 'group-carabiner', quantity: 2 }] }] }), /不可重複/);
+  // 填報時套組自動帶入唯一內容，需要量與匯出不重複列出選項。
+  act('saveRecommendation', { unitId, kitId: kit.id, quantity: 3 }, role.INSTRUCTOR);
+  const demand = act('saveDemand', { year, kitId: kit.id, quantity: 3 }, role.UNIT);
+  assert.equal(demand.choices, JSON.stringify({ [set.id]: only.id }));
+  const plan = act('savePlan', { year, name: '模擬套組採購', budget: 100000 }, role.PROCUREMENT);
+  act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id }, role.PROCUREMENT);
+  assert.equal(act('dashboard').planKits.find(line => line.planId === plan.id).choices, JSON.stringify({ [set.id]: only.id }));
+  assert.match(act('exportPlan', { planId: plan.id }), /"系統：模擬個人行進系統／第3級／模擬東區分隊","套","1"/);
+  // 新增第二個選項後改為擇一組合，必須選擇，大清冊也不能再直接改套組內容。
+  const second = act('saveKitOption', { partId: set.id, name: '簡易組', active: true, items: [{ groupId: 'group-pulley', quantity: 1 }] }, role.INSTRUCTOR);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 3 }, role.UNIT), /請為「行進組」選擇/);
+  assert.equal(act('saveDemand', { year, kitId: kit.id, quantity: 3, choices: { [set.id]: second.id } }, role.UNIT).choices, JSON.stringify({ [set.id]: second.id }));
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4, items: [{ groupId: 'group-carabiner', quantity: 1 }] }] }), /已有多個選項/);
+});
+
 test('以長度計量的器材可設每條長度與顏色代號，採購需要量換算為總長度', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬主繩系統', active: true }, role.INSTRUCTOR);
@@ -736,4 +770,86 @@ test('試算表寫入失敗時回收孤兒附件，且保留可能已提交的�
   assert.equal([...files.values()][1].trashed, false);
   runtime.write = write;
   assert.equal(act('uploadQuote', payload).id, payload.operationId);
+});
+
+test('個人裝備依所選單位實際人數配發，權限、庫存及紀錄整批一致', () => {
+  const { act } = fresh();
+  act('saveCatalog', { table: 'Groups', id: groupId, name: '模擬手套', measure: '雙', active: true, tags: ['個人裝備'] });
+  const standard = { groupId, perPerson: 2 };
+  assert.throws(() => act('savePersonalRate', standard, role.UNIT), /無權/);
+  act('savePersonalRate', standard, role.INSTRUCTOR);
+  const units = [{ id: unitId, people: 2 }, { id: 'unit-west', people: 3 }];
+  for (const unit of units) act('saveCatalog', { table: 'Units', id: unit.id, name: '模擬' + unit.id, active: true, staffActual: unit.people });
+  const plan = act('savePlan', { year, name: '模擬個裝', budget: 1000 });
+  const next = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 10, unitPrice: 10 });
+  act('confirmPlan', { planId: plan.id, version: next.version });
+  const payload = { planItemId: act('dashboard').items[0].id, perPerson: 2, units, date, operationId: 'mock-personal-batch' };
+  assert.throws(() => act('allocatePersonal', payload, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('allocatePersonal', { ...payload, units: [units[0], units[0]] }), /不可重複/);
+  assert.throws(() => act('allocatePersonal', { ...payload, units: [units[0], { ...units[1], people: 9 }] }), /核對/);
+  assert.equal(act('dashboard').history.length, 0);
+  assert.equal(act('allocatePersonal', payload).quantity, 10);
+  act('allocatePersonal', payload);
+  assert.deepEqual(Array.from(act('dashboard').history, entry => entry.quantity), [4, 6]);
+  assert.throws(() => act('allocatePersonal', { ...payload, operationId: 'second-personal-batch' }), /超過尚可/);
+});
+
+// 應用程式在獨立環境執行，回傳物件以 JSON 比較內容。
+const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+
+test('建議配發大清冊一次儲存多個單位與系統的等級，0 代表不配發', () => {
+  const { act } = fresh();
+  const rope = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
+  const car = act('saveKit', { name: '模擬車禍系統', active: true }, role.INSTRUCTOR);
+  const changes = [{ unitId: 'unit-east', kitId: rope.id, level: 2 }, { unitId: 'unit-west', kitId: rope.id, level: 3 }, { unitId: 'unit-east', kitId: car.id, level: 1 }];
+  assert.throws(() => act('saveKitRecommendations', { changes }, role.PROCUREMENT), /無權/);
+  same(act('saveKitRecommendations', { changes }, role.INSTRUCTOR), { saved: 3, removed: 0 });
+  const levels = () => act('dashboard').recommendations.filter(entry => entry.kitId).map(entry => [entry.unitId, entry.kitId, entry.quantity]).sort().join(';');
+  assert.equal(levels(), [['unit-east', car.id, 1], ['unit-east', rope.id, 2], ['unit-west', rope.id, 3]].sort().join(';'));
+  // 改等級沿用同一筆建議；0 刪除建議；整批驗證失敗時都不套用。
+  const before = act('dashboard').recommendations.find(entry => entry.unitId === 'unit-east' && entry.kitId === rope.id).id;
+  same(act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: rope.id, level: 3 }, { unitId: 'unit-west', kitId: rope.id, level: 0 }, { unitId: 'unit-west', kitId: car.id, level: 0 }] }),
+    { saved: 1, removed: 1 });
+  assert.equal(act('dashboard').recommendations.find(entry => entry.unitId === 'unit-east' && entry.kitId === rope.id).id, before);
+  assert.equal(levels(), [['unit-east', car.id, 1], ['unit-east', rope.id, 3]].sort().join(';'));
+  assert.throws(() => act('saveKitRecommendations', { changes: [{ unitId: 'unit-west', kitId: car.id, level: 2 }, { unitId: 'unit-west', kitId: car.id, level: 1 }] }), /不可重複/);
+  assert.throws(() => act('saveKitRecommendations', { changes: [{ unitId: 'unit-west', kitId: car.id, level: 2 }, { unitId: 'unit-west', kitId: rope.id, level: 4 }] }), /建議等級/);
+  assert.equal(act('dashboard').recommendations.some(entry => entry.unitId === 'unit-west' && entry.kitId === car.id), false);
+  assert.equal(act('dashboard').audit[0].action, 'SAVE_KIT_RECOMMENDATIONS');
+  // 分隊以等級填報時沿用大清冊設定的建議等級。
+  assert.equal(act('saveDemand', { year, kitId: car.id, quantity: 1 }, role.UNIT).recommendedQuantity, 1);
+});
+
+test('個人裝備配發標準可設組合並一次儲存，管理員可標定單位地圖位置，備份保留兩者', () => {
+  const { act } = fresh();
+  const mask = act('saveCatalog', { table: 'Groups', name: '模擬半面罩', measure: '個', active: true, tags: ['個人裝備'] });
+  const filter = act('saveCatalog', { table: 'Groups', name: '模擬濾罐', measure: '組', active: true, tags: ['個人裝備'] });
+  const entries = [{ groupId: mask.id, perPerson: 1, personalSet: '呼吸防護組' }, { groupId: filter.id, perPerson: '', personalSet: '呼吸防護組' }];
+  assert.throws(() => act('savePersonalStandards', { entries }, role.PROCUREMENT), /無權/);
+  assert.throws(() => act('savePersonalStandards', { entries: [{ groupId: 'group-rope', perPerson: 1, personalSet: '' }] }, role.INSTRUCTOR), /不是個人裝備/);
+  same(act('savePersonalStandards', { entries }, role.INSTRUCTOR), { count: 2 });
+  const groups = () => act('dashboard').groups.filter(group => [mask.id, filter.id].includes(group.id)).map(group => [group.perPerson, group.personalSet]);
+  same(groups(), [[1, '呼吸防護組'], ['', '呼吸防護組']]);
+  // 修改群組名稱等清冊資料時保留每人配發量與組合。
+  act('saveCatalog', { table: 'Groups', id: mask.id, name: '模擬半面罩A', measure: '個', active: true, tags: ['個人裝備'] });
+  same(groups()[0], [1, '呼吸防護組']);
+
+  assert.throws(() => act('saveUnitLocation', { id: 'unit-east', lat: 23.99, lng: 121.6 }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('saveUnitLocation', { id: 'unit-east', lat: 23.99, lng: '' }), /同時填寫/);
+  assert.throws(() => act('saveUnitLocation', { id: 'unit-east', lat: 40, lng: 121.6 }), /緯度/);
+  act('saveUnitLocation', { id: 'unit-east', lat: 23.9812345, lng: 121.6075 });
+  const east = () => act('dashboard').units.find(unit => unit.id === 'unit-east');
+  same([east().lat, east().lng], [23.98123, 121.6075]);
+  // 編輯單位其他欄位時保留位置；清空後恢復預設。
+  act('saveCatalog', { table: 'Units', id: 'unit-east', name: '模擬東區分隊', active: true, staffActual: 8 });
+  same([east().lat, east().lng], [23.98123, 121.6075]);
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  same(target.act('dashboard').units.find(unit => unit.id === 'unit-east').lat, 23.98123);
+  same(target.act('dashboard').groups.find(group => group.id === mask.id).personalSet, '呼吸防護組');
+  const tampered = JSON.parse(act('exportBackup').content);
+  tampered.data.Units.find(unit => unit.id === 'unit-east').lng = '';
+  assert.throws(() => memoryEnvironment({ admin: 'x@example.invalid' }).act('restoreBackup', { content: JSON.stringify(tampered) }), /同時填寫/);
+  act('saveUnitLocation', { id: 'unit-east', lat: '', lng: '' });
+  same([east().lat, east().lng], ['', '']);
 });
