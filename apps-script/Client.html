@@ -310,17 +310,22 @@
   }
 
   // 拖曳共用：在整個視窗監聽同一根手指或滑鼠，每個畫面最多更新一次位置；停在畫面上下緣時持續捲動。
-  function startDrag(event, onMove, onEnd) {
+  function startDrag(event, onMove, onEnd, scrollBox) {
     dragging = true;
     document.body.classList.add('drag-active');
     let point = event;
     let frame = 0;
     const tick = () => {
       frame = 0;
-      const edge = point.clientY < 70 ? -1 : point.clientY > window.innerHeight - 70 ? 1 : 0;
-      if (edge) window.scrollBy(0, edge * 14);
+      const bounds = scrollBox?.getBoundingClientRect();
+      const innerEdge = bounds && point.clientX >= bounds.left && point.clientX <= bounds.right ?
+        (point.clientY < Math.max(0, bounds.top) + 60 ? -1 : point.clientY > Math.min(window.innerHeight, bounds.bottom) - 48 ? 1 : 0) : 0;
+      const innerScroll = innerEdge && (innerEdge < 0 ? scrollBox.scrollTop > 0 : scrollBox.scrollTop + scrollBox.clientHeight < scrollBox.scrollHeight - 1);
+      const windowEdge = point.clientY < 70 ? -1 : point.clientY > window.innerHeight - 70 ? 1 : 0;
+      if (innerScroll) scrollBox.scrollTop += innerEdge * 14;
+      else if (windowEdge) window.scrollBy(0, windowEdge * 14);
       onMove(point);
-      if (edge) frame = requestAnimationFrame(tick);
+      if (innerScroll || windowEdge) frame = requestAnimationFrame(tick);
     };
     const move = next => {
       if (next.pointerId !== event.pointerId) return;
@@ -832,7 +837,8 @@
     return '<details class="panel kit-grid-card' + (canEdit ? ' editing' : '') + '" data-kit="' + text(kit.id) + '"' + (open ? ' open' : '') + '><summary><h2>' + text(kit.name) + ' ' +
       tagChips(kit.tag) + (kit.active ? '' : tag('停用', true)) + '</h2><span class="muted">' + amt(parts.length) + ' 項內容</span>' +
       (canEdit ? tag('編輯中', 'kind') : '') + editButton + (kit.note ? '<span class="kit-note">備註：' + text(kit.note) + '</span>' : '') + '</summary>' + tools +
-      form('grid-' + kit.id, '<div class="table-wrap"><table class="grid-table' + (canEdit ? '' : ' grid-view') + '"><thead><tr><th scope="col">配發內容</th><th scope="col">第一級</th><th scope="col">第二級</th><th scope="col">第三級</th>' +
+      form('grid-' + kit.id, '<div class="table-wrap kit-grid-scroll" tabindex="0" role="region" aria-label="' + text(kit.name + ' 分級清冊') + '">' +
+        '<table class="grid-table' + (canEdit ? '' : ' grid-view') + '"><colgroup><col class="kit-content-col"><col span="3"></colgroup><thead><tr><th scope="col">配發內容</th><th scope="col">第一級</th><th scope="col">第二級</th><th scope="col">第三級</th>' +
         '</tr>' + definitions + '</thead><tbody>' + (rows || '<tr class="empty-row"><td colspan="4" class="muted">' + (canEdit ? '尚未加入內容，請用下方按鈕加入功能群組或套組。' : '尚未加入內容。') + '</td></tr>') +
         '</tbody>' + priceRow(kit, canEdit) + '</table></div>' + adders + (canEdit ? '<div class="buttons">' + btn('儲存大清冊', 'primary') + action('取消', 'closeGrid', kit.id) + '</div>' : '')) +
       (editing ? optionEditor(editing) : '') + '</details>';
@@ -929,7 +935,7 @@
         }, () => {
           block.forEach(node => node.classList.remove('row-dragging'));
           if ([...body.querySelectorAll('tr[data-row]')].indexOf(head) !== before) saveOrder();
-        });
+        }, grid.querySelector('.kit-grid-scroll'));
       });
       grid.addEventListener('keydown', event => {
         const handle = event.target.closest('[data-row-drag]');

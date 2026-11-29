@@ -264,21 +264,26 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .kit-card { border: 1px solid var(--border); border-radius: 10px; padding: .7rem; display: grid; gap: .5rem; }
 .option-line { margin-top: .35rem; padding-left: .6rem; border-left: 3px solid #cddbd8; font-size: .86rem; color: #314644; }
 .option-line .btn { margin-left: .25rem; }
-.grid-table th[scope="row"] { position: sticky; left: 0; z-index: 1; background: var(--paper); min-width: 200px; text-align: left; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
-.grid-table thead th:first-child { position: sticky; left: 0; z-index: 2; }
+.kit-grid-scroll { max-height: min(68vh, 42rem); overflow: auto; scrollbar-gutter: stable; scroll-padding-top: 2.5rem; }
+.grid-table { table-layout: fixed; min-width: 38rem; border-collapse: separate; border-spacing: 0; }
+.grid-table .kit-content-col { width: 30%; }
+.grid-table th[scope="row"]:not([colspan]) { position: sticky; left: 0; z-index: 1; background: var(--paper); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.grid-table thead > tr:first-child > th { position: sticky; top: 0; z-index: 2; }
+.grid-table thead > tr:first-child > th:first-child { left: 0; z-index: 3; }
+.grid-table th[scope="row"]:not([colspan]), .grid-table thead > tr:first-child > th:first-child { box-shadow: inset -1px 0 var(--line); }
 .grid-table thead th:nth-child(2) { background: var(--l1-bg); color: var(--l1); border-bottom: 3px solid var(--l1); }
 .grid-table thead th:nth-child(3) { background: var(--l2-bg); color: var(--l2); border-bottom: 3px solid var(--l2); }
 .grid-table thead th:nth-child(4) { background: var(--l3-bg); color: var(--l3); border-bottom: 3px solid var(--l3); }
 .grid-table td[data-level="1"] { background: color-mix(in srgb, var(--l1-bg) 55%, #fff); }
 .grid-table td[data-level="2"] { background: color-mix(in srgb, var(--l2-bg) 55%, #fff); }
 .grid-table td[data-level="3"] { background: color-mix(in srgb, var(--l3-bg) 55%, #fff); }
-.grid-table td { white-space: nowrap; }
+.grid-table td { overflow-wrap: anywhere; }
 .grid-table .level-input { width: 76px; min-height: 36px; text-align: right; font-weight: 600; }
 .grid-table .choice-name { width: 100%; min-width: 150px; margin-bottom: .3rem; }
 .grid-table .choice-row th { background: var(--kind-bg); }
 .grid-table .option-row th { font-weight: 500; padding-left: 1.2rem; background: #fbfaff; }
 .grid-table .option-row small, .grid-table th small.muted { display: block; font-weight: 400; }
-.grid-table .option-cell { color: #314644; font-size: .86rem; white-space: normal; min-width: 120px; }
+.grid-table .option-cell { color: #314644; font-size: .86rem; white-space: normal; }
 .grid-table .option-row .buttons { margin-top: .3rem; }
 .grid-table .row-handle { width: 30px; height: 30px; margin: 0 .35rem .2rem 0; vertical-align: middle; font-size: .95rem; }
 .grid-table tr.row-dragging th, .grid-table tr.row-dragging td { background: var(--accent-soft); }
@@ -328,13 +333,12 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .grid-table tr.level-def th, .grid-table tr.level-def td { font-size: .82rem; font-weight: 400; white-space: pre-wrap; vertical-align: top; text-align: left; color: #314644; border-bottom: 2px solid var(--border); }
 .grid-table tr.level-def th { font-weight: 650; color: var(--ink); }
 .grid-table tr.level-def th small { display: block; color: var(--muted); font-weight: 400; }
-.grid-table tr.level-def textarea { width: 100%; min-width: 150px; font-size: .85rem; resize: vertical; }
+.grid-table tr.level-def textarea { width: 100%; min-width: 0; font-size: .85rem; resize: vertical; }
 .level-note { margin: 0; padding: .45rem .7rem; border-left: 4px solid var(--module); border-radius: 6px; background: color-mix(in srgb, var(--module) 6%, #fff); font-size: .88rem; white-space: pre-wrap; }
 /* 檢視模式：精簡列表，名稱與單位同一行，數字靠右對齊，列高壓低。 */
 .grid-table .part-name { font-weight: 600; }
 .grid-table .measure { margin-left: .35rem; color: var(--muted); font-size: .78rem; font-weight: 400; }
 .grid-table.grid-view th, .grid-table.grid-view td { padding: .4rem .65rem; vertical-align: top; }
-.grid-table.grid-view th[scope="row"] { min-width: 180px; }
 .grid-table.grid-view .num { font-weight: 600; }
 .grid-table.grid-view .level-detail:empty, .grid-table .set-detail:empty { display: none; }
 .grid-table.grid-view .level-detail { margin-top: .1rem; }
@@ -617,19 +621,18 @@ b.short { color: var(--danger); }
   .fixed-table colgroup { display: none; }
   .note-text { min-width: 0; max-width: none; }
   .table-wrap { overflow-x: visible; }
-  .panel .table-wrap:has(.grid-table) { overflow-x: auto; margin-inline: -.25rem; }
+  .panel .kit-grid-scroll { overflow: auto; margin-inline: -.25rem; }
   /* 系統分級大清冊 */
-  .grid-table th[scope="row"] { min-width: 0; width: 38vw; max-width: 150px; }
+  .grid-table .kit-content-col { width: 9.25rem; }
   .grid-table th, .grid-table td { padding: .45rem .3rem; }
   .grid-table .level-input { width: 54px; padding: .3rem .35rem; }
   .grid-table .choice-name { min-width: 0; }
   .grid-table .option-cell { min-width: 0; font-size: .8rem; }
   .grid-table .option-row th { padding-left: .5rem; }
   .grid-table.grid-view th, .grid-table.grid-view td { padding: .35rem .3rem; }
-  .grid-table.grid-view th[scope="row"] { min-width: 0; }
   .grid-table .set-detail { min-width: 0; font-size: .74rem; }
-  .set-list .part-row { grid-template-columns: minmax(0, 1fr) 48px auto; }
-  .grid-table tr.editable th[scope="row"] { width: 44vw; max-width: 180px; }
+  .set-list .part-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-list .part-row label:first-child { grid-column: 1 / -1; }
   .grid-table tr.editable .row-handle { width: 24px; height: 24px; margin: 0 .15rem 0 0; font-size: .8rem; }
   .row-toggle { max-width: calc(100% - 28px); padding: .1rem; }
   .row-summary { padding-left: 0; }
