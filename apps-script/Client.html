@@ -678,6 +678,45 @@
       '<button type="button" class="btn small" id="add-part">新增器材</button></fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
       enabled(current?.active ?? true) + '<div class="buttons">' + btn('儲存選項', 'primary') + action('取消', 'cancelOption', '') + '</div>') + '</div>';
   }
+  // 每套價格估算：以器材主清冊的參考單價計，每個功能群組取啟用型號的最低與最高單價；擇一組合取各選項的最低與最高；
+  // 以長度計的列依總長度計價（與採購需要量相同）。依人數配發的列無法按套估算，沒有參考單價的功能群組另列。
+  function groupPrice(groupId) {
+    const prices = state.data.equipment.filter(item => item.active && item.price > 0 && groupIdsOf(item).includes(groupId)).map(item => item.price);
+    return prices.length ? [Math.min(...prices), Math.max(...prices)] : null;
+  }
+  function kitEstimate(kitId, level) {
+    const result = { low: 0, high: 0, missing: new Set(), perPeople: [] };
+    const cost = (groupId, quantity) => {
+      const price = groupPrice(groupId);
+      if (!price) { result.missing.add(groupId); return [0, 0]; }
+      return [price[0] * quantity, price[1] * quantity];
+    };
+    for (const part of partsOf(kitId)) {
+      const count = Number(part['q' + level]) || 0;
+      if (!count) continue;
+      if (part.basis) { result.perPeople.push(partName(part)); continue; }
+      let range;
+      if (part.groupId) range = cost(part.groupId, count * (part.length || 1));
+      else {
+        const options = optionsOf(part.id).filter(entry => entry.active).map(entry => state.data.kitOptionItems.filter(item => item.optionId === entry.id)
+          .reduce(([low, high], item) => { const [a, b] = cost(item.groupId, item.quantity); return [low + a, high + b]; }, [0, 0]));
+        range = options.length ? [count * Math.min(...options.map(entry => entry[0])), count * Math.max(...options.map(entry => entry[1]))] : [0, 0];
+      }
+      result.low += range[0];
+      result.high += range[1];
+    }
+    return result;
+  }
+  const priceRange = estimate => !estimate.high ? '未設定單價' : estimate.low === estimate.high ? money(estimate.low) : money(estimate.low) + '～' + amt(estimate.high);
+  const estimateNotes = estimate => [estimate.perPeople.length ? '另依人數：' + estimate.perPeople.join('、') : '',
+    estimate.missing.size ? '未含無單價：' + [...estimate.missing].map(id => label(state.data.groups, id)).join('、') : ''].filter(Boolean);
+  function priceRow(kit, canEdit) {
+    const levels = [1, 2, 3].map(level => [level, kitEstimate(kit.id, level)]);
+    if (!partsOf(kit.id).length) return '';
+    return '<tfoot><tr class="price-row"><th scope="row">每套估算價格<small>依參考單價；選用不同型號或組合時落在此區間' + (canEdit ? '，儲存後更新' : '') + '</small></th>' +
+      levels.map(([level, estimate]) => '<td data-level="' + level + '"><b class="price-range">' + text(priceRange(estimate)) + '</b>' +
+        estimateNotes(estimate).map(note => '<small class="price-note">' + text(note) + '</small>').join('') + '</td>').join('') + '</tr></tfoot>';
+  }
   // 大清冊預設為檢視模式（精簡列表）；教官團與管理員按「編輯」才出現輸入欄位、拖曳與刪除。
   function kitGrid(kit, canManage) {
     const canEdit = canManage && state.kitEdit === kit.id;
@@ -702,7 +741,7 @@
       (canEdit ? tag('編輯中', 'kind') : '') + editButton + (kit.note ? '<span class="kit-note">備註：' + text(kit.note) + '</span>' : '') + '</summary>' + tools +
       form('grid-' + kit.id, '<div class="table-wrap"><table class="grid-table' + (canEdit ? '' : ' grid-view') + '"><thead><tr><th scope="col">配發內容</th><th scope="col">第一級</th><th scope="col">第二級</th><th scope="col">第三級</th>' +
         '</tr>' + definitions + '</thead><tbody>' + (rows || '<tr class="empty-row"><td colspan="4" class="muted">' + (canEdit ? '尚未加入內容，請用下方按鈕加入功能群組或套組。' : '尚未加入內容。') + '</td></tr>') +
-        '</tbody></table></div>' + adders + (canEdit ? '<div class="buttons">' + btn('儲存大清冊', 'primary') + action('取消', 'closeGrid', kit.id) + '</div>' : '')) +
+        '</tbody>' + priceRow(kit, canEdit) + '</table></div>' + adders + (canEdit ? '<div class="buttons">' + btn('儲存大清冊', 'primary') + action('取消', 'closeGrid', kit.id) + '</div>' : '')) +
       (editing ? optionEditor(editing) : '') + '</details>';
   }
 
@@ -2105,9 +2144,12 @@
         const unitNow = isUnit() ? state.data.user.unitId : unit?.value;
         $('#demand-owned').innerHTML = isKit && Number(level.value) > 0 ? ownedFields(kitId, Number(level.value), unitNow, ownedNow) : '';
         $('#demand-owned').hidden = !$('#demand-owned').innerHTML;
-        const note = isKit && Number(level.value) > 0 ? levelDesc(kitId, Number(level.value)) : '';
-        $('#demand-level-note').textContent = note ? levelNames[Number(level.value)] + '定義：' + note : '';
-        $('#demand-level-note').hidden = !note;
+        const chosen = Number(level.value);
+        const estimate = isKit && chosen > 0 ? kitEstimate(kitId, chosen) : null;
+        const lines = isKit && chosen > 0 ? [levelDesc(kitId, chosen) ? levelNames[chosen] + '定義：' + levelDesc(kitId, chosen) : '',
+          estimate.high ? levelNames[chosen] + '每套估算：' + priceRange(estimate) + '（依參考單價，未扣除已有數量）' : ''].filter(Boolean) : [];
+        $('#demand-level-note').textContent = lines.join('\n');
+        $('#demand-level-note').hidden = !lines.length;
         const entry = recommendation();
         const selected = Boolean(goal.value && (isUnit() || unit.value));
         $('#demand-guidance').textContent = !selected ? '' : scopeNow() ? scopeLabel(groupId, scopeNow()) + '，不受建議配發量限制。' :
