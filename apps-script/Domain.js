@@ -17,7 +17,7 @@ const FEM = (() => {
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind', 'stockKey'],
     // 各單位器材的最新數量：以「單位＋功能群組＋每條長度」為鍵（長度空白時以計量單位計，有長度時以條數計）。
-    Stocks: ['unitId', 'groupId', 'length', 'quantity', 'updatedAt', 'updatedBy', 'source'],
+    Stocks: ['unitId', 'groupId', 'length', 'quantity', 'updatedAt', 'updatedBy', 'source', 'size', 'color'],
     // 調查：限定品項範圍（系統、功能群組），要求指定單位回報現有數量。
     Surveys: ['id', 'title', 'kits', 'groups', 'unitIds', 'dueDate', 'status', 'note', 'createdBy', 'createdAt', 'creatorUnitId'],
     SurveyReplies: ['surveyId', 'unitId', 'answeredAt', 'answeredBy'],
@@ -26,7 +26,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey'] };
+    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -684,9 +684,9 @@ const FEM = (() => {
     update(data.Demands, entry);
     // 填報即更新最新數量：系統依「已有」換算到各功能群組，功能群組依現有數量。
     if (goal.kitId && quantity) {
-      for (const stock of kitStock(data, goal.kitId, quantity, choices, owned, unit, choiceMap(addons))) setStock(data, context, unit.id, stock.groupId, stock.length, stock.quantity, 'DEMAND');
+      for (const stock of kitStock(data, goal.kitId, quantity, choices, owned, unit, choiceMap(addons))) setStockTotal(data, context, unit.id, stock.groupId, stock.length, stock.quantity, 'DEMAND', stock.size);
     }
-    if (onHand !== '') setStock(data, context, unit.id, goal.groupId, '', onHand, 'DEMAND');
+    if (onHand !== '') setStockTotal(data, context, unit.id, goal.groupId, '', onHand, 'DEMAND');
     audit(data, context, 'SAVE_DEMAND', entry.id);
     return entry;
   }
@@ -967,7 +967,7 @@ const FEM = (() => {
     if (entry.stockKey && entry.unitId) {
       const item = data.PlanItems.find(planItem => planItem.id === entry.planItemId);
       const length = entry.stockKey === 'M' ? '' : Number(entry.stockKey);
-      const stock = item && data.Stocks.find(row => row.unitId === entry.unitId && row.groupId === item.groupId && (row.length || '') === length);
+      const stock = item && data.Stocks.find(row => row.unitId === entry.unitId && row.groupId === item.groupId && (row.length || '') === length && !row.size && !row.color);
       if (stock && !(stock.source !== 'ALLOCATION' && stock.updatedAt >= entry.createdAt)) {
         setStock(data, context, entry.unitId, item.groupId, length, Math.max(0, stock.quantity - (length ? entry.quantity / length : entry.quantity)), 'ALLOCATION');
       }
@@ -1004,7 +1004,7 @@ const FEM = (() => {
     // 配發到單位時同步增加該單位的最新數量；系統標準中該器材只有一種每條長度且可整除時改以條數計。
     if (unit && !item.scope) {
       const length = allocationLength(data, unit.id, item.groupId, quantity);
-      const current = data.Stocks.find(stock => stock.unitId === unit.id && stock.groupId === item.groupId && (stock.length || '') === length);
+      const current = data.Stocks.find(stock => stock.unitId === unit.id && stock.groupId === item.groupId && (stock.length || '') === length && !stock.size && !stock.color);
       setStock(data, context, unit.id, item.groupId, length, (current ? current.quantity : 0) + (length ? quantity / length : quantity), 'ALLOCATION');
       entry.stockKey = length ? String(length) : 'M';
     }
@@ -1015,27 +1015,53 @@ const FEM = (() => {
 
   // ── 最新數量、調查與缺額 ──
   const idList = value => String(value || '').split('、').filter(Boolean);
-  const stockKeyOf = (groupId, length) => groupId + '|' + (length || '');
-  function setStock(data, context, unitId, groupId, length, quantity, source) {
-    const key = { unitId, groupId, length: length || '' };
-    const existing = data.Stocks.find(entry => entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === key.length);
+  // 最新數量的鍵：功能群組＋每條長度＋尺寸＋顏色（未分的欄位為空白）；缺額以「功能群組＋長度＋尺寸」計，顏色合計。
+  const stockKeyOf = (groupId, length, size = '') => groupId + '|' + (length || '') + '|' + (size || '');
+  const sameStock = (entry, unitId, groupId, length, size, color) => entry.unitId === unitId && entry.groupId === groupId &&
+    (entry.length || '') === (length || '') && (entry.size || '') === (size || '') && (entry.color || '') === (color || '');
+  function setStock(data, context, unitId, groupId, length, quantity, source, size = '', color = '') {
+    const key = { unitId, groupId, length: length || '', size: size || '', color: color || '' };
+    const existing = data.Stocks.find(entry => sameStock(entry, unitId, groupId, key.length, key.size, key.color));
     const entry = { ...key, quantity, updatedAt: context.now, updatedBy: context.user.email, source };
     if (existing) Object.assign(existing, entry);
     else data.Stocks.push(entry);
+  }
+  // 填報的「已有／現有數量」是合計：覆寫同一器材（同長度；未分尺寸時含各尺寸）各顏色的明細，改存一筆合計。
+  function setStockTotal(data, context, unitId, groupId, length, quantity, source, size = '') {
+    data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || '') &&
+      (size ? (entry.size || '') === size : true) && ((entry.size || '') !== (size || '') || (entry.color || '') !== '')));
+    setStock(data, context, unitId, groupId, length, quantity, source, size, '');
+  }
+  // 功能群組啟用的分類：空白依計量單位自動判斷（長度單位啟用長度與顏色），NONE 為不分類。
+  const lengthUnit = /^(公尺|米|公分|厘米|釐米|公厘|毫米|公里|尺|呎|英呎|吋|碼|m|cm|mm|km|ft|yd)$/i;
+  function groupVariants(group) {
+    if (!group || group.variants === 'NONE') return [];
+    if (group.variants) return String(group.variants).split('、');
+    return lengthUnit.test(String(group.measure || '').trim()) ? ['LENGTH', 'COLOR'] : [];
+  }
+  // 調查可回報的規格只限教官團開出的規格：長度與尺寸取系統分級中該功能群組設定的每條長度與尺寸，顏色取該群組啟用型號的顏色清單。
+  function groupSpecs(data, group) {
+    const variants = groupVariants(group);
+    const parts = data.KitParts.filter(part => part.groupId === group.id && !part.scope);
+    const lengths = variants.includes('LENGTH') ? [...new Set(parts.map(part => part.length).filter(Boolean))].sort((a, b) => a - b) : [];
+    const sizes = variants.includes('SIZE') ? [...new Set(parts.map(part => part.size).filter(Boolean))] : [];
+    const colors = variants.includes('COLOR') ? [...new Set(data.Equipment.filter(item => item.active && groupsOf(item).includes(group.id))
+      .flatMap(item => String(item.colors || '').split('、').filter(Boolean)))] : [];
+    return { lengths: lengths.length ? lengths : [''], sizes: sizes.length ? sizes : [''], colors: colors.length ? colors : [''] };
   }
   // 系統「已有」換算為各功能群組的數量：功能群組列為條數或個數，組合列依所選選項換算（組數×每組數量）。
   function kitStock(data, kitId, level, choices, owned, unit, addons = {}) {
     const picked = choiceMap(choices);
     const have = choiceMap(owned);
     const totals = new Map();
-    const add = (groupId, length, quantity) => {
-      const key = stockKeyOf(groupId, length);
-      if (!totals.has(key)) totals.set(key, { groupId, length: length || '', quantity: 0 });
+    const add = (groupId, length, quantity, size = '') => {
+      const key = stockKeyOf(groupId, length, size);
+      if (!totals.has(key)) totals.set(key, { groupId, length: length || '', size: size || '', quantity: 0 });
       totals.get(key).quantity += quantity;
     };
     for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.scope && partTotal(item, level, unit, 1, addons) > 0)) {
       const count = Number(have[part.id]) || 0;
-      if (part.groupId) add(part.groupId, part.length, count);
+      if (part.groupId) add(part.groupId, part.length, count, part.size);
       else {
         const optionId = kitOptionId(data, part, picked);
         for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId)) add(item.groupId, '', count * item.quantity);
@@ -1057,22 +1083,27 @@ const FEM = (() => {
   };
   // 大隊：有下轄單位的單位；大隊帳號（單位填報人）可對轄下單位發起調查。
   const isBrigade = (data, unitId) => Boolean(unitId) && data.Units.some(unit => unit.parentId === unitId);
+  // 調查範圍內的器材：系統內所有功能群組（含組合選項的器材）與指定功能群組；
+  // 每個功能群組依啟用的分類展開為「長度×尺寸×顏色」，規格只限教官團開出的規格。
   function surveyItems(data, survey) {
-    const items = new Map();
-    const add = (groupId, length) => {
-      const group = data.Groups.find(entry => entry.id === groupId);
-      if (group?.active) items.set(stockKeyOf(groupId, length), { groupId, length: length || '' });
-    };
+    const groupIds = new Set();
     for (const kitId of idList(survey.kits)) {
       for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.scope)) {
-        if (part.groupId) add(part.groupId, part.length);
+        if (part.groupId) groupIds.add(part.groupId);
         else for (const option of data.KitOptions.filter(entry => entry.partId === part.id && entry.active)) {
-          for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, '');
+          for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) groupIds.add(item.groupId);
         }
       }
     }
-    for (const groupId of idList(survey.groups)) add(groupId, '');
-    return [...items.values()];
+    for (const groupId of idList(survey.groups)) groupIds.add(groupId);
+    const items = [];
+    for (const groupId of groupIds) {
+      const group = data.Groups.find(entry => entry.id === groupId);
+      if (!group?.active) continue;
+      const specs = groupSpecs(data, group);
+      for (const length of specs.lengths) for (const size of specs.sizes) for (const color of specs.colors) items.push({ groupId, length, size, color });
+    }
+    return items;
   }
   function canManageSurvey(data, context, survey) {
     return context.user.role === 'ADMIN' || survey.createdBy === context.user.email;
@@ -1127,11 +1158,15 @@ const FEM = (() => {
     ensure(idList(survey.unitIds).includes(unit.id), '這個單位不在調查對象中。');
     const items = surveyItems(data, survey);
     ensure(Array.isArray(input.entries) && input.entries.length === items.length, '請填寫調查範圍內的每一項器材。');
-    const given = new Map(input.entries.map(entry => [stockKeyOf(entry?.groupId, entry?.length), entry]));
-    ensure(given.size === items.length && items.every(item => given.has(stockKeyOf(item.groupId, item.length))), '調查品項與範圍不符，請重新載入。');
-    const values = items.map(item => ({ ...item, quantity: integer(given.get(stockKeyOf(item.groupId, item.length)).quantity,
+    const full = entry => stockKeyOf(entry?.groupId, entry?.length, entry?.size) + '|' + (entry?.color || '');
+    const given = new Map(input.entries.map(entry => [full(entry), entry]));
+    ensure(given.size === items.length && items.every(item => given.has(full(item))), '調查品項與範圍不符，請重新載入。');
+    const values = items.map(item => ({ ...item, quantity: integer(given.get(full(item)).quantity,
       '「' + row(data.Groups, item.groupId, '功能群組').name + '」現有數量', 0, 100000) }));
-    for (const item of values) setStock(data, context, unit.id, item.groupId, item.length, item.quantity, 'SURVEY');
+    // 調查涵蓋該功能群組所有規格，回報後以各規格數量取代該單位此群組原有的最新數量。
+    const covered = new Set(values.map(item => item.groupId));
+    data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unit.id && covered.has(entry.groupId)));
+    for (const item of values) setStock(data, context, unit.id, item.groupId, item.length, item.quantity, 'SURVEY', item.size, item.color);
     const reply = { surveyId: survey.id, unitId: unit.id, answeredAt: context.now, answeredBy: context.user.email };
     const existing = data.SurveyReplies.find(entry => entry.surveyId === survey.id && entry.unitId === unit.id);
     if (existing) Object.assign(existing, reply);
@@ -1145,9 +1180,9 @@ const FEM = (() => {
   function unitStandards(data, unit) {
     const merged = new Map();
     let totals = new Map();
-    const add = (groupId, length, quantity) => {
+    const add = (groupId, length, quantity, size = '') => {
       if (!quantity) return;
-      const key = stockKeyOf(groupId, length);
+      const key = stockKeyOf(groupId, length, size);
       totals.set(key, (totals.get(key) || 0) + quantity);
     };
     const flush = () => {
@@ -1165,7 +1200,7 @@ const FEM = (() => {
       for (const part of data.KitParts.filter(entry => entry.kitId === rec.kitId && !entry.scope)) {
         const count = partTotal(part, rec.quantity, unit, sets, addons);
         if (!count) continue;
-        if (part.groupId) { add(part.groupId, part.length, count); continue; }
+        if (part.groupId) { add(part.groupId, part.length, count, part.size); continue; }
         const options = data.KitOptions.filter(entry => entry.partId === part.id && entry.active);
         const option = options.find(entry => entry.id === picked[part.id]) || options[0];
         if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, '', count * item.quantity);
@@ -1180,23 +1215,24 @@ const FEM = (() => {
     flush();
     return merged;
   }
-  // 缺額總表：每個單位每項器材的標準、最新數量（未回報為 null）、更新時間與來源。
-  // 有每條長度的列找不到同長度紀錄時，以計量單位的紀錄換算條數（無條件捨去）。
+  // 缺額總表：每個單位每項器材（功能群組＋長度＋尺寸，各顏色合計）的標準、最新數量（未回報為 null）、更新時間與來源。
+  // 未分尺寸的列合計各尺寸；有每條長度的列找不到同長度紀錄時，以計量單位的紀錄換算條數（無條件捨去）。
   function inventory(data) {
     const rows = [];
     for (const unit of data.Units.filter(entry => entry.active || data.Stocks.some(stock => stock.unitId === entry.id))) {
       const standards = unitStandards(data, unit);
       const stocks = data.Stocks.filter(stock => stock.unitId === unit.id);
-      const keys = new Set([...standards.keys(), ...stocks.map(stock => stockKeyOf(stock.groupId, stock.length))]);
+      const keys = new Set([...standards.keys(), ...stocks.map(stock => stockKeyOf(stock.groupId, stock.length, stock.size))]);
       for (const key of keys) {
-        const [groupId, rawLength] = key.split('|');
+        const [groupId, rawLength, size] = key.split('|');
         const length = rawLength ? Number(rawLength) : '';
-        const own = stocks.find(stock => stock.groupId === groupId && (stock.length || '') === length);
-        const base = length && !own ? stocks.find(stock => stock.groupId === groupId && stock.length === '') : null;
-        const current = own ? own.quantity : base ? Math.floor(base.quantity / length) : null;
-        const source = own || base;
-        rows.push({ unitId: unit.id, groupId, length, standard: standards.get(key) || 0, current,
-          updatedAt: source ? source.updatedAt : '', source: source ? source.source : '' });
+        const own = stocks.filter(stock => stock.groupId === groupId && (stock.length || '') === length && (!size || (stock.size || '') === size));
+        const base = length && !own.length && !size ? stocks.filter(stock => stock.groupId === groupId && stock.length === '') : [];
+        const sum = list => list.reduce((total, stock) => total + stock.quantity, 0);
+        const current = own.length ? sum(own) : base.length ? Math.floor(sum(base) / length) : null;
+        const latest = [...own, ...base].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+        rows.push({ unitId: unit.id, groupId, length, size: size || '', standard: standards.get(key) || 0, current,
+          updatedAt: latest ? latest.updatedAt : '', source: latest ? latest.source : '' });
       }
     }
     return rows;
@@ -1331,6 +1367,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    variantKinds, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

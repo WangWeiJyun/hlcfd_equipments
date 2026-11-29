@@ -1174,3 +1174,36 @@ test('功能群組可設定分類（長度、尺寸、顏色）；系統內容�
   same(target.act('dashboard').kitParts.filter(part => part.kitId === kit.id).map(part => part.size), ['M', 'L']);
   assert.equal(target.act('dashboard').groups.find(group => group.id === vest.id).variants, 'SIZE');
 });
+
+test('調查依功能群組的分類分規格回報，規格只限教官團開出的長度、尺寸與顏色；缺額依尺寸計、顏色合計', () => {
+  const { act } = fresh();
+  const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
+  act('saveCatalog', { table: 'Equipment', groupIds: [vest.id], name: '模擬背心款', brand: '模擬牌', model: 'V-1', price: 3000, active: true, colors: ['黑', '橘'] }, role.INSTRUCTOR);
+  const kit = act('saveKit', { name: '模擬背心系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: vest.id, size: 'M', q1: 2, q2: 2, q3: 2 }, { groupId: vest.id, size: 'L', q1: 3, q2: 3, q3: 3 }] }, role.INSTRUCTOR);
+  act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: kit.id, level: 1 }] }, role.INSTRUCTOR);
+  const survey = act('saveSurvey', { title: '模擬背心盤點', kitIds: [kit.id], unitIds: ['unit-east'] }, role.INSTRUCTOR);
+  const items = act('dashboard').surveyItems[survey.id];
+  same(items.map(item => item.size + item.color), ['M黑', 'M橘', 'L黑', 'L橘']);
+  const entries = [{ size: 'M', color: '黑', quantity: 1 }, { size: 'M', color: '橘', quantity: 0 }, { size: 'L', color: '黑', quantity: 2 }, { size: 'L', color: '橘', quantity: 2 }]
+    .map(entry => ({ groupId: vest.id, length: '', ...entry }));
+  // 不在規格內的顏色或尺寸不可回報。
+  assert.throws(() => act('answerSurvey', { surveyId: survey.id, entries: entries.map((entry, index) => index ? entry : { ...entry, color: '紅' }) }, role.UNIT), /範圍不符/);
+  act('answerSurvey', { surveyId: survey.id, entries }, role.UNIT);
+  let board = act('dashboard');
+  const vestRow = size => board.inventory.find(entry => entry.unitId === 'unit-east' && entry.groupId === vest.id && entry.size === size);
+  same([vestRow('M').standard, vestRow('M').current, vestRow('L').standard, vestRow('L').current], [2, 1, 3, 4]);
+  assert.equal(board.stocks.filter(entry => entry.unitId === 'unit-east' && entry.groupId === vest.id).length, 4);
+  // 需求填報的「已有」是各尺寸的合計：覆寫該尺寸各顏色的明細（畫面會先帶入最新數量）。
+  const sized = size => board.kitParts.find(entry => entry.kitId === kit.id && entry.size === size);
+  act('saveDemand', { year, kitId: kit.id, quantity: 1, owned: { [sized('M').id]: 2, [sized('L').id]: 3 } }, role.UNIT);
+  board = act('dashboard');
+  same([vestRow('M').current, vestRow('L').current], [2, 3]);
+  same(board.stocks.filter(entry => entry.unitId === 'unit-east' && entry.groupId === vest.id && entry.size === 'M').map(entry => [entry.color, entry.quantity]), [['', 2]]);
+  // 再次回報調查時，以各規格數量取代該群組原有的紀錄。
+  act('answerSurvey', { surveyId: survey.id, entries }, role.UNIT);
+  assert.equal(act('dashboard').stocks.filter(entry => entry.unitId === 'unit-east' && entry.groupId === vest.id).length, 4);
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').stocks.filter(entry => entry.groupId === vest.id && entry.color === '橘').length, 2);
+});
