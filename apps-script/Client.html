@@ -28,7 +28,11 @@
   const amt = value => number.format(value);
   const money = value => 'NT$ ' + amt(value);
   const label = (items, id) => items.find(item => item.id === id)?.name || '—';
-  const equipmentLabel = item => [item.name, item.brand, item.model].join('／');
+  // 器材以「品牌＋型號」為主；副廠沒有品牌型號時以名稱為主，另一項附在括號內（與伺服器的 equipmentText 相同）。
+  const brandModel = item => [item?.brand, item?.model].filter(Boolean).join(' ');
+  const equipmentPrimary = item => item.brand && item.model ? brandModel(item) : item.name || brandModel(item);
+  const equipmentSecondary = item => item.brand && item.model ? item.name || '' : item.name ? brandModel(item) : '';
+  const equipmentLabel = item => equipmentPrimary(item) + (equipmentSecondary(item) ? '（' + equipmentSecondary(item) + '）' : '');
   // 色塊語意：預設綠色為正常狀態；muted 灰色為停用或未設定；label 為使用者標籤；kind 為類別；warn 為待處理；danger 為不足。
   const tag = (value, kind = '') => '<span class="tag' + (kind === true ? ' muted-tag' : kind ? ' ' + kind : '') + '">' + text(value) + '</span>';
   const btn = (name, type = 'secondary') => '<button class="btn ' + type + '">' + text(name) + '</button>';
@@ -803,7 +807,7 @@
       '<h3>' + text(title) + ' <span class="count">' + amt(members.length) + '</span></h3>' + (caption ? '<p class="help">' + caption + '</p>' : '') +
       '<div class="chips">' + (members.length ? members.map(item => '<div class="chip" data-equipment="' + text(item.id) + '" data-group="' + text(id) + '">' +
         '<button type="button" class="handle" data-drag aria-label="拖曳 ' + text(equipmentLabel(item)) + '" title="按住拖曳到其他功能群組">⠿</button>' +
-        '<span class="chip-text"><b>' + text(item.name) + '</b><small>' + text(item.brand) + '　' + text(item.model) + '</small></span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
+        '<span class="chip-text"><b>' + text(equipmentPrimary(item)) + '</b>' + ([equipmentSecondary(item), item.spec].filter(Boolean).length ? '<small>' + text([equipmentSecondary(item), item.spec].filter(Boolean).join('｜')) + '</small>' : '') + '</span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
     return '<div id="group-board"><div class="board">' + zone('', '未分組', '尚未歸入功能群組，不能加入採購。', items.filter(item => !groupIdsOf(item).length)) + '</div>' +
       groupsByTag(groups).map(([name, list]) => '<h3 class="board-section">' + text(name) + '</h3><div class="board">' +
         list.map(entry => zone(entry.id, entry.name, [text(entry.measure), entry.active ? '' : tag('停用', true)].filter(Boolean).join(' '),
@@ -821,13 +825,13 @@
     const groupField = groupChecks(groupIdsOf(entry));
     const control = canEdit ? fold('catalog', entry ? '編輯' + catalogNames[type] : '新增清冊資料', form('catalog-form',
       select('table', '資料類型', Object.entries(catalogNames).filter(([key]) => key !== 'Units'), type) +
-      (type === 'Equipment' ? groupField : '') +
-      input('name', '名稱', entry?.name, 'text', 'required maxlength="120"') +
+      (type === 'Equipment' ? groupField + group(input('brand', '品牌', entry?.brand, 'text', 'maxlength="120"') + input('model', '型號', entry?.model, 'text', 'maxlength="120"') +
+        input('name', '名稱（副廠或無品牌型號時填寫）', entry?.name, 'text', 'maxlength="120"') + input('spec', '規格（選填）', entry?.spec, 'text', 'maxlength="200" placeholder="例如 10.5 mm × 50 m"')) +
+        help('品牌＋型號與名稱擇一填寫；兩者都填時，以品牌＋型號為主、名稱為輔。') :
+        input('name', '名稱', entry?.name, 'text', 'required maxlength="120"')) +
       (type === 'Groups' ? input('measure', '計量單位', entry?.measure, 'text', 'required maxlength="20"') + refillField(entry) : '') +
       tagField('標籤（選填，可複選）', entry?.tag) + (type === 'Equipment' ? colorField(entry?.colors) : '') +
-      (type === 'Equipment' ? group(input('brand', '品牌', entry?.brand, 'text', 'required maxlength="120"') +
-        input('model', '型號', entry?.model, 'text', 'required maxlength="120"') +
-        whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000) + categoryField(entry) + refillPrices(entry, '', data.groups.some(group => group.baseName))) : '') +
+      (type === 'Equipment' ? group(whole('price', '參考單價（元）', entry?.price ?? 0, 0, 1000000000) + categoryField(entry) + refillPrices(entry, '', data.groups.some(group => group.baseName))) : '') +
       input('note', '備註（選填）', entry?.note, 'text', 'maxlength="500"') +
       enabled(entry?.active ?? true) + '<div class="buttons">' + btn(entry ? '儲存' : '新增', 'primary') + (entry ? action('取消', 'newCatalog', type) : '') + '</div>'),
       !data.equipment.length, Boolean(state.catalog)) : '';
@@ -843,21 +847,21 @@
     const editingItem = id => canEdit && inline?.table === 'Equipment' && inline.id === id;
     const editingGroup = id => canEdit && inline?.table === 'Groups' && inline.id === id;
     const itemEditor = item => ({ full: '<div class="row-editor"><h3>編輯器材型號</h3><div class="fields">' +
-      cell('name', '名稱', item.name, 'required maxlength="120"') + cell('brand', '品牌', item.brand, 'required maxlength="120"') +
-      cell('model', '型號', item.model, 'required maxlength="120"') + cell('price', '參考單價（元）', item.price, 'type="number" min="0" max="1000000000" step="1" required') + categoryField(item, 'row-edit') +
+      cell('brand', '品牌', item.brand, 'maxlength="120"') + cell('model', '型號', item.model, 'maxlength="120"') +
+      cell('name', '名稱（副廠時填）', item.name, 'maxlength="120"') + cell('spec', '規格', item.spec, 'maxlength="200"') + cell('price', '參考單價（元）', item.price, 'type="number" min="0" max="1000000000" step="1" required') + categoryField(item, 'row-edit') +
       cell('note', '備註', item.note, 'maxlength="500"') + refillPrices(item, 'row-edit') + '</div>' +
       '<div class="editor-sides">' + groupChecks(groupIdsOf(item), 'row-edit') +
       '<div class="stack-tight">' + tagField('標籤', item.tag, 'row-edit') + (groupTag(item) ? '<small class="muted">功能群組標籤：' + text(groupTag(item)) + '</small>' : '') +
       colorField(item.colors, 'row-edit') + '</div></div>' + rowButtons + '</div>' });
     // 精簡顯示：名稱為主，品牌型號、標籤、顏色與備註以小字附在名稱下方。
-    const itemHeaders = ['器材型號', '功能群組', '參考單價', '種類', '狀態', ...(canEdit ? ['操作'] : [])];
+    const itemHeaders = ['器材型號', '規格', '功能群組', '參考單價', '種類', '狀態', ...(canEdit ? ['操作'] : [])];
     const itemCell = item => {
       // 型號自己的標籤在前；功能群組帶來的標籤只補上型號沒有的，避免同一標籤出現兩次。
       const own = tagList(item.tag);
       const inherited = tagList(groupTag(item)).filter(name => !own.includes(name)).join('、');
       const chips = [(own.length ? tagChips(item.tag) : '') + (inherited ? ' <span class="inherited-tags">' + tagChips(inherited) + '</span>' : ''),
         item.colors ? colorChips(item.colors) : ''].filter(Boolean).join(' ');
-      return '<div class="item-cell"><b class="item-name">' + text(item.name) + '</b><small class="item-spec">' + text(item.brand) + '　' + text(item.model) + '</small>' +
+      return '<div class="item-cell"><b class="item-name">' + text(equipmentPrimary(item)) + '</b>' + (equipmentSecondary(item) ? '<small class="item-spec">' + text(equipmentSecondary(item)) + '</small>' : '') +
         (chips ? '<div class="item-chips">' + chips + '</div>' : '') + (item.note ? '<small class="note-line" title="' + text(item.note) + '">' + text(item.note) + '</small>' : '') + '</div>';
     };
     const priceCell = item => money(item.price) + (item.basePrice !== '' && item.basePrice !== undefined || item.refillPrice !== '' && item.refillPrice !== undefined ?
@@ -865,7 +869,7 @@
     const addButton = (caption, command, type) => canEdit ? '<button type="button" class="btn small add" data-action="' + command + '" data-id="' + type + '">＋ ' + text(caption) + '</button>' : '';
     const titled = (title, tools, content) => '<section class="panel"><div class="title-row"><h2>' + text(title) + '</h2>' + tools + '</div>' + content + '</section>';
     const equipment = titled('器材型號', addButton('新增器材型號', 'newCatalog', 'Equipment'), table(itemHeaders, itemList.map(item => editingItem(item.id) ? itemEditor(item) :
-      [itemCell(item), groupIdsOf(item).length ? text(groupNames(item)) : tag('未分組', 'warn'), priceCell(item), categoryTag(item), equipmentActive(item) ? tag('啟用') : tag('停用', true),
+      [itemCell(item), item.spec ? '<span class="note-text">' + text(item.spec) + '</span>' : '—', groupIdsOf(item).length ? text(groupNames(item)) : tag('未分組', 'warn'), priceCell(item), categoryTag(item), equipmentActive(item) ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])]), '目前沒有資料。', 'item-table'));
     // 功能群組表依標籤分段；同一群組可能出現在多個標籤下，就地編輯欄位只在第一次出現時顯示，避免表單欄位重複。
     let editShown = false;
@@ -1353,14 +1357,14 @@
       const { table, id } = state.inline;
       const payload = table === 'Groups'
         ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active'), ...readRefill(f) }
-        : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), groupIds: f.getAll('groupIds'), price: Number(f.get('price')), category: readCategory(f), note: f.get('note'), active: f.has('active'),
+        : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), spec: f.get('spec'), groupIds: f.getAll('groupIds'), price: Number(f.get('price')), category: readCategory(f), note: f.get('note'), active: f.has('active'),
           tags: readTags(f), colors: readColors(f), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) };
       return save('saveCatalog', payload, '清冊已儲存。', () => { state.inline = null; });
     });
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
     bind('catalog-form', f => save('saveCatalog', { table: f.get('table'), id: state.catalog?.entry?.id, name: f.get('name'),
-      active: f.has('active'), groupIds: f.getAll('groupIds'), measure: f.get('measure'), tags: readTags(f), colors: readColors(f), brand: f.get('brand'), model: f.get('model'), price: Number(f.get('price')), note: f.get('note'),
+      active: f.has('active'), groupIds: f.getAll('groupIds'), measure: f.get('measure'), tags: readTags(f), colors: readColors(f), brand: f.get('brand'), model: f.get('model'), spec: f.get('spec'), price: Number(f.get('price')), note: f.get('note'),
       ...(f.get('table') === 'Equipment' ? { category: readCategory(f) } : {}), ...(f.get('table') === 'Groups' ? readRefill(f) : {}), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) },
     '清冊已儲存。', () => { state.catalog = { type: f.get('table') }; }));
     const unitFilter = $('[name="recommendationUnit"]');
@@ -1529,7 +1533,7 @@
       render();
       const formElement = $('#catalog-form');
       formElement?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      formElement?.querySelector('[name="name"]')?.focus({ preventScroll: true });
+      formElement?.querySelector('[name="brand"], [name="name"]')?.focus({ preventScroll: true });
     },
     editEquipment: id => editInline('Equipment', id),
     editGroups: id => editInline('Groups', id),

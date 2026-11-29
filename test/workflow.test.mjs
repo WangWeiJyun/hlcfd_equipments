@@ -421,7 +421,7 @@ test('有耗材的功能群組可分開採購全套、只買耗材或只買主�
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 2, unitPrice: 220, scope: 'BASE' });
   const items = act('dashboard').items.filter(entry => entry.planId === plan.id);
   assert.equal(items.length, 3);
-  assert.equal(items.find(entry => entry.scope === 'REFILL').itemLabel, '封箱膠帶組／模擬戊牌／T-1（只買耗材：膠帶）');
+  assert.equal(items.find(entry => entry.scope === 'REFILL').itemLabel, '模擬戊牌 T-1（封箱膠帶組）（只買耗材：膠帶）');
   assert.match(act('exportPlan', { planId: plan.id }), /只買主件：膠帶台/);
   assert.throws(() => act('saveCatalog', { table: 'Groups', id: tape.id, name: '模擬膠帶', measure: '個', active: true, baseName: '', refillName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 0, scope: 'BASE' });
@@ -460,6 +460,37 @@ test('器材種類：單價 1 萬元以上自動為財產，未滿 1 萬元選�
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.equal(target.act('dashboard').equipment.find(entry => entry.id === property.id).category, 'PROPERTY');
+});
+
+test('器材以品牌＋型號為主，副廠可只填名稱，規格選填', () => {
+  const { act } = fresh();
+  const base = { table: 'Equipment', groupIds: [groupId], price: 100, active: true };
+  // 品牌＋型號即可，不必填名稱；規格選填。
+  const branded = act('saveCatalog', { ...base, brand: '模擬辛牌', model: 'S-1', spec: '10.5 mm × 50 m' }, role.INSTRUCTOR);
+  assert.equal(branded.name, '');
+  assert.equal(branded.spec, '10.5 mm × 50 m');
+  // 副廠沒有品牌型號時只填名稱；兩者都沒有時拒絕。
+  const generic = act('saveCatalog', { ...base, name: '副廠防滑繩套' }, role.INSTRUCTOR);
+  assert.equal(generic.brand + generic.model, '');
+  assert.throws(() => act('saveCatalog', { ...base, brand: '只有品牌' }, role.INSTRUCTOR), /品牌與型號；副廠/);
+  assert.throws(() => act('saveCatalog', { ...base, spec: '只有規格' }, role.INSTRUCTOR), /品牌與型號；副廠/);
+  assert.throws(() => act('saveCatalog', { ...base, brand: '模擬辛牌', model: 'S-1', name: '另一個名稱' }, role.INSTRUCTOR), /相同品牌及型號/);
+  assert.throws(() => act('saveCatalog', { ...base, name: '副廠防滑繩套' }, role.INSTRUCTOR), /相同品牌及型號（或名稱）/);
+  assert.throws(() => act('saveCatalog', { ...base, brand: '模擬辛牌', model: 'S-2', spec: 'x'.repeat(201) }, role.INSTRUCTOR), /規格/);
+  // 兩筆只填名稱的器材名稱不同時可並存；編輯時不帶規格則保留。
+  act('saveCatalog', { ...base, name: '副廠水帶套' }, role.INSTRUCTOR);
+  assert.equal(act('saveCatalog', { ...base, id: branded.id, brand: '模擬辛牌', model: 'S-1', name: '主繩' }, role.INSTRUCTOR).spec, '10.5 mm × 50 m');
+  // 採購品項名稱以品牌＋型號為主、名稱附在括號；只有名稱時直接用名稱。
+  let plan = act('savePlan', { year, name: '模擬名稱採購', budget: 100000 }, role.PROCUREMENT);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: branded.id, quantity: 1, unitPrice: 100 });
+  assert.equal(act('dashboard').items.find(entry => entry.planId === plan.id).itemLabel, '模擬辛牌 S-1（主繩）');
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: generic.id, quantity: 1, unitPrice: 100 });
+  assert.equal(act('dashboard').items.find(entry => entry.planId === plan.id).itemLabel, '副廠防滑繩套');
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard').equipment;
+  assert.equal(restored.find(entry => entry.id === generic.id).name, '副廠防滑繩套');
+  assert.equal(restored.find(entry => entry.id === branded.id).spec, '10.5 mm × 50 m');
 });
 
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {

@@ -3,7 +3,7 @@ const FEM = (() => {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual'],
     Users: ['email', 'role', 'unitId', 'active'],
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName'],
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category'],
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Kits: ['id', 'name', 'active', 'tag', 'note'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -139,6 +139,16 @@ const FEM = (() => {
     return colors.join('、');
   }
 
+  const optionalText = (value, field, max) => value === undefined || value === null || String(value).trim() === '' ? '' : label(String(value), field, max);
+  // 器材識別：有品牌與型號時以「品牌＋型號」為準，否則以名稱為準。
+  const equipmentKey = item => item.brand && item.model ? 'B:' + item.brand + '\u0000' + item.model : item.name ? 'N:' + item.name : '';
+  // 顯示用名稱：第一段為品牌＋型號（沒有時為名稱），另一項附在括號內。
+  function equipmentText(item) {
+    const brandModel = [item.brand, item.model].filter(Boolean).join(' ');
+    const primary = item.brand && item.model ? brandModel : item.name || brandModel;
+    const secondary = item.brand && item.model ? item.name : item.name ? brandModel : '';
+    return primary + (secondary ? '（' + secondary + '）' : '');
+  }
   const optionalPrice = (value, field) => value === '' || value === null || value === undefined ? '' : integer(value, field, 0, maxAmount);
 
   // 購買內容：只有設定主件與耗材的功能群組可選只買耗材或只買主件。
@@ -159,7 +169,9 @@ const FEM = (() => {
     ensure(Object.prototype.hasOwnProperty.call(fields, table), '清冊資料類型有誤。');
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const old = input.id ? row(data[table], input.id, fields[table]) : null;
-    const entry = { id: old ? old.id : context.id(), name: label(input.name, fields[table] + '名稱'), active: active(input.active) };
+    // 器材以「品牌＋型號」為主；副廠或沒有正式品牌型號時改填名稱，兩者擇一必填。
+    const name = table === 'Equipment' ? optionalText(input.name, '名稱', 120) : label(input.name, fields[table] + '名稱');
+    const entry = { id: old ? old.id : context.id(), name, active: active(input.active) };
     if (table === 'Groups') {
       entry.measure = label(input.measure, '計量單位', 20);
       entry.tag = tagValue(input.tags ?? input.tag);
@@ -178,9 +190,11 @@ const FEM = (() => {
       entry.staffActual = headcount(input.staffActual ?? old?.staffActual);
     }
     if (table === 'Equipment') {
-      Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount),
+      Object.assign(entry, { groupId: old ? old.groupId : '', brand: optionalText(input.brand, '品牌', 120), model: optionalText(input.model, '型號', 120),
+        spec: optionalText(input.spec ?? old?.spec, '規格', 200), price: integer(input.price, '參考單價', 0, maxAmount),
         note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? ''),
         basePrice: optionalPrice(input.basePrice ?? old?.basePrice ?? '', '主件參考單價'), refillPrice: optionalPrice(input.refillPrice ?? old?.refillPrice ?? '', '耗材參考單價') });
+      ensure(equipmentKey(entry), '請填寫品牌與型號；副廠或沒有正式品牌型號時，請填寫名稱。');
       const category = input.category ?? old?.category ?? '';
       ensure(categories.includes(category), '器材種類有誤。');
       ensure(category !== 'PROPERTY' || entry.price === 0 || entry.price >= propertyThreshold, '單價未滿 1 萬元，請選物品－消耗品或物品－非消耗品。');
@@ -207,9 +221,9 @@ const FEM = (() => {
     const locked = data.PlanItems.find(item => item.equipmentId === entry.id && removed.includes(item.groupId));
     ensure(!locked, '器材已用於採購選品，無法移出「' + (data.Groups.find(group => group.id === locked?.groupId)?.name || '') + '」，請另建器材。');
     ensure(!entry.active || groups.every(group => group.active), '請先啟用對應功能群組，或將器材停用。');
-    const clash = item => item.id !== entry.id && item.brand === entry.brand && item.model === entry.model &&
+    const clash = item => item.id !== entry.id && equipmentKey(item) === equipmentKey(entry) &&
       (target.length ? groupsOf(item).some(id => target.includes(id)) : !groupsOf(item).length);
-    ensure(!data.Equipment.some(clash), target.length ? '該功能群組已有相同品牌及型號。' : '未分組器材已有相同品牌及型號。');
+    ensure(!data.Equipment.some(clash), target.length ? '該功能群組已有相同品牌及型號（或名稱）。' : '未分組器材已有相同品牌及型號（或名稱）。');
     entry.groupId = target.join('、');
     return entry;
   }
@@ -547,7 +561,7 @@ const FEM = (() => {
       ensure(otherTotal + quantity * unitPrice <= plan.budget, '選品超過採購預算。');
       update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id,
         equipmentId: equipment.id, quantity, unitPrice, measure: group.measure, scope, spare,
-        itemLabel: [equipment.name, equipment.brand, equipment.model].join('／') + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
+        itemLabel: equipmentText(equipment) + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
     } else {
       ensure(existing && existing.equipmentId === equipment.id, '請選擇目前已選品的器材刪除。');
       data.PlanItems = data.PlanItems.filter(item => item.id !== existing.id);
@@ -777,7 +791,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();
