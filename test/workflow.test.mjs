@@ -435,6 +435,33 @@ test('有耗材的功能群組可分開採購全套、只買耗材或只買主�
   assert.equal(restored.items.filter(entry => entry.planId === plan.id && entry.scope === 'REFILL').length, 1);
 });
 
+test('器材種類：單價 1 萬元以上自動為財產，未滿 1 萬元選物品－消耗品或非消耗品', () => {
+  const { act } = fresh();
+  const base = { table: 'Equipment', groupIds: [groupId], name: '模擬種類器材', brand: '模擬庚牌', active: true };
+  // 單價 1 萬元以上不論選什麼都存為財產。
+  const property = act('saveCatalog', { ...base, model: 'K-1', price: 10000, category: 'CONSUMABLE' }, role.INSTRUCTOR);
+  assert.equal(property.category, 'PROPERTY');
+  const consumable = act('saveCatalog', { ...base, model: 'K-2', price: 9999, category: 'CONSUMABLE' }, role.INSTRUCTOR);
+  assert.equal(consumable.category, 'CONSUMABLE');
+  assert.throws(() => act('saveCatalog', { ...base, model: 'K-3', price: 500, category: 'PROPERTY' }, role.INSTRUCTOR), /未滿 1 萬元/);
+  assert.throws(() => act('saveCatalog', { ...base, model: 'K-3', price: 500, category: 'ASSET' }, role.INSTRUCTOR), /器材種類有誤/);
+  // 單價未填（0）時可先手動標為財產；之後填未滿 1 萬元的單價須改選物品種類。
+  const unknown = act('saveCatalog', { ...base, model: 'K-4', price: 0, category: 'PROPERTY' }, role.INSTRUCTOR);
+  assert.equal(unknown.category, 'PROPERTY');
+  assert.throws(() => act('saveCatalog', { ...base, id: unknown.id, model: 'K-4', price: 800 }, role.INSTRUCTOR), /未滿 1 萬元/);
+  assert.equal(act('saveCatalog', { ...base, id: unknown.id, model: 'K-4', price: 800, category: 'DURABLE' }, role.INSTRUCTOR).category, 'DURABLE');
+  // 原有器材不帶種類時保留舊值；採購 CSV 以實際採購單價判斷是否為財產。
+  assert.equal(act('saveCatalog', { ...base, id: consumable.id, model: 'K-2', price: 9000 }, role.INSTRUCTOR).category, 'CONSUMABLE');
+  let plan = act('savePlan', { year, name: '模擬種類採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: consumable.id, quantity: 1, unitPrice: 12000 });
+  assert.match(act('exportPlan', { planId: plan.id }), /"財產"\r?$/m);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: consumable.id, quantity: 1, unitPrice: 9000 });
+  assert.match(act('exportPlan', { planId: plan.id }), /"物品－消耗品"\r?$/m);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').equipment.find(entry => entry.id === property.id).category, 'PROPERTY');
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);

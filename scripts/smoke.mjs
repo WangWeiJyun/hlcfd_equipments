@@ -185,12 +185,32 @@ try {
   await catalogForm.locator('[name="name"]').fill('模擬膠帶組');
   await catalogForm.locator('[name="brand"]').fill('模擬戊牌');
   await catalogForm.locator('[name="model"]').fill('T-1');
+  // 種類：單價 1 萬元以上自動為財產並鎖定選單；未滿 1 萬元不能選財產。
+  await catalogForm.locator('[name="price"]').fill('12000');
+  assert.equal(await catalogForm.locator('[name="category"]').inputValue(), 'PROPERTY');
+  assert.equal(await catalogForm.locator('[name="category"]').isDisabled(), true);
   await catalogForm.locator('[name="price"]').fill('300');
+  assert.equal(await catalogForm.locator('[name="category"]').isDisabled(), false);
+  assert.equal(await catalogForm.locator('[name="category"] option[value="PROPERTY"]').evaluate(option => option.disabled), true);
+  await catalogForm.locator('[name="category"]').selectOption('CONSUMABLE');
   await catalogForm.locator('[name="basePrice"]').fill('220');
   await catalogForm.locator('[name="refillPrice"]').fill('80');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('主件 NT$ 220　耗材 NT$ 80').waitFor();
+  const tapeRow = page.locator('.item-table tbody tr', { hasText: '模擬膠帶組' });
+  await tapeRow.locator('.tag', { hasText: '物品－消耗品' }).waitFor();
+  // 型號名稱與「廠商＋型號」分兩行。
+  const nameBox = await tapeRow.locator('.item-name').boundingBox();
+  const specBox = await tapeRow.locator('.item-spec').first().boundingBox();
+  assert.ok(specBox.y >= nameBox.y + nameBox.height - 1, '型號名稱與廠商型號應分兩行');
+  // 拖拉區同一列的分組框等高。
+  const heights = await page.locator('#group-board .zone').evaluateAll(zones => {
+    const rows = {};
+    for (const zone of zones) { const box = zone.getBoundingClientRect(); (rows[Math.round(box.top)] ||= []).push(Math.round(box.height)); }
+    return Object.values(rows).filter(row => row.length > 1);
+  });
+  assert.ok(heights.length && heights.every(row => row.every(height => height === row[0])), '拖拉區同一列的分組框應等高');
   await nav('建議配發量');
   const rec = page.locator('#recommendation-form');
   await rec.getByLabel('消防單位').selectOption('unit-east');

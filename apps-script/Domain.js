@@ -3,7 +3,7 @@ const FEM = (() => {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual'],
     Users: ['email', 'role', 'unitId', 'active'],
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName'],
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice'],
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category'],
     Kits: ['id', 'name', 'active', 'tag', 'note'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category'],
     Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -27,6 +27,12 @@ const FEM = (() => {
   const storeName = '局倉庫';
   // 有耗材的功能群組（例如膠帶台＋膠帶）可分開採購：空白為全套（主件＋耗材），REFILL 只買耗材，BASE 只買主件。
   const scopes = ['', 'REFILL', 'BASE'];
+  // 器材種類：單價 1 萬元以上為財產（依單價自動判定）；未滿 1 萬元由使用者選物品－消耗品或物品－非消耗品；單價未填（0）時可先手動選。
+  const propertyThreshold = 10000;
+  const categories = ['', 'PROPERTY', 'CONSUMABLE', 'DURABLE'];
+  const categoryNames = { PROPERTY: '財產', CONSUMABLE: '物品－消耗品', DURABLE: '物品－非消耗品' };
+  const categoryOf = (item, price = item?.price) => Number(price) >= propertyThreshold ? 'PROPERTY' :
+    item?.category === 'PROPERTY' && Number(price) > 0 ? '' : item?.category || '';
   const scopeNames = { '': '全套', REFILL: '只買耗材', BASE: '只買主件' };
   // 依人數配發的基準：編制人數或實際人數。
   const bases = { QUOTA: 'staffQuota', ACTUAL: 'staffActual' };
@@ -175,6 +181,11 @@ const FEM = (() => {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: label(input.brand, '品牌'), model: label(input.model, '型號'), price: integer(input.price, '參考單價', 0, maxAmount),
         note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? ''),
         basePrice: optionalPrice(input.basePrice ?? old?.basePrice ?? '', '主件參考單價'), refillPrice: optionalPrice(input.refillPrice ?? old?.refillPrice ?? '', '耗材參考單價') });
+      const category = input.category ?? old?.category ?? '';
+      ensure(categories.includes(category), '器材種類有誤。');
+      ensure(category !== 'PROPERTY' || entry.price === 0 || entry.price >= propertyThreshold, '單價未滿 1 萬元，請選物品－消耗品或物品－非消耗品。');
+      // 單價 1 萬元以上一律存為財產；原為財產的器材單價改為未滿 1 萬元時，須重新選物品種類。
+      entry.category = entry.price >= propertyThreshold ? 'PROPERTY' : category;
       const ids = input.groupIds ?? (input.groupId === undefined ? groupsOf(old) : [input.groupId].filter(Boolean));
       placeEquipment(data, entry, ids);
     }
@@ -729,13 +740,14 @@ const FEM = (() => {
   function exportPlan(data, planId) {
     const plan = row(data.Plans, planId, '採購案');
     const items = data.PlanItems.filter(entry => entry.planId === plan.id);
-    const rows = [['年度', '採購案', '狀態', '器材／品牌／型號', '單位', '數量', '採購單價（元）', '小計（元）', '預算（元）', '預算餘額（元）', '其中備品']];
+    const rows = [['年度', '採購案', '狀態', '器材／品牌／型號', '單位', '數量', '採購單價（元）', '小計（元）', '預算（元）', '預算餘額（元）', '其中備品', '種類']];
     const remaining = plan.budget - planTotal(data, plan.id);
     const status = plan.status === 'CONFIRMED' ? '已確認' : '草稿';
     for (const line of data.PlanKits.filter(entry => entry.planId === plan.id)) {
       rows.push([plan.year, plan.name, status, '系統：' + row(data.Kits, line.kitId, '系統').name + '／第' + line.level + '級' + choiceText(data, line.choices) + ownedText(data, line.owned) + (line.unitId ? '／' + (data.Units.find(unit => unit.id === line.unitId)?.name || '—') : ''), '套', line.quantity, '', '', plan.budget, remaining]);
     }
-    for (const item of items) rows.push([plan.year, plan.name, status, item.itemLabel, item.measure, item.quantity, item.unitPrice, item.quantity * item.unitPrice, plan.budget, remaining, item.spare || 0]);
+    for (const item of items) rows.push([plan.year, plan.name, status, item.itemLabel, item.measure, item.quantity, item.unitPrice, item.quantity * item.unitPrice, plan.budget, remaining, item.spare || 0,
+      categoryNames[categoryOf(data.Equipment.find(entry => entry.id === item.equipmentId), item.unitPrice)] || '未分類']);
     if (!items.length) rows.push([plan.year, plan.name, status, '', '', '', '', '', plan.budget, remaining]);
     return csv(rows);
   }
@@ -765,7 +777,7 @@ const FEM = (() => {
     }
   }
 
-  return { schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();
