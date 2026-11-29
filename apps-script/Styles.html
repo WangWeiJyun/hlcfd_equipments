@@ -289,6 +289,7 @@ details.kit-grid-card[open] > summary::before { transform: rotate(90deg); }
 details.kit-grid-card > summary h2 { margin: 0; }
 details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .kit-tools { justify-content: flex-end; margin-bottom: .4rem; }
+.summary-tools { margin-left: auto; }
 .basis-note { color: var(--kind); }
 .row-note { display: block; margin-top: .25rem; color: #6b5a2e; font-size: .78rem; font-weight: 400; white-space: normal; }
 .kit-note { flex-basis: 100%; color: #6b5a2e; font-size: .85rem; }
@@ -298,6 +299,26 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .spec-input { display: flex; align-items: center; gap: .3rem; }
 .spec-input input { width: 90px; min-height: 32px; padding: .2rem .4rem; }
 .level-detail { margin-top: .25rem; }
+/* 檢視模式：精簡列表，名稱與單位同一行，數字靠右對齊，列高壓低。 */
+.grid-table .part-name { font-weight: 600; }
+.grid-table .measure { margin-left: .35rem; color: var(--muted); font-size: .78rem; font-weight: 400; }
+.grid-table.grid-view th, .grid-table.grid-view td { padding: .4rem .65rem; vertical-align: top; }
+.grid-table.grid-view th[scope="row"] { min-width: 180px; }
+.grid-table.grid-view .num { font-weight: 600; }
+.grid-table.grid-view .level-detail:empty, .grid-table .set-detail:empty { display: none; }
+.grid-table.grid-view .level-detail { margin-top: .1rem; }
+.grid-table.grid-view .option-row th { padding-left: 1.4rem; }
+.grid-table.grid-view .choice-row th { background: var(--paper); }
+.grid-table .set-detail { display: block; color: #314644; font-size: .78rem; white-space: normal; min-width: 110px; }
+.grid-table .set-items { color: #314644; }
+.set-items-edit { margin: .2rem 0 .3rem; padding: .4rem .5rem; border: 1px dashed var(--border); border-radius: 8px; font-weight: 400; }
+.set-items-edit legend { font-size: .78rem; padding: 0 .25rem; }
+.set-list { display: grid; gap: .3rem; margin-bottom: .35rem; }
+.set-list .part-row { grid-template-columns: minmax(0, 1fr) 64px auto; gap: .3rem; }
+.set-list .part-row label { font-size: 0; gap: 0; }
+.set-list .part-row select, .set-list .part-row input { font-size: .85rem; min-height: 32px; padding: .2rem .35rem; }
+.set-list .part-row .btn { min-height: 32px; padding: .2rem .45rem; }
+details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2px color-mix(in srgb, var(--module) 25%, transparent); }
 .piece-note { display: block; color: #435957; font-size: .78rem; font-weight: 400; white-space: normal; }
 /* 已有數量：項目、標準、已有、需補四欄。 */
 .owned-picker { display: grid; gap: .4rem; }
@@ -411,6 +432,10 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
   .grid-table .choice-name { min-width: 0; }
   .grid-table .option-cell { min-width: 0; font-size: .8rem; }
   .grid-table .option-row th { padding-left: .5rem; }
+  .grid-table.grid-view th, .grid-table.grid-view td { padding: .35rem .3rem; }
+  .grid-table.grid-view th[scope="row"] { min-width: 0; }
+  .grid-table .set-detail { min-width: 0; font-size: .74rem; }
+  .set-list .part-row { grid-template-columns: minmax(0, 1fr) 48px auto; }
   .board, #group-board { grid-template-columns: minmax(0, 1fr); }
   .row-editor { padding: .75rem; }
   .edit-actions { position: sticky; bottom: calc(4.4rem + env(safe-area-inset-bottom)); background: inherit; padding-top: .4rem; }

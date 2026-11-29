@@ -136,19 +136,36 @@ try {
   await ropeRow.locator('[name="colorCoded"]').check();
   assert.equal(await ropeRow.locator('td[data-level="3"] .code-chip').allTextContents().then(codes => codes.join('')), '1234');
   assert.match(await ropeRow.locator('td[data-level="1"] .piece-note').textContent(), /50 條 × 2 條＝100 條/);
-  await kitGrid.getByRole('button', { name: '＋ 加入組合（擇一）' }).click();
-  const liftRow = kitGrid.locator('tr.choice-row');
+  // 套組：一個組合只有一種內容時，直接在大清冊列出每組內容，不必另建選項。
+  await kitGrid.getByRole('button', { name: '＋ 加入套組' }).click();
+  const liftRow = kitGrid.locator('tr.set-row');
   await liftRow.locator('[name="name"]').fill('提拉組合');
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
+  await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
+  await liftRow.locator('[name="setQty"]').fill('3');
+  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
   await kitGrid.getByRole('button', { name: '儲存大清冊' }).click();
   await status('大清冊已儲存。');
-  assert.equal(await page.locator('tr[data-group="group-rope"] [name="q3"]').inputValue(), '4');
-  assert.equal(await page.locator('tr[data-group="group-rope"] [name="length"]').inputValue(), '50');
+  // 儲存後回到檢視模式：精簡列表，沒有輸入欄位、拖曳把手與刪除按鈕。
+  const kitCard = page.locator('details.kit-grid-card');
+  assert.equal(await kitCard.locator('input, select, [data-row-drag]').count(), 0);
+  assert.equal(await kitCard.getByRole('button', { name: '刪除' }).count(), 0);
+  const viewSet = page.locator('tr.set-row', { hasText: '提拉組合' });
+  await viewSet.getByText('每組：繩索救援滑輪 ×3').waitFor();
+  assert.equal(await viewSet.locator('.tag', { hasText: '擇一' }).count(), 0);
+  assert.equal((await viewSet.locator('td[data-level="3"]').innerText()).replace(/\s+/g, ' '), '2 組 繩索救援滑輪 6');
+  assert.equal(await page.locator('tr.option-row').count(), 0);
+  assert.match(await page.locator('tr[data-group="group-rope"] td[data-level="3"]').innerText(), /^4 條/);
   await page.locator('details.kit-grid-card > summary').click();
   assert.equal(await page.locator('form[id^="grid-"]').isVisible(), false);
   await page.locator('details.kit-grid-card > summary').click();
   assert.equal(await page.locator('form[id^="grid-"]').isVisible(), true);
-  await page.getByRole('button', { name: '＋ 新增「提拉組合」的選項' }).click();
+  await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
+  assert.equal(await page.locator('tr[data-group="group-rope"] [name="q3"]').inputValue(), '4');
+  assert.equal(await page.locator('tr[data-group="group-rope"] [name="length"]').inputValue(), '50');
+  assert.equal(await page.locator('tr.set-row [name="setQty"]').inputValue(), '3');
+  // 新增替代選項後，套組改為擇一組合。
+  await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
   const optionForm = page.locator('#option-form');
   await optionForm.locator('[name="name"]').fill('選項二');
   await optionForm.locator('[name="partGroup"]').first().selectOption('group-pulley');
@@ -177,6 +194,10 @@ try {
   await page.keyboard.press('ArrowUp');
   await status('新的順序已儲存。');
   assert.deepEqual(await order(), ['group-rope', 'choice']);
+  await kitCard.getByRole('button', { name: '取消', exact: true }).click();
+  await page.locator('tr.choice-row .tag', { hasText: '擇一' }).waitFor();
+  assert.equal(await kitCard.locator('input, select').count(), 0);
+  assert.equal(await page.locator('tr.option-row', { hasText: '選項二' }).locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
   // 有耗材的功能群組：一個群組設定主件與耗材，器材另填主件與耗材單價。
   await nav('器材主清冊');
   await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
@@ -263,7 +284,7 @@ try {
   await demand.locator('[name="level"]').selectOption('1');
   assert.equal(await page.locator('#demand-kit').isHidden(), true);
   await demand.locator('[name="level"]').selectOption('3');
-  await demand.locator('[name="choice"]').selectOption({ index: 1 });
+  await demand.locator('[name="choice"]').selectOption({ index: 2 });
   // 系統等級是標準：已有 1 組提拉組合，只需補 1 組。
   const ownedChoice = demand.getByLabel('提拉組合已有數量');
   assert.equal(await ownedChoice.getAttribute('max'), '2');

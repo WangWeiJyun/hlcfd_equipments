@@ -234,6 +234,40 @@ test('系統大清冊一次儲存所有內容與三級數量', () => {
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: rope.id, q1: 1, q2: 1, q3: 1 }, { id: rope.id, q1: 1, q2: 1, q3: 1 }] }), /不可重複/);
 });
 
+test('套組直接在大清冊設定每組內容，填報時不必選擇；新增替代選項後才需擇一', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬個人行進系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ name: '個人行進組合', q1: 2, q2: 2, q3: 4,
+    items: [{ groupId: 'group-carabiner', quantity: 5 }, { groupId: 'group-pulley', quantity: 1 }] }] }, role.INSTRUCTOR);
+  const data = () => act('dashboard');
+  const set = data().kitParts.find(part => part.kitId === kit.id);
+  const options = () => data().kitOptions.filter(option => option.partId === set.id);
+  assert.deepEqual(options().map(option => [option.name, option.active]), [['個人行進組合', true]]);
+  const only = options()[0];
+  assert.deepEqual(data().kitOptionItems.filter(item => item.optionId === only.id).map(item => [item.groupId, item.quantity]),
+    [['group-carabiner', 5], ['group-pulley', 1]]);
+  // 改名稱與內容時沿用同一個選項。
+  act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, name: '行進組', q1: 2, q2: 2, q3: 4, items: [{ groupId: 'group-carabiner', quantity: 4 }] }] });
+  assert.deepEqual(options().map(option => [option.id, option.name]), [[only.id, '行進組']]);
+  assert.deepEqual(data().kitOptionItems.filter(item => item.optionId === only.id).map(item => [item.groupId, item.quantity]), [['group-carabiner', 4]]);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4, items: [] }] }), /每組內容須包含 1 至 30 項器材/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4,
+    items: [{ groupId: 'group-carabiner', quantity: 1 }, { groupId: 'group-carabiner', quantity: 2 }] }] }), /不可重複/);
+  // 填報時套組自動帶入唯一內容，需要量與匯出不重複列出選項。
+  act('saveRecommendation', { unitId, kitId: kit.id, quantity: 3 }, role.INSTRUCTOR);
+  const demand = act('saveDemand', { year, kitId: kit.id, quantity: 3 }, role.UNIT);
+  assert.equal(demand.choices, JSON.stringify({ [set.id]: only.id }));
+  const plan = act('savePlan', { year, name: '模擬套組採購', budget: 100000 }, role.PROCUREMENT);
+  act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id }, role.PROCUREMENT);
+  assert.equal(act('dashboard').planKits.find(line => line.planId === plan.id).choices, JSON.stringify({ [set.id]: only.id }));
+  assert.match(act('exportPlan', { planId: plan.id }), /"系統：模擬個人行進系統／第3級／模擬東區分隊","套","1"/);
+  // 新增第二個選項後改為擇一組合，必須選擇，大清冊也不能再直接改套組內容。
+  const second = act('saveKitOption', { partId: set.id, name: '簡易組', active: true, items: [{ groupId: 'group-pulley', quantity: 1 }] }, role.INSTRUCTOR);
+  assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 3 }, role.UNIT), /請為「行進組」選擇/);
+  assert.equal(act('saveDemand', { year, kitId: kit.id, quantity: 3, choices: { [set.id]: second.id } }, role.UNIT).choices, JSON.stringify({ [set.id]: second.id }));
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4, items: [{ groupId: 'group-carabiner', quantity: 1 }] }] }), /已有多個選項/);
+});
+
 test('以長度計量的器材可設每條長度與顏色代號，採購需要量換算為總長度', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬主繩系統', active: true }, role.INSTRUCTOR);

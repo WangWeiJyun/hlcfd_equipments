@@ -339,6 +339,15 @@ const FEM = (() => {
     for (const level of levels) entry['q' + level] = integer(input['q' + level], '第' + level + '級數量', 0, 10000);
     ensure(levels.some(level => entry['q' + level] > 0), '「' + (entry.name || data.Groups.find(group => group.id === entry.groupId)?.name) + '」請至少為一個等級設定數量。');
     update(data.KitParts, entry);
+    // 套組（只有一種內容的組合）：大清冊可直接送出每組內容，存成與組合同名的唯一選項；已有多個選項的組合須逐一編輯選項。
+    if (choice && input.items !== undefined) {
+      const options = data.KitOptions.filter(item => item.partId === entry.id);
+      ensure(options.length <= 1, '「' + entry.name + '」已有多個選項，請用「編輯選項」調整各選項內容。');
+      const option = { id: options[0]?.id || context.id(), partId: entry.id, name: entry.name, active: true, note: options[0]?.note || '' };
+      const items = optionItems(data, option, input.items, '「' + entry.name + '」每組內容');
+      update(data.KitOptions, option);
+      data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== option.id).concat(items);
+    }
     return entry;
   }
 
@@ -362,19 +371,24 @@ const FEM = (() => {
     return { kitId: kit.id, parts: entries.length };
   }
 
+  function optionItems(data, option, list, caption) {
+    ensure(Array.isArray(list) && list.length >= 1 && list.length <= 30, caption + '須包含 1 至 30 項器材。');
+    const items = list.map(item => {
+      const group = row(data.Groups, item?.groupId, '功能群組');
+      ensure(!option.active || group.active, caption + '包含已停用的功能群組。');
+      return { optionId: option.id, groupId: group.id, quantity: integer(item.quantity, '每組器材數量', 1, 10000) };
+    });
+    ensure(new Set(items.map(item => item.groupId)).size === items.length, caption + '的功能群組不可重複，請合併數量。');
+    return items;
+  }
+
   function saveKitOption(data, context, input) {
     const old = input.id ? row(data.KitOptions, input.id, '組合選項') : null;
     const part = row(data.KitParts, old ? old.partId : input.partId, '組合');
     ensure(!part.groupId, '只有組合可以加入選項。');
     const entry = { id: old ? old.id : context.id(), partId: part.id, name: label(input.name, '選項名稱'), active: active(input.active), note: noteOf(input, old) };
     ensure(!data.KitOptions.some(item => item.id !== entry.id && item.partId === part.id && item.name === entry.name), '這個組合已有相同名稱的選項。');
-    ensure(Array.isArray(input.items) && input.items.length >= 1 && input.items.length <= 30, '每個選項須包含 1 至 30 項器材。');
-    const items = input.items.map(item => {
-      const group = row(data.Groups, item?.groupId, '功能群組');
-      ensure(!entry.active || group.active, '選項包含已停用的功能群組。');
-      return { optionId: entry.id, groupId: group.id, quantity: integer(item.quantity, '選項器材數量', 1, 10000) };
-    });
-    ensure(new Set(items.map(item => item.groupId)).size === items.length, '同一個選項的功能群組不可重複，請合併數量。');
+    const items = optionItems(data, entry, input.items, '每個選項');
     update(data.KitOptions, entry);
     data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== entry.id).concat(items);
     audit(data, context, 'SAVE_KIT_OPTION', entry.id);
@@ -394,7 +408,9 @@ const FEM = (() => {
     const given = input && typeof input === 'object' && !Array.isArray(input) ? input : choiceMap(input);
     const result = {};
     for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.groupId && item['q' + level] > 0)) {
-      const option = data.KitOptions.find(item => item.id === given[part.id]);
+      const usable = data.KitOptions.filter(item => item.partId === part.id && item.active);
+      // 只有一個啟用選項（套組）時不必選擇，直接採用。
+      const option = data.KitOptions.find(item => item.id === given[part.id]) || (!given[part.id] && usable.length === 1 ? usable[0] : null);
       ensure(option && option.partId === part.id && option.active, '請為「' + part.name + '」選擇一個啟用的選項。');
       result[part.id] = option.id;
     }
@@ -652,7 +668,8 @@ const FEM = (() => {
   }
 
   function choiceText(data, choices) {
-    const names = Object.entries(choiceMap(choices)).map(([partId, optionId]) =>
+    // 套組只有一種內容，不必列出所選選項。
+    const names = Object.entries(choiceMap(choices)).filter(([partId]) => data.KitOptions.filter(item => item.partId === partId).length > 1).map(([partId, optionId]) =>
       (data.KitParts.find(item => item.id === partId)?.name || '—') + '：' + (data.KitOptions.find(item => item.id === optionId)?.name || '—'));
     return names.length ? '（' + names.join('；') + '）' : '';
   }
