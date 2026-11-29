@@ -351,11 +351,13 @@ try {
   await ropeEdit.locator('[name="hasColors"]').check();
   await ropeEdit.getByLabel('紅', { exact: true }).check();
   await ropeEdit.getByLabel('藍', { exact: true }).check();
-  await ropeEdit.locator('[name="tagNew"]').fill('靜力繩');
+  await ropeEdit.locator('[name="tagNew"]').fill('靜力繩、繩索救援');
   await ropeEdit.getByRole('button', { name: '儲存' }).click();
   await status('清冊已儲存。');
   assert.equal(await ropeModel.locator('.color-chip').allTextContents().then(names => names.join('、')), '紅、藍');
   await ropeModel.getByText('靜力繩', { exact: true }).waitFor();
+  // 型號標籤與功能群組標籤相同時只顯示一次。
+  assert.equal(await ropeModel.locator('.tag', { hasText: '繩索救援' }).count(), 1);
   await nav('帳號與備份');
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();

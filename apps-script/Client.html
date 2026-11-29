@@ -852,7 +852,10 @@
     // 精簡顯示：名稱為主，品牌型號、標籤、顏色與備註以小字附在名稱下方。
     const itemHeaders = ['器材型號', '功能群組', '參考單價', '種類', '狀態', ...(canEdit ? ['操作'] : [])];
     const itemCell = item => {
-      const chips = [itemTags(item) ? tagChips(item.tag) + (groupTag(item) ? ' <span class="inherited-tags">' + tagChips(groupTag(item)) + '</span>' : '') : '',
+      // 型號自己的標籤在前；功能群組帶來的標籤只補上型號沒有的，避免同一標籤出現兩次。
+      const own = tagList(item.tag);
+      const inherited = tagList(groupTag(item)).filter(name => !own.includes(name)).join('、');
+      const chips = [(own.length ? tagChips(item.tag) : '') + (inherited ? ' <span class="inherited-tags">' + tagChips(inherited) + '</span>' : ''),
         item.colors ? colorChips(item.colors) : ''].filter(Boolean).join(' ');
       return '<div class="item-cell"><b class="item-name">' + text(item.name) + '</b><small class="item-spec">' + text(item.brand) + '　' + text(item.model) + '</small>' +
         (chips ? '<div class="item-chips">' + chips + '</div>' : '') + (item.note ? '<small class="note-line" title="' + text(item.note) + '">' + text(item.note) + '</small>' : '') + '</div>';
