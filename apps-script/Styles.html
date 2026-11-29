@@ -243,6 +243,9 @@ tr.edit-row > td { padding: .5rem 0; background: transparent; }
 .chip-text { display: grid; line-height: 1.35; }
 .chip-text b { font-weight: 650; }
 .chip-text small { color: var(--muted); font-size: .78rem; }
+button.chip-edit { border: 0; background: none; padding: .1rem .2rem; margin: -.1rem -.2rem; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: 6px; min-width: 0; flex: 1; }
+button.chip-edit:hover { background: var(--accent-soft); }
+button.chip-edit:hover b { text-decoration: underline; text-decoration-color: var(--module); }
 .chip.dragging { opacity: .35; }
 .handle { flex: none; width: 34px; height: 34px; border: 0; border-radius: 6px; background: #eef4f2; color: #435957; cursor: grab; touch-action: none; font-size: 1.05rem; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .handle:active { cursor: grabbing; }

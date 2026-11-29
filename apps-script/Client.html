@@ -803,11 +803,14 @@
   }
 
   function groupBoard(groups, items) {
+    const canEditBoard = isCataloger();
     const zone = (id, title, caption, members, idle) => '<section class="zone' + (idle ? ' idle' : '') + '" data-group="' + text(id) + '" data-name="' + text(title) + '">' +
       '<h3>' + text(title) + ' <span class="count">' + amt(members.length) + '</span></h3>' + (caption ? '<p class="help">' + caption + '</p>' : '') +
       '<div class="chips">' + (members.length ? members.map(item => '<div class="chip" data-equipment="' + text(item.id) + '" data-group="' + text(id) + '">' +
         '<button type="button" class="handle" data-drag aria-label="拖曳 ' + text(equipmentLabel(item)) + '" title="按住拖曳到其他功能群組">⠿</button>' +
-        '<span class="chip-text"><b>' + text(equipmentPrimary(item)) + '</b>' + ([equipmentSecondary(item), item.spec].filter(Boolean).length ? '<small>' + text([equipmentSecondary(item), item.spec].filter(Boolean).join('｜')) + '</small>' : '') + '</span></div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
+        (canEditBoard ? '<button type="button" class="chip-text chip-edit" data-action="editFromBoard" data-id="' + text(item.id) + '" title="點選編輯這項器材">' : '<span class="chip-text">') +
+        '<b>' + text(equipmentPrimary(item)) + '</b>' + ([equipmentSecondary(item), item.spec].filter(Boolean).length ? '<small>' + text([equipmentSecondary(item), item.spec].filter(Boolean).join('｜')) + '</small>' : '') +
+        (canEditBoard ? '</button>' : '</span>') + '</div>').join('') : '<p class="empty">拖曳器材到這裡</p>') + '</div></section>';
     return '<div id="group-board"><div class="board">' + zone('', '未分組', '尚未歸入功能群組，不能加入採購。', items.filter(item => !groupIdsOf(item).length)) + '</div>' +
       groupsByTag(groups).map(([name, list]) => '<h3 class="board-section">' + text(name) + '</h3><div class="board">' +
         list.map(entry => zone(entry.id, entry.name, [text(entry.measure), entry.active ? '' : tag('停用', true)].filter(Boolean).join(' '),
@@ -1359,7 +1362,9 @@
         ? { table, id, name: f.get('name'), measure: f.get('measure'), tags: readTags(f), note: f.get('note'), active: f.has('active'), ...readRefill(f) }
         : { table, id, name: f.get('name'), brand: f.get('brand'), model: f.get('model'), spec: f.get('spec'), groupIds: f.getAll('groupIds'), price: Number(f.get('price')), category: readCategory(f), note: f.get('note'), active: f.has('active'),
           tags: readTags(f), colors: readColors(f), ...(f.has('basePrice') ? { basePrice: priceValue(f.get('basePrice')), refillPrice: priceValue(f.get('refillPrice')) } : {}) };
-      return save('saveCatalog', payload, '清冊已儲存。', () => { state.inline = null; });
+      const back = returnTo;
+      returnTo = null;
+      return save('saveCatalog', payload, '清冊已儲存。', () => { state.inline = null; }).then(() => { if (back !== null) window.scrollTo(0, back); });
     });
     const catalogTable = $('#catalog-form [name="table"]');
     catalogTable?.addEventListener('change', event => { state.catalog = { type: event.target.value }; render(); });
@@ -1537,7 +1542,8 @@
     },
     editEquipment: id => editInline('Equipment', id),
     editGroups: id => editInline('Groups', id),
-    cancelInline: () => { state.inline = null; render(); },
+    cancelInline: () => leaveInline(),
+    editFromBoard: id => { returnTo = window.scrollY; editInline('Equipment', id); },
     editUnit: id => { state.unit = state.data.units.find(entry => entry.id === id); render(); $('#unit-form input')?.focus(); },
     newUnit: () => { state.unit = null; render(); },
     newKit: () => { state.kit = null; render(); },
@@ -1668,15 +1674,23 @@
   function editInline(table, id) {
     state.inline = { table, id };
     render();
-    document.querySelector('[form="row-edit"][name="name"]')?.focus();
+    const first = document.querySelector('[form="row-edit"][name="brand"], [form="row-edit"][name="name"]');
+    first?.focus({ preventScroll: true });
+    first?.closest('tr')?.scrollIntoView({ block: 'center' });
+  }
+  // 從拖拉區點器材開啟編輯時，記住原本的捲動位置；儲存或取消後回到拖拉區。
+  let returnTo = null;
+  function leaveInline() {
+    state.inline = null;
+    render();
+    if (returnTo === null) return;
+    window.scrollTo(0, returnTo);
+    returnTo = null;
   }
 
   // 就地編輯時按 Esc 取消，不必再找「取消」按鈕。
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && state.inline && event.target.closest?.('tr.edit-row')) {
-      state.inline = null;
-      render();
-    }
+    if (event.key === 'Escape' && state.inline && event.target.closest?.('tr.edit-row')) leaveInline();
   });
 
   $('#navigation').addEventListener('click', event => {
