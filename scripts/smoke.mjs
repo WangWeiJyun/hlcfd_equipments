@@ -617,6 +617,13 @@ try {
   assert.match(await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 條）' }).innerText(), /模擬乙牌 R-200[\s\S]*NT\$ 10,200\s/);
   assert.equal(await shortage.getByRole('row').filter({ hasText: '模擬甲牌 R-100' }).count(), 0);
   assert.equal(await shortage.getByRole('row').filter({ hasText: '繩索救援鉤環' }).count(), 0);
+  const itemSelect = page.locator('#item-form [name="equipmentId"]');
+  const pickValues = () => itemSelect.locator('option[value]:not([value=""])').evaluateAll(options => options.map(entry => entry.value));
+  await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 條）' }).getByRole('button', { name: '帶入選品' }).click();
+  assert.deepEqual([...new Set(await pickValues())], ['group-rope|equipment-rope-b']);
+  await page.locator('#item-form').getByRole('button', { name: '取消帶入，顯示全部器材' }).click();
+  assert.equal(await itemSelect.inputValue(), '');
+  assert.ok((await pickValues()).includes('group-carabiner|equipment-carabiner'));
   await page.locator('section.panel', { has: page.getByRole('heading', { name: '缺額清冊' }) }).locator('[name="stockCategory"]').selectOption('');
   // 加入系統一律對應單位（可複選）：自動帶入各單位建議等級，依最新數量扣除已有（東區已有提拉組合 1 組），即時顯示預算。
   const kitAdd = page.locator('#plan-kit-form');
@@ -644,15 +651,19 @@ try {
   await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();
   const pulleyNeed = page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).filter({ hasText: '尚未選品' });
   await pulleyNeed.getByRole('button', { name: '帶入選品' }).click();
+  assert.ok((await pickValues()).length > 0);
+  assert.ok((await pickValues()).every(value => value.startsWith('group-pulley|')));
   // 第三級標準 2 組提拉組合，分隊已有 1 組，只需補 1 組：滑輪 2 個（原本 4 個）。
   assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '2');
   await page.getByText('扣除已有：提拉組合 1').waitFor();
   await page.locator('#item-form').getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
   await page.getByRole('row').filter({ hasText: '繩索救援滑輪' }).getByText('足夠').waitFor();
+  assert.ok((await pickValues()).includes('group-carabiner|equipment-carabiner'));
   await page.getByRole('row').filter({ hasText: '繩索救援鉤環' }).getByText('尚未選品').waitFor();
   await page.getByRole('row').filter({ hasText: '繩索救援繩' }).filter({ hasText: '尚未選品' }).getByRole('button', { name: '帶入選品' }).click();
-  assert.equal(await page.locator('#item-form [name="equipmentId"]').inputValue(), 'group-rope|equipment-rope-a');
+  assert.deepEqual([...new Set(await pickValues())].sort(), ['group-rope|equipment-rope-a', 'group-rope|equipment-rope-b']);
+  assert.equal(await itemSelect.inputValue(), 'group-rope|equipment-rope-a');
   assert.equal(await page.locator('#item-form [name="quantity"]').inputValue(), '200');
   await page.locator('#item-form [name="unitPrice"]').fill('100');
   await page.locator('#item-form').getByRole('button', { name: '儲存選品' }).click();

@@ -1853,14 +1853,10 @@
       const rows = items.map(item => [text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice), amt(item.quantity) + ' ' + text(item.measure) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''), money(item.unitPrice),
         money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
         ...(editable ? ['<div class="buttons">' + action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
-      // 選品以「功能群組｜器材」為選項；同一器材屬於多個群組時分別列出，值為「群組ID|器材ID」。
-      const activeGroups = data.groups.filter(group => group.active);
-      const pickOptions = groupsByTag(activeGroups).map(([name, list]) => '<optgroup label="' + text(name) + '">' + list.map(group =>
-        data.equipment.filter(item => item.active && groupIdsOf(item).includes(group.id)).map(item =>
-          option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, '')).join('')).join('') + '</optgroup>').join('');
-      const selector = editable ? panel('選品與數量', form('item-form', group('<label>器材<select name="equipmentId" required>' + option('選擇器材', '', '') + pickOptions + '</select></label>' +
+      const selector = editable ? panel('選品與數量', form('item-form', group('<label>器材<select name="equipmentId" required>' + itemOptions() + '</select></label>' +
         '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000) +
         whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
+        '<div id="clear-item-filter" hidden><button type="button" class="btn small">取消帶入，顯示全部器材</button></div>' +
         help('備品含在採購數量內，例如採購 10 條其中備品 2 條；系統需要量只計非備品，備品配發時另外記錄去向。') +
         help('同一功能群組限選一款；有耗材的功能群組可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
       const lines = data.planKits.filter(line => line.planId === plan.id);
@@ -2346,6 +2342,25 @@
     return formElement.dataset.operationId;
   }
 
+  // 同一型號可屬多個功能群組，每個選項保留實際選品的群組與型號。
+  function itemOptions(groupId = '', category = '') {
+    const { groups, equipment } = state.data;
+    const activeGroups = groups.filter(group => group.active && (!groupId || group.id === groupId));
+    const models = equipment.filter(item => item.active && (!category || categoryOf(item) === category));
+    return option('選擇器材', '', '') + groupsByTag(activeGroups).map(([name, list]) => {
+      const choices = list.flatMap(group => models.filter(item => groupIdsOf(item).includes(group.id)).map(item =>
+        option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, ''))).join('');
+      return choices ? '<optgroup label="' + text(name) + '">' + choices + '</optgroup>' : '';
+    }).join('');
+  }
+
+  function filterItemOptions(groupId = '', category = '') {
+    const equipment = $('#item-form [name="equipmentId"]');
+    equipment.innerHTML = itemOptions(groupId, category);
+    $('#clear-item-filter').hidden = !groupId;
+    return equipment;
+  }
+
   // 採購選品：有耗材的功能群組顯示「購買內容」，單價依全套、主件或耗材的參考單價帶入。
   function itemScope(scope, price = true) {
     const [groupId] = String($('#item-form [name="equipmentId"]').value).split('|');
@@ -2650,6 +2665,12 @@
     });
     const equipment = $('#item-form [name="equipmentId"]');
     equipment?.addEventListener('change', () => itemScope(''));
+    $('#clear-item-filter button')?.addEventListener('click', () => {
+      filterItemOptions();
+      equipment.form.reset();
+      itemScope('');
+      equipment.focus();
+    });
     $('#item-scope')?.addEventListener('change', () => itemPrice());
     bind('item-form', f => {
       const plan = selectedPlan();
@@ -2814,7 +2835,7 @@
     resetDemand: () => { state.demand = null; render(); },
     editItem: id => {
       const item = state.data.items.find(row => row.id === id);
-      const equipment = $('#item-form [name="equipmentId"]');
+      const equipment = filterItemOptions();
       equipment.value = item.groupId + '|' + item.equipmentId;
       if (!equipment.value) throw new Error('此器材已停用，請選擇其他器材或移除原選品。');
       itemScope(item.scope || '', false);
@@ -2840,6 +2861,7 @@
         .sort((a, b) => (a.price || Infinity) - (b.price || Infinity));
       const equipment = $('#item-form [name="equipmentId"]');
       if (!equipment || !candidates.length) throw new Error('請先選擇草稿採購案，且該器材需有啟用的型號。');
+      filterItemOptions(groupId, state.stockCategory);
       equipment.value = groupId + '|' + candidates[0].id;
       itemScope('', false);
       $('#item-form [name="quantity"]').value = (entry?.short || 0) * (Number(rawLength) || 1);
@@ -2854,14 +2876,14 @@
       const need = planNeedsOf(plan.id)[groupId] || 0;
       const picked = state.data.items.find(item => item.planId === plan.id && item.groupId === groupId && !item.scope);
       const candidates = state.data.equipment.filter(entry => groupIdsOf(entry).includes(groupId) && entry.active);
-      const equipment = $('#item-form [name="equipmentId"]');
-      const chosen = picked?.equipmentId || candidates[0]?.id;
-      equipment.value = chosen ? groupId + '|' + chosen : '';
-      if (!equipment.value) throw new Error('「' + label(state.data.groups, groupId) + '」沒有啟用的器材型號，請先到器材主清冊新增。');
+      const chosen = candidates.find(entry => entry.id === picked?.equipmentId) || candidates[0];
+      if (!chosen || !state.data.groups.some(group => group.id === groupId && group.active)) throw new Error('「' + label(state.data.groups, groupId) + '」沒有可用的器材型號，請確認功能群組及型號已啟用。');
+      const equipment = filterItemOptions(groupId);
+      equipment.value = groupId + '|' + chosen.id;
       itemScope('', false);
       $('#item-form [name="quantity"]').value = need + (picked?.spare || 0);
       $('#item-form [name="spare"]').value = picked?.spare || 0;
-      $('#item-form [name="unitPrice"]').value = picked?.unitPrice ?? state.data.equipment.find(entry => entry.id === chosen)?.price ?? '';
+      $('#item-form [name="unitPrice"]').value = (picked?.equipmentId === chosen.id ? picked.unitPrice : chosen.price) ?? '';
       equipment.focus();
       notify('已帶入「' + label(state.data.groups, groupId) + '」需要的數量，請確認型號與單價後儲存選品。');
     },
