@@ -43,12 +43,17 @@ jobs:
         run: node scripts/ci-credentials.mjs restore --prod
       - name: Sync private production project
         if: steps.secret.outputs.ready == 'true'
-        run: npm run setup:personal-prod -- "$FEM_OWNER" < /dev/null
+        run: |
+          set -o pipefail
+          npm run setup:personal-prod -- "$FEM_OWNER" < /dev/null 2>&1 | sed -E 's#(macros(/u/[0-9]+)?/s/)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(macros%2Fs%2F)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(script\.google\.com/d/)[A-Za-z0-9_-]+#\1<已遮蔽>#g'
       - name: Deploy production web app
         if: steps.secret.outputs.ready == 'true'
+        # 公開儲存庫的執行日誌任何人都能看：部署網址只寫入不公開的暫存檔，日誌與摘要只顯示版本與遮蔽後的網址。
         run: |
-          npm run deploy:prod -- "$FEM_OWNER" | tee deploy.log
-          { echo "### 正式版已更新"; tail -n 4 deploy.log | sed 's/$/  /'; } >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          npm run deploy:prod -- "$FEM_OWNER" > deploy.log 2>&1 || { sed -E 's#(macros(/u/[0-9]+)?/s/)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(macros%2Fs%2F)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(script\.google\.com/d/)[A-Za-z0-9_-]+#\1<已遮蔽>#g' < deploy.log; exit 1; }
+          sed -E 's#(macros(/u/[0-9]+)?/s/)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(macros%2Fs%2F)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(script\.google\.com/d/)[A-Za-z0-9_-]+#\1<已遮蔽>#g' < deploy.log
+          { echo "### 正式版已更新"; grep -m1 '已部署' deploy.log; echo; echo '網址不變，請使用擁有者保存的正式版網址；需要試用入口時以 npm run entry:link 產生。'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Remove credentials
         if: always()
         run: rm -rf ~/.clasprc.json .personal-dev .personal-prod deploy.log
