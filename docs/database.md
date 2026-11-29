@@ -5,7 +5,7 @@
 | 工作表 | 欄位 | 主鍵、參照與約束 |
 | --- | --- | --- |
 | `_FEM` | version, binding | 隱藏環境資訊，記錄架構版及專案、試算表、附件資料夾綁定。 |
-| `Units` | id, name, active, staffQuota, staffActual, parentId | `id`。停用以保留歷史。`staffQuota`、`staffActual` 為選填的編制與實際人數（0 至 100000），供依人數配發計算。`parentId` 為選填的上級單位（例如分隊隸屬大隊），須參照存在的單位且不可形成循環；有下轄單位的單位不可刪除。工作表的列順序即畫面順序，管理員可拖拉調整（`saveUnitOrder` 須送出全部單位）。 |
+| `Units` | id, name, active, staffQuota, staffActual, parentId | `id`。停用以保留歷史。`staffQuota`、`staffActual` 為選填的編制與實際人數（0 至 100000），供依人數配發計算。`parentId` 為選填的上級單位（例如分隊隸屬大隊），須參照存在的單位且不可形成循環；有下轄單位的單位不可刪除。工作表的列順序即畫面順序，管理員可拖拉調整（`saveUnitOrder` 須送出全部單位；拖到其他單位底下時一併送出 `parents`，全部套用後檢查循環，失敗則整批不套用）。 |
 | `Users` | email, role, unitId, active | `email` 不分大小寫。單位填報人須參照 `Units.id`。刪除帳號只移除此表的列，其他表的 `updatedBy`、`createdBy`、`by` 保留帳號文字，不參照 `Users`。 |
 | `Groups` | id, name, measure, active, tag, note, baseName, refillName | `id`。同功能多廠牌的替代關係及共用計量單位。`tag` 為選填標籤，可複選，以「、」串接，每個最多 60 字、最多 10 個。`baseName`、`refillName` 為選填的主件與耗材名稱（例如膠帶台、膠帶），須同時填寫或同時空白，最多 40 字；設定後該群組的需求與選品可分為全套、只買耗材或只買主件。已有只買耗材或只買主件的需求或選品時不可取消。 |
 | `Equipment` | id, groupId, name, brand, model, price, active, note, tag, colors, basePrice, refillPrice, category, spec | 「品牌＋型號」與 `name` 擇一必填：有品牌與型號時以兩者為識別與主要顯示，`name` 可空白；副廠或沒有正式品牌型號時填 `name`。`spec` 為選填規格，最多 200 字。採購品項名稱為「品牌 型號（名稱）」或只有名稱。 `id`。`groupId` 為所屬功能群組，可多個，以「、」串接；空白代表未分組。共用任一群組（或同為未分組）的器材，品牌＋型號不可重複；只填名稱的器材名稱不可重複。`PlanItems` 已使用的群組不可從該器材移除。。`tag` 為型號自己的標籤（格式同 `Groups.tag`），篩選時與所屬功能群組的標籤合併；`colors` 為選填顏色清單，以「、」串接、最多 20 種，順序即第 1、2、3…色。`basePrice`、`refillPrice` 為選填的主件與耗材參考單價（整數或空白），採購選「只買主件」或「只買耗材」時帶入。`category` 為種類：`PROPERTY` 財產、`CONSUMABLE` 物品－消耗品、`DURABLE` 物品－非消耗品，空白為未分類；`price` 1 萬元以上一律存為 `PROPERTY`，1～9,999 元不可選 `PROPERTY`，`price` 為 0 時可先手動選。顯示時依單價判定（舊資料單價 1 萬元以上直接顯示財產）；採購選品與 CSV 依實際採購單價判定。 |

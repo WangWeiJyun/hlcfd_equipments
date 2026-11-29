@@ -172,11 +172,20 @@ const FEM = (() => {
   }
 
   // 消防單位排序：依送出的順序重排全部單位，畫面依此順序與隸屬關係顯示。
+  // 拖拉到其他單位底下時一併送出 parents（{單位ID: 上級單位ID}），全部套用後再檢查是否形成循環。
   function saveUnitOrder(data, context, input) {
     ensure(context.user.role === 'ADMIN', '此角色無權維護消防單位。');
     const ids = input.ids;
     ensure(Array.isArray(ids) && ids.length === data.Units.length && new Set(ids).size === ids.length &&
       ids.every(id => data.Units.some(unit => unit.id === id)), '單位順序須包含全部單位且不可重複。');
+    const parents = input.parents ?? {};
+    ensure(parents && typeof parents === 'object' && !Array.isArray(parents), '單位隸屬格式有誤。');
+    for (const [id, parentId] of Object.entries(parents)) {
+      const unit = row(data.Units, id, '單位');
+      ensure(typeof parentId === 'string' && (!parentId || data.Units.some(item => item.id === parentId)), '查無上級單位。');
+      unit.parentId = parentId;
+    }
+    for (const unit of data.Units) unitParent(data, unit.id, unit.parentId);
     data.Units = ids.map(id => data.Units.find(unit => unit.id === id));
     audit(data, context, 'SORT_UNITS', String(ids.length));
     return { count: ids.length };

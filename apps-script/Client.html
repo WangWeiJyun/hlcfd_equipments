@@ -1216,47 +1216,71 @@
     return isUnit() ? listing : stack(panel('局倉庫備品庫存', storeTable()) + listing);
   }
 
+  // 固定欄寬：帳號、單位與異動紀錄表格的共同欄位（狀態、操作）對齊同一位置。
+  const fixedTable = (id, className, headers, widths, body) => '<div class="table-wrap"><table class="data-table fixed-table ' + className + '"' + (id ? ' id="' + id + '"' : '') + '>' +
+    '<colgroup>' + widths.map(width => '<col style="width:' + width + '">').join('') + '</colgroup><thead><tr>' +
+    headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+
   function settings() {
     const entry = state.user;
     const data = state.data;
     const role = entry?.role || 'UNIT';
-    const accounts = panel('帳號與角色', form('user-form', group(input('email', 'Google 帳號', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
+    const accountHeaders = ['帳號', '角色', '所屬單位', '狀態', '操作'];
+    const accountRows = data.users.map(user => rowHtml(accountHeaders, [text(user.email), text(roleLabels[user.role]),
+      text(user.unitId ? label(data.units, user.unitId) : '—'), user.active ? tag('啟用') : tag('停用', true),
+      '<div class="buttons">' + action('編輯', 'editUser', user.email) + (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])).join('');
+    const accounts = panel('帳號與角色', form('user-form', group(input('email', '電子信箱（建議用 Gmail）', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
       select('unitId', '填報單位', unitOptions(entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>') +
       enabled(entry?.active ?? true) + '<div class="buttons">' + btn('儲存帳號', 'primary') + action('新增帳號', 'newUser', '') + '</div>') +
-      table(['帳號', '角色', '所屬單位', '狀態', '操作'], data.users.map(user => [text(user.email), text(roleLabels[user.role]),
-        text(label(data.units, user.unitId)), user.active ? tag('啟用') : tag('停用', true),
-        '<div class="buttons">' + action('編輯', 'editUser', user.email) +
-        (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])));
-    const unit = state.unit;
-    const people = (name, caption, value) => input(name, caption, value ?? '', 'number', 'min="0" max="100000" step="1" placeholder="未填"');
-    // 上級單位不可選自己或自己的下轄單位。
-    const blocked = unit ? new Set([unit.id, ...descendantsOf(unit.id)]) : new Set();
-    const parentChoices = unitTree().filter(({ unit: entry }) => !blocked.has(entry.id) && (entry.active || entry.id === unit?.parentId));
-    const parentField = '<label>上級單位<select name="parentId">' + option('（無，最上層）', '', unit?.parentId || '') +
-      parentChoices.map(({ unit: entry, depth }) => option(unitIndent(depth) + entry.name, entry.id, unit?.parentId || '')).join('') + '</select></label>';
-    const unitRows = unitTree().map(({ unit: entry, depth }) => '<tr data-unit="' + text(entry.id) + '" data-parent="' + text(entry.parentId || '') + '" data-depth="' + depth + '">' +
-      cellHtml('單位', '<span class="unit-name" style="padding-left:' + (depth * 1.4) + 'rem">' +
-        '<button type="button" class="handle row-handle" data-unit-drag aria-label="拖曳或用上下鍵調整「' + text(entry.name) + '」的順序" title="按住拖曳調整順序（下轄單位一起移動）">⠿</button>' +
-        (depth ? '<span class="muted">└</span> ' : '') + '<b>' + text(entry.name) + '</b>' +
-        (data.units.some(child => child.parentId === entry.id) ? ' <span class="count">' + amt(data.units.filter(child => child.parentId === entry.id).length) + ' 個下轄單位</span>' : '') + '</span>') +
-      cellHtml('編制人數', headcountText(entry.staffQuota)) + cellHtml('實際人數', headcountText(entry.staffActual)) +
-      cellHtml('狀態', entry.active ? tag('啟用') : tag('停用', true)) + cellHtml('操作', actions(action('編輯', 'editUnit', entry.id), remove('deleteUnit', entry.id))) + '</tr>').join('');
-    const unitTable = data.units.length ? '<div class="table-wrap"><table class="data-table unit-table" id="unit-table"><thead><tr>' +
-      ['單位', '編制人數', '實際人數', '狀態', '操作'].map(name => '<th scope="col">' + name + '</th>').join('') + '</tr></thead><tbody>' + unitRows + '</tbody></table></div>' +
-      help('按住 ⠿ 拖曳可調整順序，下轄單位會跟著上級單位一起移動；只能在同一層之間調整。') : '<p class="empty">尚無消防單位。</p>';
-    const units = panel('消防單位', form('unit-form', group(input('name', '單位名稱', unit?.name, 'text', 'required maxlength="120"') + parentField) +
-      group(people('staffQuota', '編制人數', unit?.staffQuota) + people('staffActual', '實際人數', unit?.staffActual)) +
+      fixedTable('', 'account-table', accountHeaders, ['36%', '16%', '22%', '10%', '16%'], accountRows));
+    const people = (name, caption, value, owner = '') => '<label>' + caption + '<input name="' + name + '" type="number" min="0" max="100000" step="1" placeholder="未填" value="' +
+      text(value ?? '') + '"' + owner + '></label>';
+    // 上級單位選單：編輯時排除自己與自己的下轄單位。
+    const parentSelect = (current, self = '', owner = '') => {
+      const blocked = self ? new Set([self, ...descendantsOf(self)]) : new Set();
+      return '<label>上級單位<select name="parentId"' + owner + '>' + option('（無，最上層）', '', current || '') +
+        unitTree().filter(({ unit: item }) => !blocked.has(item.id) && (item.active || item.id === current))
+          .map(({ unit: item, depth }) => option(unitIndent(depth) + item.name, item.id, current || '')).join('') + '</select></label>';
+    };
+    const unitHeaders = ['單位', '編制人數', '實際人數', '狀態', '操作'];
+    const editingUnit = id => state.inline?.table === 'Units' && state.inline.id === id;
+    const owner = ' form="unit-edit"';
+    const unitRows = unitTree().map(({ unit: item, depth }) => {
+      const children = data.units.filter(child => child.parentId === item.id).length;
+      const attrs = ' data-unit="' + text(item.id) + '" data-parent="' + text(item.parentId || '') + '" data-depth="' + depth + '"';
+      if (editingUnit(item.id)) {
+        return '<tr class="edit-row"' + attrs + '><td colspan="5"><div class="row-editor"><h3>編輯消防單位</h3><div class="fields">' +
+          '<label>單位名稱<input name="name" required maxlength="120" value="' + text(item.name) + '"' + owner + '></label>' + parentSelect(item.parentId, item.id, owner) +
+          people('staffQuota', '編制人數', item.staffQuota, owner) + people('staffActual', '實際人數', item.staffActual, owner) + '</div>' +
+          '<div class="buttons edit-actions"><label class="inline"><input type="checkbox" name="active"' + owner + (item.active ? ' checked' : '') + '>啟用</label>' +
+          '<button class="btn primary" form="unit-edit">儲存</button>' + action('取消', 'cancelInline', '', '') + '</div></div></td></tr>';
+      }
+      return '<tr' + attrs + '>' +
+        cellHtml('單位', '<span class="unit-name" style="--depth:' + depth + '">' +
+          '<button type="button" class="handle row-handle" data-unit-drag aria-label="拖曳調整「' + text(item.name) + '」的順序或隸屬；上下鍵調整順序，右鍵併入上一個單位，左鍵移出" title="按住拖曳：放在單位中間成為下轄單位，放在上下緣調整順序">⠿</button>' +
+          (depth ? '<span class="muted tree-mark">└</span>' : '') + '<b>' + text(item.name) + '</b>' +
+          (children ? '<span class="count">' + amt(children) + ' 個下轄單位</span>' : '') + '</span>') +
+        cellHtml('編制人數', headcountText(item.staffQuota)) + cellHtml('實際人數', headcountText(item.staffActual)) +
+        cellHtml('狀態', item.active ? tag('啟用') : tag('停用', true)) +
+        cellHtml('操作', actions(action('編輯', 'editUnit', item.id), remove('deleteUnit', item.id))) + '</tr>';
+    }).join('');
+    const unitTable = data.units.length ? fixedTable('unit-table', 'unit-table', unitHeaders, ['50%', '12%', '12%', '10%', '16%'], unitRows) + '<form id="unit-edit"></form>' +
+      help('按住 ⠿ 拖曳：放在其他單位的中間會成為它的下轄單位，放在上緣或下緣則排在它前面或後面；下轄單位會跟著一起移動。') : '<p class="empty">尚無消防單位。</p>';
+    const units = panel('消防單位', form('unit-form', group(input('name', '單位名稱', '', 'text', 'required maxlength="120"') + parentSelect('') +
+      people('staffQuota', '編制人數', '') + people('staffActual', '實際人數', '')) +
       help('系統分級中「依人數配發」的內容，會依這裡的編制或實際人數計算。') +
-      enabled(unit?.active ?? true) + '<div class="buttons">' + btn('儲存單位', 'primary') + action('新增單位', 'newUnit', '') + '</div>') + unitTable);
+      enabled(true) + '<div class="buttons">' + btn('新增單位', 'primary') + '</div>') + unitTable);
     const backup = panel('備份與搬遷', stack(help('備份包含試算表紀錄及 PDF 檔案。請將備份保存在有存取管控的位置。') +
       '<div>' + action('下載備份 JSON', 'exportBackup', '', 'primary') + '</div>' + form('backup-form',
         input('file', '備份 JSON（上限 10 MiB）', '', 'file', 'required accept=".json,application/json"') +
         help('還原對象須為相同環境類型的全新空白專案。') + '<div>' + btn('驗證並還原') + '</div>')));
-    const audit = panel('近期異動紀錄', table(['時間（台灣）', '操作', '資料識別碼', '帳號'], data.audit.map(entry =>
-      [text(new Date(entry.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(entry.action), '<span title="' + text(entry.entityId) + '">' + text(String(entry.entityId).slice(0, 8)) + '…</span>', text(entry.by)])));
-    return stack(grid(accounts + units) + grid(backup + audit));
+    const auditHeaders = ['時間（台灣）', '操作', '資料識別碼', '帳號'];
+    const audit = panel('近期異動紀錄', data.audit.length ? fixedTable('', 'audit-table', auditHeaders, ['24%', '24%', '16%', '36%'], data.audit.map(item => rowHtml(auditHeaders,
+      [text(new Date(item.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(item.action), '<span title="' + text(item.entityId) + '">' + text(String(item.entityId).slice(0, 8)) + '…</span>', text(item.by)])).join('')) :
+      '<p class="empty">目前沒有資料。</p>');
+    return stack(accounts + units + backup + audit);
   }
 
   const screens = { overview, catalog, kits, recommendations, demands, procurement, quotes, history, settings };
@@ -1355,7 +1379,27 @@
     $('#item-form [name="unitPrice"]').value = price ?? '';
   }
 
-  // 消防單位拖拉排序：一列連同下轄單位成為一個區塊，只能在同一個上級單位底下調整順序；放開後背景儲存全部順序。
+  // 消防單位拖拉：放在其他單位中間成為它的下轄單位；放在上緣或下緣排在它前後（與它同一層）。下轄單位跟著移動。
+  // 放開後先更新畫面，再於背景儲存全部順序與隸屬。
+  function moveUnit(id, targetId, zone) {
+    const units = [...state.data.units];
+    const moving = units.find(unit => unit.id === id);
+    const target = units.find(unit => unit.id === targetId);
+    if (!moving || !target || moving === target || descendantsOf(id).has(targetId)) return false;
+    const parentId = zone === 'into' ? target.id : target.parentId || '';
+    units.splice(units.indexOf(moving), 1);
+    let index = units.indexOf(target) + (zone === 'before' ? 0 : 1);
+    if (zone === 'into') {
+      const children = units.filter(unit => unit.parentId === target.id);
+      if (children.length) index = units.indexOf(children.at(-1)) + 1;
+    }
+    units.splice(index, 0, { ...moving, parentId });
+    state.data.units = units;
+    render();
+    enqueue('saveUnitOrder', { ids: units.map(unit => unit.id), parents: { [id]: parentId } }, zone === 'into' ? '已移到「' + target.name + '」底下並儲存。' : '單位順序已儲存。');
+    return true;
+  }
+
   function bindUnitTable() {
     const body = $('#unit-table tbody');
     if (!body) return;
@@ -1366,46 +1410,45 @@
       for (let next = head.nextElementSibling; next && Number(next.dataset.depth) > depth; next = next.nextElementSibling) block.push(next);
       return block;
     };
-    const siblingsOf = head => rows().filter(row => row !== head && row.dataset.parent === head.dataset.parent);
-    const order = () => rows().map(row => row.dataset.unit).join(',');
-    const place = (block, before) => block.forEach(node => body.insertBefore(node, before));
-    const afterBlock = head => blockOf(head).at(-1).nextElementSibling;
-    const saveOrder = () => enqueue('saveUnitOrder', { ids: rows().map(row => row.dataset.unit) }, '單位順序已儲存。');
+    const clear = () => body.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach(row => row.classList.remove('drop-before', 'drop-after', 'drop-into'));
     body.addEventListener('pointerdown', event => {
       const handle = event.target.closest('[data-unit-drag]');
       if (!handle || event.button > 0) return;
       event.preventDefault();
       const head = handle.closest('tr');
       const block = blockOf(head);
-      const before = order();
       block.forEach(node => node.classList.add('row-dragging'));
+      let drop = null;
       startDrag(event, point => {
-        const siblings = siblingsOf(head);
-        const target = siblings.find(row => { const box = row.getBoundingClientRect(); return point.clientY < box.top + box.height / 2; });
-        if (target) {
-          if (block.at(-1).nextElementSibling !== target) place(block, target);
-        } else if (siblings.length) {
-          const anchor = afterBlock(siblings.at(-1));
-          if (block.at(-1).nextElementSibling !== anchor && anchor !== head) place(block, anchor);
-        }
-      }, () => {
+        clear();
+        drop = null;
+        const target = rows().find(row => { const box = row.getBoundingClientRect(); return !block.includes(row) && point.clientY >= box.top && point.clientY <= box.bottom; });
+        if (!target) return;
+        const box = target.getBoundingClientRect();
+        const ratio = (point.clientY - box.top) / box.height;
+        const zone = ratio < .28 ? 'before' : ratio > .72 ? 'after' : 'into';
+        drop = { target, zone };
+        target.classList.add('drop-' + zone);
+      }, end => {
         block.forEach(node => node.classList.remove('row-dragging'));
-        if (order() !== before) saveOrder();
+        clear();
+        if (end && drop) moveUnit(head.dataset.unit, drop.target.dataset.unit, drop.zone);
       });
     });
+    // 鍵盤：上下鍵在同層調整順序；→ 併入上一個同層單位；← 移出到上一層（排在原上級單位之後）。
     body.addEventListener('keydown', event => {
       const handle = event.target.closest('[data-unit-drag]');
-      if (!handle || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      if (!handle || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       event.preventDefault();
       const head = handle.closest('tr');
+      const id = head.dataset.unit;
       const siblings = rows().filter(row => row.dataset.parent === head.dataset.parent);
       const index = siblings.indexOf(head);
-      const block = blockOf(head);
-      if (event.key === 'ArrowUp' && index > 0) place(block, siblings[index - 1]);
-      else if (event.key === 'ArrowDown' && index < siblings.length - 1) place(block, afterBlock(siblings[index + 1]));
-      else return;
-      handle.focus();
-      saveOrder();
+      const moved = event.key === 'ArrowUp' ? index > 0 && moveUnit(id, siblings[index - 1].dataset.unit, 'before') :
+        event.key === 'ArrowDown' ? index < siblings.length - 1 && moveUnit(id, siblings[index + 1].dataset.unit, 'after') :
+        event.key === 'ArrowRight' ? index > 0 && moveUnit(id, siblings[index - 1].dataset.unit, 'into') :
+        Boolean(head.dataset.parent) && moveUnit(id, head.dataset.parent, 'after');
+      if (moved) $('#unit-table tr[data-unit="' + CSS.escape(id) + '"] [data-unit-drag]')?.focus();
     });
   }
 
@@ -1609,7 +1652,9 @@
       '帳號已儲存。', () => { state.user = null; }));
     const count = value => value === '' || value === null ? '' : Number(value);
     bindUnitTable();
-    bind('unit-form', f => save('saveCatalog', { table: 'Units', id: state.unit?.id, name: f.get('name'), active: f.has('active'), parentId: f.get('parentId') || '',
+    bind('unit-edit', f => save('saveCatalog', { table: 'Units', id: state.inline.id, name: f.get('name'), active: f.has('active'), parentId: f.get('parentId') || '',
+      staffQuota: count(f.get('staffQuota')), staffActual: count(f.get('staffActual')) }, '消防單位已儲存。', () => { state.inline = null; }));
+    bind('unit-form', f => save('saveCatalog', { table: 'Units', name: f.get('name'), active: f.has('active'), parentId: f.get('parentId') || '',
       staffQuota: count(f.get('staffQuota')), staffActual: count(f.get('staffActual')) },
       '消防單位已儲存。', () => { state.unit = null; }));
     bind('backup-form', async f => {
@@ -1634,8 +1679,13 @@
     editGroups: id => editInline('Groups', id),
     cancelInline: () => leaveInline(),
     editFromBoard: id => { returnTo = window.scrollY; editInline('Equipment', id); },
-    editUnit: id => { state.unit = state.data.units.find(entry => entry.id === id); render(); $('#unit-form input')?.focus(); },
-    newUnit: () => { state.unit = null; render(); },
+    editUnit: id => {
+      state.inline = { table: 'Units', id };
+      render();
+      const field = document.querySelector('[form="unit-edit"][name="name"]');
+      field?.focus({ preventScroll: true });
+      field?.closest('tr')?.scrollIntoView({ block: 'center' });
+    },
     newKit: () => { state.kit = null; render(); },
     editKit: id => { state.kit = kitOf(id); render(); $('#kit-form input')?.focus(); $('#kit-form')?.scrollIntoView({ block: 'center' }); },
     deleteKit: id => removeCatalog('Kits', id, '系統'),

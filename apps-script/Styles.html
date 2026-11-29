@@ -310,9 +310,22 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .owned-need { white-space: nowrap; color: var(--accent); }
 .option-editor { border-top: 1px solid var(--border); margin-top: .8rem; padding-top: .8rem; display: grid; gap: .6rem; }
 .group-table td:first-child { min-width: 7em; }
-.unit-name { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
+/* 固定欄寬表格：內容過長時換行，不擠壓其他欄。 */
+.fixed-table { table-layout: fixed; }
+.fixed-table td { white-space: normal; overflow-wrap: anywhere; }
+.fixed-table td.actions { width: auto; }
+.unit-name { display: flex; align-items: center; gap: .4rem; padding-left: calc(var(--depth, 0) * 1.5rem); min-width: 0; }
+.unit-name b { min-width: 0; overflow-wrap: anywhere; }
+.unit-name .tree-mark { flex: none; }
+.unit-name .count { flex: none; }
+/* 拖拉單位時的放置提示：上下緣為插入線，中間為成為下轄單位。 */
+.unit-table tr.drop-before td { box-shadow: inset 0 3px 0 var(--accent); }
+.unit-table tr.drop-after td { box-shadow: inset 0 -3px 0 var(--accent); }
+.data-table.unit-table tbody tr.drop-into:not(.section-row) td { background: #d6ece3; }
+.unit-table tr.drop-into td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+.unit-table tr.drop-into .unit-name::after { content: '放開後成為下轄單位'; flex: none; margin-left: .3rem; padding: .05rem .5rem; border-radius: 99px; background: var(--accent); color: #fff; font-size: .74rem; font-weight: 600; }
 .unit-table .row-handle { width: 30px; height: 30px; font-size: .95rem; }
-.unit-table tr.row-dragging td { background: var(--accent-soft); }
+.unit-table tr.row-dragging td { opacity: .45; }
 .unit-table .count { color: var(--muted); font-size: .78rem; font-weight: 500; }
 
 @media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } }
@@ -380,7 +393,8 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
   .note-line { max-width: 100%; }
   .unit-table tr[data-depth="1"] { margin-left: 1.1rem; width: calc(100% - 1.1rem); }
   .unit-table tr[data-depth="2"] { margin-left: 2.2rem; width: calc(100% - 2.2rem); }
-  .unit-table .unit-name { padding-left: 0 !important; white-space: normal; }
+  .unit-table .unit-name { padding-left: 0; }
+  .fixed-table colgroup { display: none; }
   .note-text { min-width: 0; max-width: none; }
   .table-wrap { overflow-x: visible; }
   .panel .table-wrap:has(.grid-table) { overflow-x: auto; margin-inline: -.25rem; }

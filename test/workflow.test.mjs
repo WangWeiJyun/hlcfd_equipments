@@ -517,12 +517,22 @@ test('消防單位可設上級單位（大隊轄下分隊）並由管理員拖�
   assert.throws(() => act('saveUnitOrder', { ids: [...reversed.slice(1), reversed[1]] }), /不可重複/);
   act('saveUnitOrder', { ids: reversed });
   assert.equal(JSON.stringify(act('dashboard').units.map(entry => entry.id)), JSON.stringify(reversed));
+  // 拖到其他單位底下：排序時一併改隸屬；形成循環或上級不存在時整批不套用。
+  assert.throws(() => act('saveUnitOrder', { ids: reversed, parents: { [brigade.id]: unitId } }), /自己或自己的下轄單位/);
+  assert.throws(() => act('saveUnitOrder', { ids: reversed, parents: { [squad.id]: 'missing' } }), /查無上級單位/);
+  assert.throws(() => act('saveUnitOrder', { ids: reversed, parents: [squad.id] }), /隸屬格式/);
+  assert.equal(act('dashboard').units.find(entry => entry.id === squad.id).parentId, '');
+  act('saveUnitOrder', { ids: reversed, parents: { [squad.id]: brigade.id, 'unit-west': brigade.id } });
+  const moved = act('dashboard').units;
+  assert.equal(moved.find(entry => entry.id === squad.id).parentId, brigade.id);
+  assert.equal(moved.find(entry => entry.id === 'unit-west').parentId, brigade.id);
   // 備份還原保留順序與隸屬。
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   const restored = target.act('dashboard').units;
   assert.equal(JSON.stringify(restored.map(entry => entry.id)), JSON.stringify(reversed));
   assert.equal(restored.find(entry => entry.id === unitId).parentId, brigade.id);
+  assert.equal(restored.find(entry => entry.id === squad.id).parentId, brigade.id);
 });
 
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
