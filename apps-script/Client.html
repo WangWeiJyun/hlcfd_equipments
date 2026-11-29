@@ -682,8 +682,7 @@
     return head + (options || '<tr class="option-row' + collapsed + '"><th scope="row" colspan="4" class="muted">↳ 尚未建立選項</th></tr>') + add;
   }
   // 套組列：檢視時一列呈現名稱與每組內容；編輯時可直接修改每組內容，隨大清冊一起儲存。
-  function setRow(part, canEdit) {
-    const items = setItems(part);
+  function setRow(part, canEdit, items = setItems(part)) {
     const cells = [1, 2, 3].map(level => '<td data-level="' + level + '">' + (canEdit ? levelValue(part?.['q' + level], '組') + '<input class="level-input" name="q' + level +
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + '套數">'
       : '<span class="num">' + amt(part['q' + level]) + ' 組</span>') + '<div class="level-detail">' + basisNote(part, level, '組') +
@@ -696,11 +695,11 @@
     const opened = Boolean(part?.basis || part?.note);
     const spec = (opened ? '' : '<button type="button" class="link-button" data-spec-open>＋ 依人數配發、備註</button>') +
       '<div class="row-spec"' + (opened ? '' : ' hidden') + '>' + basisFields(part) + noteField(part) + '</div>';
-    const drop = part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>';
-    const alternative = part ? action('＋ 新增替代選項（改為擇一）', 'newOption', part.id) : '';
-    const setSummary = summaryOf(['每組：' + (items.length ? optionParts(optionsOf(part.id)[0].id) : '尚未設定內容'), basisSummary(part), part?.note ? '有備註' : '']);
-    return '<tr class="set-row editable' + rowState(part) + '" data-row data-set data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(true) +
-      rowHead(rowName(part?.name || '新套組') + ' ' + tag('套組', 'kind'), setSummary, !part) + '<div class="row-body">' +
+    const drop = part?.id ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>';
+    const alternative = part?.id ? action('＋ 新增替代選項（改為擇一）', 'newOption', part.id) : '';
+    const setSummary = summaryOf(['每組：' + (items.length ? itemsAtLevel(items, 1) : '尚未設定內容'), basisSummary(part), part?.note ? '有備註' : '']);
+    return '<tr class="set-row editable' + rowState(part?.id) + '" data-row data-set data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(true) +
+      rowHead(rowName(part?.name || '新套組') + ' ' + tag('套組', 'kind'), setSummary, !part?.id) + '<div class="row-body">' +
       '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="套組名稱，例如個人行進組合" aria-label="套組名稱">' +
       '<fieldset class="set-items-edit"><legend>每組內容</legend><div class="set-list">' +
       (items.length ? items.map(item => itemRow(item.groupId, item.quantity, 'set')).join('') : itemRow('', 1, 'set')) + '</div>' +
@@ -757,6 +756,24 @@
       levels.map(([level, estimate]) => '<td data-level="' + level + '"><b class="price-range">' + text(priceRange(estimate)) + '</b>' +
         estimateNotes(estimate).map(note => '<small class="price-note">' + text(note) + '</small>').join('') + '</td>').join('') + '</tr></tfoot>';
   }
+  function copySetPicker(kitId) {
+    const activeGroups = new Set(state.data.groups.filter(group => group.active).map(group => group.id));
+    const sources = state.data.kits.filter(kit => kit.id !== kitId && kit.active).map(kit => {
+      const sets = partsOf(kit.id).filter(part => {
+        if (!isSet(part) || !optionsOf(part.id)[0]?.active) return false;
+        const items = setItems(part);
+        return items.length && items.every(item => activeGroups.has(item.groupId));
+      });
+      return sets.length ? '<fieldset class="tag-picker"><legend>' + text(kit.name) + '</legend><div class="checklist">' +
+        sets.map(part => '<label class="inline"><input type="checkbox" data-copy-set="' + text(part.id) + '">' +
+          '<span>' + text(part.name) + '<small class="item-spec">' + text(optionParts(optionsOf(part.id)[0].id)) + '</small></span></label>').join('') +
+        '</div></fieldset>' : '';
+    }).join('');
+    return '<details class="tag-picker" data-copy-set-picker><summary>從其他系統複選套組</summary>' +
+      (sources ? help('勾選後會複製每組器材與各級數量，可在這張大清冊調整。') + sources +
+        '<button type="button" class="btn small" data-append-sets>加入勾選套組</button><p role="alert" data-copy-set-error></p>' : help('其他啟用系統目前沒有可帶入的套組。')) + '</details>';
+  }
+
   // 大清冊預設為檢視模式（精簡列表）；教官團與管理員按「編輯」才出現輸入欄位、拖曳與刪除。
   function kitGrid(kit, canManage) {
     const canEdit = canManage && state.kitEdit === kit.id;
@@ -766,7 +783,7 @@
     const adders = canEdit ? '<div class="grid-adders"><label>加入功能群組<select data-add-group>' + option('選擇功能群組', '', '') +
       groupOptgroups(state.data.groups.filter(group => group.active), '') + '</select></label>' +
       '<button type="button" class="btn" data-add-set>＋ 加入套組</button>' +
-      '<span class="row-all"><button type="button" class="btn small" data-rows="open">全部展開</button><button type="button" class="btn small" data-rows="close">全部收合</button></span></div>' : '';
+      '<span class="row-all"><button type="button" class="btn small" data-rows="open">全部展開</button><button type="button" class="btn small" data-rows="close">全部收合</button></span></div>' + copySetPicker(kit.id) : '';
     // 等級定義：說明各級代表的能力，例如「第一級：可執行一般高處救援」。編輯時直接填寫，隨大清冊一起儲存。
     const defined = [1, 2, 3].some(level => kit['desc' + level]);
     const definitions = canEdit ? '<tr class="level-def"><th scope="row">等級定義<small>說明各級代表的能力（選填）</small></th>' + [1, 2, 3].map(level => '<td data-level="' + level + '"><textarea name="desc' + level +
@@ -809,6 +826,34 @@
         clearEmpty();
         body.insertAdjacentHTML('beforeend', setRow(null, true));
         body.lastElementChild.querySelector('input')?.focus();
+      });
+      const picker = grid.querySelector('[data-copy-set-picker]');
+      picker?.querySelector('[data-append-sets]')?.addEventListener('click', () => {
+        const error = picker.querySelector('[data-copy-set-error]');
+        error.textContent = '';
+        const checked = [...picker.querySelectorAll('[data-copy-set]:checked')];
+        if (!checked.length) { error.textContent = '請先勾選要加入的套組。'; return; }
+        const sets = checked.map(box => partOf(box.dataset.copySet));
+        const names = new Set([...body.querySelectorAll('tr[data-row] [name="name"]')].map(field => field.value.trim()));
+        const duplicates = new Set();
+        for (const part of sets) {
+          if (names.has(part.name)) duplicates.add(part.name);
+          names.add(part.name);
+        }
+        if (duplicates.size) {
+          error.textContent = '已有同名套組或組合，請調整勾選或先改名：' + [...duplicates].join('、');
+          return;
+        }
+        if (body.querySelectorAll('tr[data-row]').length + sets.length > 100) {
+          error.textContent = '系統內容最多 100 項，請減少勾選數量。';
+          return;
+        }
+        clearEmpty();
+        body.insertAdjacentHTML('beforeend', sets.map(part => setRow({ ...part, id: '' }, true, setItems(part))).join(''));
+        checked.forEach(box => { box.checked = false; });
+        picker.open = false;
+        picker.querySelector('summary').focus();
+        notify('已加入 ' + sets.length + ' 個套組，按「儲存大清冊」套用。');
       });
       // 列的區塊：組合列連同底下的選項列一起移動。
       const blockOf = head => {

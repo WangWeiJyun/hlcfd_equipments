@@ -938,6 +938,44 @@ try {
   await issuePage.getByRole('status').getByText('已為 2 個單位加入「個人裝備」。').waitFor();
   const gloveNeed = issuePage.getByRole('row').filter({ hasText: '模擬救助手套' }).filter({ hasText: '尚未選品' });
   await gloveNeed.getByText('10 雙').waitFor();
+  // 系統大清冊複選帶入兩個套組，保留原本的未儲存修改，儲存後各套組獨立。
+  const copySource = await fixture('saveKit', { name: '模擬套組來源', active: true });
+  const copyTarget = await fixture('saveKit', { name: '模擬套組目標', active: true });
+  await fixture('saveKitLayout', { kitId: copySource.id, parts: [
+    { name: '模擬行進組', q1: 1, q2: 2, q3: 3, items: [{ groupId: 'group-carabiner', quantity: 2 }] },
+    { name: '模擬提拉組', q1: 0, q2: 1, q3: 2, basis: 'ACTUAL', perPeople: 3, note: '模擬備註', items: [{ groupId: 'group-pulley', quantity: 4 }] }
+  ] });
+  await issuePage.reload();
+  await issuePage.getByRole('navigation').getByRole('button', { name: '系統分級' }).click();
+  const targetCard = issuePage.locator('details[data-kit="' + copyTarget.id + '"]');
+  await targetCard.getByRole('button', { name: '編輯', exact: true }).click();
+  await targetCard.getByLabel('第一級定義').fill('編輯中的定義');
+  const copyPicker = targetCard.locator('[data-copy-set-picker]');
+  await copyPicker.locator('summary').click();
+  await copyPicker.getByLabel(/模擬行進組/).check();
+  await copyPicker.getByLabel(/模擬提拉組/).check();
+  await copyPicker.getByRole('button', { name: '加入勾選套組' }).click();
+  const copiedRows = targetCard.locator('tr.set-row');
+  assert.deepEqual(await copiedRows.locator('[name="name"]').evaluateAll(fields => fields.map(field => field.value)), ['模擬行進組', '模擬提拉組']);
+  assert.equal(await copiedRows.nth(1).locator('[name="q3"]').inputValue(), '2');
+  assert.equal(await copiedRows.nth(1).locator('[name="perPeople"]').inputValue(), '3');
+  assert.equal(await copiedRows.nth(1).locator('[name="setQty"]').inputValue(), '4');
+  assert.equal(await targetCard.getByLabel('第一級定義').inputValue(), '編輯中的定義');
+  await copyPicker.locator('summary').click();
+  await copyPicker.getByLabel(/模擬行進組/).check();
+  await copyPicker.getByRole('button', { name: '加入勾選套組' }).click();
+  await copyPicker.getByRole('alert').getByText(/已有同名套組或組合/).waitFor();
+  assert.equal(await copiedRows.count(), 2);
+  await copyPicker.locator('summary').press('Enter');
+  await copiedRows.first().locator('[name="setQty"]').fill('5');
+  await targetCard.getByRole('button', { name: '儲存大清冊' }).press('Enter');
+  await issuePage.getByRole('status').getByText('大清冊已儲存。').waitFor();
+  const copied = await fixture('dashboard');
+  const sourceSet = copied.kitParts.find(part => part.kitId === copySource.id && part.name === '模擬行進組');
+  const targetSet = copied.kitParts.find(part => part.kitId === copyTarget.id && part.name === '模擬行進組');
+  assert.notEqual(sourceSet.id, targetSet.id);
+  const setQuantity = part => copied.kitOptionItems.find(item => item.optionId === copied.kitOptions.find(opt => opt.partId === part.id).id).quantity;
+  assert.deepEqual([setQuantity(sourceSet), setQuantity(targetSet)], [2, 5]);
   await issuePage.close();
 
   const forged = await fetch(url + '/api', {

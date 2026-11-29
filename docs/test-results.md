@@ -1,5 +1,9 @@
 # 測試紀錄
 
+## 2026-11-29 系統大清冊複選套組
+
+以模擬資料完成 `npm ci`、`npm run check`、`npm test`（50 項）與 `npm run test:browser`。瀏覽器測試確認 390px 版面可一次帶入兩個套組，保留編輯中的等級定義，阻擋同名項目，並可編輯副本後獨立儲存。Google DEV 實機待驗。
+
 ## 2026-11-29 採購帶入選品篩選
 
 以模擬資料執行 `npm ci`、`npm run check`、`npm test`（49 項）及 `npm run test:browser`（Chromium 桌機與 390px 手機），全部通過。驗證系統需要量只列指定功能群組的型號、同群組仍可選不同型號、缺額清冊沿用器材種類條件，以及取消帶入或儲存後恢復完整清單。Google DEV 實機待驗。
