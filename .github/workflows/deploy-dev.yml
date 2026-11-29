@@ -33,10 +33,15 @@ jobs:
           FEM_DEV_DEPLOY: ${{ secrets.FEM_DEV_DEPLOY }}
         run: node scripts/ci-credentials.mjs restore
       - name: Sync private DEV project
-        run: npm run setup:personal-dev -- "$FEM_OWNER" < /dev/null
+        run: |
+          set -o pipefail
+          npm run setup:personal-dev -- "$FEM_OWNER" < /dev/null 2>&1 | sed -E 's#(macros(/u/[0-9]+)?/s/)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(macros%2Fs%2F)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(script\.google\.com/d/)[A-Za-z0-9_-]+#\1<已遮蔽>#g'
       - name: Deploy instructor and unit pilot
         if: inputs.target == 'pilot-and-dev'
-        run: npm run deploy:pilot -- "$FEM_OWNER"
+        # 公開儲存庫的執行日誌任何人都能看：遮蔽部署網址與專案 ID。
+        run: |
+          set -o pipefail
+          npm run deploy:pilot -- "$FEM_OWNER" 2>&1 | sed -E 's#(macros(/u/[0-9]+)?/s/)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(macros%2Fs%2F)[A-Za-z0-9_-]+#\1<已遮蔽>#g; s#(script\.google\.com/d/)[A-Za-z0-9_-]+#\1<已遮蔽>#g'
       - name: Remove credentials
         if: always()
         run: rm -rf ~/.clasprc.json .personal-dev

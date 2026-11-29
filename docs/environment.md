@@ -130,7 +130,9 @@ Chrome 同時登入機關帳號與個人 Gmail 時，直接開 `script.google.co
 
 **一次性設定**（儲存庫擁有者）：
 
-1. 儲存庫 **Settings → Pages → Build and deployment → Source** 選 **GitHub Actions**。私有儲存庫需要 GitHub Pro 或組織的付費方案才能使用 Pages；若沒有這個選項，請告知開發者改用其他靜態網站空間。
+1. 儲存庫 **Settings → Pages → Build and deployment → Source** 選 **GitHub Actions**。免費帳號只有公開儲存庫能使用 Pages；私有儲存庫需要 GitHub Pro 或組織的付費方案。
+
+   改為公開前的確認事項：儲存庫只有程式、文件與模擬資料，估價、採購與配發等實際資料只在正式版的 Google 試算表與雲端硬碟，登入後依角色控管。提交紀錄的作者信箱會公開。部署工作流程已遮蔽執行日誌中的部署網址與專案 ID；改為公開前的舊執行紀錄仍含正式版網址，可在 **Actions** 刪除那些執行紀錄。
 2. **Settings → Secrets and variables → Actions → Variables** 新增 `FEM_PAGES`，值為 `true`。未設定時 `Publish web entry` 工作流程會略過。
 3. 合併到 `main` 後（或在 **Actions → Publish web entry → Run workflow** 手動執行），網頁會發布到 `https://<帳號>.github.io/<儲存庫>/`。
 4. 以 `https://<帳號>.github.io/<儲存庫>/#api=https://script.google.com/macros/s/<部署ID>/exec` 開啟（也可只貼部署 ID），網址列會整理成 `…/#api=<部署ID>`。把這個網址加入書籤，或在手機用「分享 → 加入主畫面」（iPhone Safari）、「⋮ → 加到主畫面」（Android Chrome）建立捷徑；也可把同一個連結傳給名單上的成員。
