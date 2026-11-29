@@ -493,6 +493,38 @@ test('器材以品牌＋型號為主，副廠可只填名稱，規格選填', ()
   assert.equal(restored.find(entry => entry.id === branded.id).spec, '10.5 mm × 50 m');
 });
 
+test('消防單位可設上級單位（大隊轄下分隊）並由管理員拖拉排序', () => {
+  const { act } = fresh();
+  const unit = (name, parentId = '') => act('saveCatalog', { table: 'Units', name, active: true, parentId });
+  const brigade = unit('模擬第一大隊');
+  const squad = unit('模擬一大隊甲分隊', brigade.id);
+  assert.equal(squad.parentId, brigade.id);
+  // 既有單位改隸屬大隊；編輯時未帶上級單位則保留。
+  assert.equal(act('saveCatalog', { table: 'Units', id: unitId, name: '模擬東區分隊', active: true, parentId: brigade.id }).parentId, brigade.id);
+  assert.equal(act('saveCatalog', { table: 'Units', id: unitId, name: '模擬東區分隊', active: true }).parentId, brigade.id);
+  // 不可隸屬自己、自己的下轄單位或不存在的單位。
+  assert.throws(() => act('saveCatalog', { table: 'Units', id: brigade.id, name: '模擬第一大隊', active: true, parentId: brigade.id }), /自己或自己的下轄單位/);
+  assert.throws(() => act('saveCatalog', { table: 'Units', id: brigade.id, name: '模擬第一大隊', active: true, parentId: squad.id }), /自己或自己的下轄單位/);
+  assert.throws(() => unit('模擬孤兒分隊', 'missing'), /查無上級單位/);
+  // 有下轄單位的大隊不可刪除；可清空上級單位。
+  assert.throws(() => act('deleteCatalog', { table: 'Units', id: brigade.id }), /下轄單位/);
+  assert.equal(act('saveCatalog', { table: 'Units', id: squad.id, name: '模擬一大隊甲分隊', active: true, parentId: '' }).parentId, '');
+  // 排序：只有管理員，須包含全部單位。
+  const ids = act('dashboard').units.map(entry => entry.id);
+  const reversed = [...ids].reverse();
+  assert.throws(() => act('saveUnitOrder', { ids: reversed }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('saveUnitOrder', { ids: reversed.slice(1) }), /全部單位/);
+  assert.throws(() => act('saveUnitOrder', { ids: [...reversed.slice(1), reversed[1]] }), /不可重複/);
+  act('saveUnitOrder', { ids: reversed });
+  assert.equal(JSON.stringify(act('dashboard').units.map(entry => entry.id)), JSON.stringify(reversed));
+  // 備份還原保留順序與隸屬。
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  const restored = target.act('dashboard').units;
+  assert.equal(JSON.stringify(restored.map(entry => entry.id)), JSON.stringify(reversed));
+  assert.equal(restored.find(entry => entry.id === unitId).parentId, brigade.id);
+});
+
 test('草稿採購案可刪除，已確認案刪除配發後可退回草稿', () => {
   const { act } = fresh();
   const draft = act('savePlan', { year, name: '模擬待刪採購', budget: 20000 }, role.PROCUREMENT);

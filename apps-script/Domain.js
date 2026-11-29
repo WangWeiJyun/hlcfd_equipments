@@ -1,6 +1,6 @@
 const FEM = (() => {
   const schema = {
-    Units: ['id', 'name', 'active', 'staffQuota', 'staffActual'],
+    Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId'],
     Users: ['email', 'role', 'unitId', 'active'],
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName'],
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
@@ -19,7 +19,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId'], Groups: ['tag', 'note', 'baseName', 'refillName'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId'], Demands: ['kitId', 'choices', 'scope', 'owned'], Kits: ['note'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note'], KitOptions: ['note'], PlanKits: ['unitId', 'owned'],
     PlanItems: ['scope', 'spare'], Allocations: ['kind'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -161,6 +161,27 @@ const FEM = (() => {
   const scopeLabel = (group, scope) => !group?.baseName ? '' : scope === 'REFILL' ? '只買耗材：' + group.refillName : scope === 'BASE' ? '只買主件：' + group.baseName :
     '全套：' + group.baseName + '＋' + group.refillName;
 
+  // 單位隸屬：上級單位須存在，不可隸屬自己或自己的下轄單位（避免循環）。
+  function unitParent(data, id, parentId) {
+    if (!parentId) return '';
+    const parent = row(data.Units, parentId, '上級單位');
+    for (let cursor = parent, steps = 0; cursor; cursor = data.Units.find(unit => unit.id === cursor.parentId), steps++) {
+      ensure(cursor.id !== id && steps <= data.Units.length, '上級單位不可是自己或自己的下轄單位。');
+    }
+    return parent.id;
+  }
+
+  // 消防單位排序：依送出的順序重排全部單位，畫面依此順序與隸屬關係顯示。
+  function saveUnitOrder(data, context, input) {
+    ensure(context.user.role === 'ADMIN', '此角色無權維護消防單位。');
+    const ids = input.ids;
+    ensure(Array.isArray(ids) && ids.length === data.Units.length && new Set(ids).size === ids.length &&
+      ids.every(id => data.Units.some(unit => unit.id === id)), '單位順序須包含全部單位且不可重複。');
+    data.Units = ids.map(id => data.Units.find(unit => unit.id === id));
+    audit(data, context, 'SORT_UNITS', String(ids.length));
+    return { count: ids.length };
+  }
+
   const headcount = value => value === '' || value === null || value === undefined ? '' : integer(value, '人數', 0, 100000);
 
   function saveCatalog(data, context, input) {
@@ -188,6 +209,7 @@ const FEM = (() => {
     if (table === 'Units') {
       entry.staffQuota = headcount(input.staffQuota ?? old?.staffQuota);
       entry.staffActual = headcount(input.staffActual ?? old?.staffActual);
+      entry.parentId = unitParent(data, entry.id, input.parentId ?? old?.parentId ?? '');
     }
     if (table === 'Equipment') {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: optionalText(input.brand, '品牌', 120), model: optionalText(input.model, '型號', 120),
@@ -247,7 +269,7 @@ const FEM = (() => {
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const entry = row(data[table], input.id, fields[table]);
     const references = {
-      Units: [['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId']],
+      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId']],
       Groups: [['器材型號', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['組合選項', data.KitOptionItems, 'groupId'],
         ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId']],
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
@@ -792,6 +814,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    authorize, saveCatalog, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    authorize, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

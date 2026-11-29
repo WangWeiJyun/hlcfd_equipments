@@ -392,6 +392,35 @@ try {
   await page.locator('#unit-form').getByRole('button', { name: '儲存單位' }).click();
   await status('消防單位已儲存。');
   await unitsTable.getByRole('row').filter({ hasText: '模擬東區分隊' }).getByRole('cell', { name: '25', exact: true }).waitFor();
+  // 隸屬關係：新增大隊並讓西區分隊隸屬；表格縮排顯示。
+  const unitForm = page.locator('#unit-form');
+  await unitForm.getByLabel('單位名稱').fill('模擬第一大隊');
+  await unitForm.getByRole('button', { name: '儲存單位' }).click();
+  await status('消防單位已儲存。');
+  await unitsTable.getByRole('row').filter({ hasText: '模擬西區分隊' }).getByRole('button', { name: '編輯' }).click();
+  const brigadeId = await page.locator('#unit-table tr[data-unit]', { hasText: '模擬第一大隊' }).getAttribute('data-unit');
+  await unitForm.getByLabel('上級單位').selectOption(brigadeId);
+  await unitForm.getByRole('button', { name: '儲存單位' }).click();
+  await status('消防單位已儲存。');
+  const unitOrder = () => page.locator('#unit-table tr[data-unit]').evaluateAll(rows => rows.map(row => row.dataset.depth + ':' + row.querySelector('.unit-name b').textContent));
+  assert.deepEqual(await unitOrder(), ['0:模擬東區分隊', '0:模擬第一大隊', '1:模擬西區分隊']);
+  // 大隊不可選自己或下轄分隊為上級。
+  await unitsTable.getByRole('row').filter({ hasText: '模擬第一大隊' }).getByRole('button', { name: '編輯' }).click();
+  assert.deepEqual(await unitForm.getByLabel('上級單位').locator('option').allTextContents(), ['（無，最上層）', '模擬東區分隊']);
+  await page.getByRole('button', { name: '新增單位' }).click();
+  // 拖曳大隊到最上方，下轄分隊一起移動並自動儲存。
+  const brigadeHandle = page.locator('#unit-table tr[data-unit]', { hasText: '模擬第一大隊' }).locator('[data-unit-drag]');
+  await brigadeHandle.hover();
+  await page.mouse.down();
+  const topRow = await page.locator('#unit-table tr[data-unit]').first().boundingBox();
+  await page.mouse.move(topRow.x + 40, topRow.y + 4, { steps: 8 });
+  await page.mouse.up();
+  await status('單位順序已儲存。');
+  assert.deepEqual(await unitOrder(), ['0:模擬第一大隊', '1:模擬西區分隊', '0:模擬東區分隊']);
+  // 其他頁面的單位選單依樹狀順序並縮排。
+  await nav('需求填報');
+  assert.deepEqual((await page.locator('#demand-form [name="unitId"] option').allTextContents()).slice(1), ['模擬第一大隊', '└ 模擬西區分隊', '模擬東區分隊']);
+  await nav('帳號與備份');
   const accounts = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '所屬單位' }) });
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'admin@example.invalid' }).getByRole('button', { name: '刪除' }).count(), 0);
   await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).getByRole('button', { name: '刪除' }).click();

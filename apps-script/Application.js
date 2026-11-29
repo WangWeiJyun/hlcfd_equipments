@@ -4,6 +4,7 @@ function createFEMApp_() {
   const actions = {
     dashboard: readRoles,
     saveCatalog: FEM.catalogers,
+    saveUnitOrder: admin,
     deleteCatalog: FEM.catalogers,
     moveEquipment: FEM.catalogers,
     saveKit: FEM.catalogers,
@@ -32,7 +33,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveCatalog: FEM.saveCatalog, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
@@ -175,7 +176,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec'];
+      'baseName', 'refillName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId'];
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
       FEM.ensure(Array.isArray(data[table]), '備份缺少資料表 ' + table + '。');
@@ -244,6 +245,14 @@ function createFEMApp_() {
     for (const user of data.Users) {
       FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
         (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
+    }
+    // 單位隸屬：上級單位須存在且不可形成循環。
+    for (const unit of data.Units) {
+      const seen = new Set([unit.id]);
+      for (let parent = unit.parentId; parent; parent = maps.Units.get(parent)?.parentId) {
+        FEM.ensure(maps.Units.has(parent) && !seen.has(parent), '備份單位的上級單位有誤。');
+        seen.add(parent);
+      }
     }
     for (const item of data.Equipment) FEM.ensure(FEM.groupsOf(item).every(id => maps.Groups.has(id)) && FEM.categories.includes(item.category) && FEM.equipmentKey(item), '備份器材的功能群組、種類或品牌型號有誤。');
     for (const group of data.Groups) if (group.tag !== '') FEM.label(group.tag, '標籤', 60);
