@@ -515,6 +515,14 @@ b.short { color: var(--danger); }
 .stock-board td[data-state="ok"] { background: var(--ok-bg); color: var(--ok); }
 .stock-board td[data-state="unknown"] { background: #f6f3ea; color: var(--warn); font-size: .78rem; }
 .stock-board td[data-state="none"] { color: #b6c0be; }
+/* 採購案加入系統：即時預算。 */
+.plan-kit-add { display: grid; gap: .6rem; margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.plan-kit-add h3 { margin: 0; }
+.budget-box { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .5rem; margin: .6rem 0 .3rem; }
+.budget-box > div { padding: .5rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: #f7faf9; }
+.budget-box span { display: block; color: var(--muted); font-size: .78rem; }
+.budget-box b { font-size: 1.02rem; font-variant-numeric: tabular-nums; }
+.budget-box.over > div:last-child { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
 /* 調查：回覆進度與回報表。 */
 .survey-progress summary { cursor: pointer; color: var(--accent); font-weight: 600; white-space: nowrap; }
 .survey-progress ul { margin: .3rem 0 0; padding-left: 1rem; font-size: .82rem; }

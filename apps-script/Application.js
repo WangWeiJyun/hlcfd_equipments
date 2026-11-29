@@ -29,6 +29,7 @@ function createFEMApp_() {
     savePlan: FEM.staff,
     deletePlan: FEM.staff,
     savePlanKit: FEM.staff,
+    savePlanKits: FEM.staff,
     importPlanKits: FEM.staff,
     selectItem: FEM.staff,
     confirmPlan: FEM.staff,
@@ -45,7 +46,7 @@ function createFEMApp_() {
   };
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
-    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
   const backupVersion = 1;
 

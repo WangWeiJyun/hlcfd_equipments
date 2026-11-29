@@ -706,14 +706,30 @@ const FEM = (() => {
     return plan;
   }
 
+  // 採購案的系統一律對應單位（分隊），才能依單位人數、已有數量與跨系統共用計算需要量。
   function placePlanKit(data, context, plan, kit, level, input, unitId, quantity, ownedInput) {
-    if (unitId) row(data.Units, unitId, '單位');
-    ensure(unitId || !data.KitParts.some(part => part.kitId === kit.id && part.basis), '「' + kit.name + '」有依人數配發的內容，請指定單位。');
+    ensure(unitId, '請指定單位：採購案的系統須對應到分隊。');
+    ensure(row(data.Units, unitId, '單位').active, '單位須為啟用狀態。');
     const choices = resolveChoices(data, kit.id, level, input);
     const owned = resolveOwned(data, kit.id, level, ownedInput, unitId, quantity);
     const same = data.PlanKits.find(line => line.planId === plan.id && line.kitId === kit.id && line.level === level && line.choices === choices &&
       (line.unitId || '') === unitId && (line.owned || '') === owned);
     return update(data.PlanKits, { id: same ? same.id : context.id(), planId: plan.id, kitId: kit.id, level, choices, quantity, unitId, owned });
+  }
+
+  // 一次為多個單位加入同一系統：每個單位各一列，等級、套數、組合選項與已有數量可各不相同；整批驗證後才套用。
+  function savePlanKits(data, context, input) {
+    const plan = draft(data, input);
+    const kit = row(data.Kits, input.kitId, '系統');
+    ensure(kit.active, '系統必須為啟用狀態。');
+    ensure(Array.isArray(input.lines) && input.lines.length >= 1 && input.lines.length <= 500, '請選擇 1 至 500 個單位。');
+    ensure(new Set(input.lines.map(line => line?.unitId)).size === input.lines.length, '同一單位不可重複。');
+    for (const line of input.lines) {
+      placePlanKit(data, context, plan, kit, integer(line.level, '等級', 1, 3), line.choices, line.unitId, integer(line.quantity, '套數', 1, 100000), line.owned);
+    }
+    touchPlan(plan, context);
+    audit(data, context, 'SAVE_PLAN_KITS', plan.id + '/' + input.lines.length);
+    return { ...plan, added: input.lines.length };
   }
 
   // 依當年度需求一次帶入：每個填報此系統的單位各一列、一套，保留各單位的等級與組合選項。
@@ -1181,5 +1197,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
 })();

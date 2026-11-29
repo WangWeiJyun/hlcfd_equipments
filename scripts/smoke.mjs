@@ -618,15 +618,26 @@ try {
   assert.equal(await shortage.getByRole('row').filter({ hasText: '模擬甲牌 R-100' }).count(), 0);
   assert.equal(await shortage.getByRole('row').filter({ hasText: '繩索救援鉤環' }).count(), 0);
   await page.locator('section.panel', { has: page.getByRole('heading', { name: '缺額清冊' }) }).locator('[name="stockCategory"]').selectOption('');
-  // 依單位補足系統：自動帶入建議等級，依最新數量扣除已有（東區已有提拉組合 1 組）。
-  const fill = page.locator('#unit-fill-form');
-  await fill.locator('[name="unitId"]').selectOption('unit-east');
-  await page.locator('#unit-fill-form [name="kitId"]').selectOption({ label: '模擬繩索救援系統' });
-  assert.equal(await page.locator('#unit-fill-form [name="level"]').inputValue(), '3');
-  const liftFill = page.locator('#unit-fill-form').getByRole('row').filter({ hasText: '提拉組合' });
-  assert.deepEqual((await liftFill.locator('td').evaluateAll(cells => cells.map(cell => [...cell.childNodes].filter(node => !node.classList?.contains('cell-label')).map(node => node.textContent).join('')))).slice(1, 4), ['2 組', '1', '1']);
-  await page.locator('#unit-fill-form').getByRole('button', { name: '加入採購案' }).click();
-  await status('已依「模擬東區分隊」最新數量加入「模擬繩索救援系統」。');
+  // 加入系統一律對應單位（可複選）：自動帶入各單位建議等級，依最新數量扣除已有（東區已有提拉組合 1 組），即時顯示預算。
+  const kitAdd = page.locator('#plan-kit-form');
+  assert.equal(await page.getByText('不指定單位').count(), 0);
+  await kitAdd.locator('[name="kitId"]').selectOption({ label: '模擬繩索救援系統' });
+  await kitAdd.getByRole('button', { name: '全選', exact: true }).click();
+  assert.equal(await kitAdd.locator('[name="unitIds"]:checked').count(), 3);
+  await kitAdd.locator('#plan-kit-preview').getByText('未設建議等級，請指定等級').waitFor();
+  await kitAdd.getByRole('button', { name: '全不選', exact: true }).click();
+  await kitAdd.getByLabel('模擬東區分隊').check();
+  const eastLine = kitAdd.locator('#plan-kit-preview').getByRole('row').filter({ hasText: '模擬東區分隊' });
+  await eastLine.getByText('第三級').waitFor();
+  assert.match(await eastLine.innerText(), /繩索救援繩 200 條[\s\S]*繩索救援滑輪 2 個/);
+  assert.match(await kitAdd.locator('.budget-box').innerText(), /本次加入估算\s*NT\$ [\d,]+～[\d,]+[\s\S]*採購案預算\s*NT\$ 100,000/);
+  // 改套數即時更新需補數量。
+  await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('2');
+  await page.waitForFunction(() => /繩索救援繩 400 條/.test(document.querySelector('#plan-kit-preview').textContent));
+  await kitAdd.getByLabel('套數（空白＝依各單位建議）').fill('');
+  await page.waitForFunction(() => /繩索救援繩 200 條/.test(document.querySelector('#plan-kit-preview').textContent));
+  await kitAdd.getByRole('button', { name: '加入採購案' }).click();
+  await status('已為 1 個單位加入「模擬繩索救援系統」。');
   await page.getByRole('row').filter({ hasText: '模擬東區分隊' }).filter({ hasText: '第三級' }).waitFor();
   await page.getByRole('row').filter({ hasText: '第三級（提拉組合：選項二）' }).getByRole('button', { name: '依需求全部帶入' }).click();
   await status('已依需求帶入各單位的系統。');
