@@ -512,7 +512,24 @@ try {
   await item.locator('[name="equipmentId"]').selectOption('group-rope|equipment-rope-b');
   await item.getByLabel('採購數量').fill('4');
   await item.getByRole('button', { name: '儲存選品' }).click();
-  await status('選品超過採購預算。');
+  // 選品可超過預算：預算餘額顯示負數，不阻擋。
+  await status('選品已儲存。');
+  await page.locator('.metric.over-budget', { hasText: '-NT$ 800' }).waitFor();
+  // 選品明細直接修改數量與採購單價；單價留 0 時可一鍵帶入最新價格。
+  const ropeQty = page.getByLabel('模擬乙牌 R-200（救援繩）數量');
+  await ropeQty.fill('3');
+  await ropeQty.press('Enter');
+  await status('數量已更新。');
+  assert.equal(await page.locator('.metric.over-budget').count(), 0);
+  const ropePrice = page.getByLabel('模擬乙牌 R-200（救援繩）採購單價');
+  await ropePrice.fill('0');
+  await ropePrice.press('Enter');
+  await status('採購單價已更新。');
+  await page.getByText('最新價格 NT$ 10,200').waitFor();
+  await page.getByRole('button', { name: '帶入最新價格', exact: true }).click();
+  await status('已帶入最新價格 NT$ 10,200。');
+  assert.equal(await page.getByLabel('模擬乙牌 R-200（救援繩）採購單價').inputValue(), '10200');
+  await item.locator('[name="equipmentId"]').selectOption('group-rope|equipment-rope-b');
   await item.getByLabel('採購數量').fill('3');
   // 多買 1 條當備品（含在採購數量內）。
   await item.getByLabel('其中備品（多買的部分）').fill('1');
@@ -584,13 +601,17 @@ try {
   const quote = page.locator('#quote-form');
   const filename = '模擬瀏覽器估價單.pdf';
   await quote.locator('input[type="file"]').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: demoPdf() });
-  await quote.getByLabel('模擬甲牌 R-100（救援繩）').check();
-  await quote.getByLabel('模擬乙牌 R-200（救援繩）').check();
+  await quote.getByRole('checkbox', { name: /^模擬甲牌 R-100（救援繩）/ }).check();
+  await quote.getByRole('checkbox', { name: /^模擬乙牌 R-200（救援繩）/ }).check();
+  // 估價單價即為最新價格，同步到器材主清冊。
+  await quote.getByLabel('模擬甲牌 R-100（救援繩）估價單價').fill('9600');
   await quote.getByRole('button', { name: '上傳並關聯' }).click();
   await status('估價單已上傳並關聯器材。');
   const row = page.getByRole('row').filter({ hasText: filename });
+  await row.getByText('模擬甲牌 R-100（救援繩）（NT$ 9,600）').waitFor();
+  await quote.getByRole('checkbox', { name: /^模擬甲牌 R-100（救援繩）\s*目前價格 NT\$ 9,600/ }).waitFor();
   await row.getByRole('button', { name: '編輯關聯' }).click();
-  await quote.getByLabel('模擬乙牌 R-200（救援繩）').uncheck();
+  await quote.getByRole('checkbox', { name: /^模擬乙牌 R-200（救援繩）/ }).uncheck();
   await quote.getByRole('button', { name: '儲存關聯' }).click();
   await status('估價單關聯已儲存。');
   const pdf = page.waitForEvent('download');

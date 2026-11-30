@@ -11,7 +11,8 @@ const FEM = (() => {
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId', 'sets', 'addons'],
     Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy', 'kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'],
     Quotes: ['id', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy', 'deletedAt'],
-    QuoteEquipment: ['quoteId', 'equipmentId'],
+    // price：估價單上的單價（選填），填寫後即為該器材的最新價格。
+    QuoteEquipment: ['quoteId', 'equipmentId', 'price'],
     Plans: ['id', 'year', 'name', 'budget', 'status', 'version', 'updatedAt'],
     PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare'],
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
@@ -26,7 +27,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey', 'size', 'color'] };
+    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -289,6 +290,10 @@ const FEM = (() => {
       placeEquipment(data, entry, ids);
     }
     update(data[table], entry);
+    if (table === 'Equipment' && old) {
+      const changed = scopes.filter(scope => latestPrice(entry, scope) !== latestPrice(old, scope));
+      if (changed.length) syncDraftPrices(data, context, entry, changed);
+    }
     audit(data, context, 'SAVE_' + table.toUpperCase(), entry.id);
     return entry;
   }
@@ -721,6 +726,42 @@ const FEM = (() => {
     return [...totals.values()];
   }
 
+  // 同一品項全系統只有一個價格：器材主清冊、採購選品或估價單任一處更新單價，就是該器材的最新價格，
+  // 並同步所有草稿採購案中該器材的採購單價；已確認的採購案保留確認時的單價。
+  const priceField = scope => scope === 'REFILL' ? 'refillPrice' : scope === 'BASE' ? 'basePrice' : 'price';
+  const latestPrice = (equipment, scope) => Number.isSafeInteger(equipment?.[priceField(scope)]) ? equipment[priceField(scope)] : 0;
+  function syncDraftPrices(data, context, equipment, scopes) {
+    const drafts = new Map(data.Plans.filter(plan => plan.status === 'DRAFT').map(plan => [plan.id, plan]));
+    const touched = new Set();
+    for (const item of data.PlanItems) {
+      const scope = item.scope || '';
+      const price = latestPrice(equipment, scope);
+      if (item.equipmentId !== equipment.id || !drafts.has(item.planId) || !scopes.includes(scope) || !price || item.unitPrice === price) continue;
+      item.unitPrice = price;
+      touched.add(item.planId);
+    }
+    touched.forEach(id => touchPlan(drafts.get(id), context));
+  }
+  function setLatestPrice(data, context, equipment, scope, price) {
+    if (!price) return;
+    // 種類不改寫：顯示與匯出依單價判定（1 萬元以上為財產），單價回到 1 萬元以下時沿用原本選的物品種類。
+    equipment[priceField(scope)] = price;
+    syncDraftPrices(data, context, equipment, [scope]);
+  }
+
+  // 一次把草稿採購案的全部選品改為器材的最新價格（沒有參考單價的器材保留原單價）。
+  function refreshPlanPrices(data, context, input) {
+    const plan = draft(data, input);
+    let changed = 0;
+    for (const item of data.PlanItems.filter(entry => entry.planId === plan.id)) {
+      const price = latestPrice(data.Equipment.find(entry => entry.id === item.equipmentId), item.scope || '');
+      if (price && price !== item.unitPrice) { item.unitPrice = price; changed++; }
+    }
+    touchPlan(plan, context);
+    audit(data, context, 'REFRESH_PLAN_PRICES', plan.id);
+    return { ...plan, changed };
+  }
+
   function planTotal(data, planId) {
     return data.PlanItems.filter(item => item.planId === planId).reduce((total, item) => total + item.quantity * item.unitPrice, 0);
   }
@@ -742,7 +783,6 @@ const FEM = (() => {
     const budget = integer(input.budget, '預算金額', 0, maxAmount);
     const period = year(input.year);
     ensure(!existing || period === existing.year, '既有採購案的年度固定。');
-    ensure(!existing || planTotal(data, existing.id) <= budget, '預算不得低於目前選品總額。');
     const plan = existing || { id: context.id(), year: period, status: 'DRAFT', version: 0 };
     Object.assign(plan, { name: label(input.name, '採購案名稱'), budget });
     touchPlan(plan, context);
@@ -763,16 +803,17 @@ const FEM = (() => {
     // 同一功能群組、同一購買內容限選一款；有耗材的群組可另選只買耗材或只買主件。
     const scope = scopeOf(group, input.scope);
     const existing = data.PlanItems.find(item => item.planId === plan.id && item.groupId === group.id && (item.scope || '') === scope);
-    const otherTotal = planTotal(data, plan.id) - (existing ? existing.quantity * existing.unitPrice : 0);
     if (quantity) {
       ensure(group.active && equipment.active, '功能群組及器材必須為啟用狀態。');
       const unitPrice = integer(input.unitPrice, '採購單價', 0, maxAmount);
       // 備品是多買的數量，含在採購數量內；系統需要量只計非備品。
       const spare = integer(input.spare ?? 0, '其中備品數量', 0, quantity);
-      ensure(otherTotal + quantity * unitPrice <= plan.budget, '選品超過採購預算。');
+      // 選品可超過預算（預算餘額顯示負數），確認採購時才須在預算內。
       update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id,
         equipmentId: equipment.id, quantity, unitPrice, measure: scopeMeasure(group, scope), scope, spare,
         itemLabel: equipmentText(equipment) + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
+      // 採購單價即為該器材的最新價格，同步器材主清冊與其他草稿採購案。
+      setLatestPrice(data, context, equipment, scope, unitPrice);
     } else {
       ensure(existing && existing.equipmentId === equipment.id, '請選擇目前已選品的器材刪除。');
       data.PlanItems = data.PlanItems.filter(item => item.id !== existing.id);
@@ -924,7 +965,8 @@ const FEM = (() => {
       const measure = scopeMeasure(group, scope);
       ensure(picked >= need, '系統需要「' + scopeName(group, scope) + '」' + need + ' ' + measure + '，目前選品 ' + picked + ' ' + measure + (item?.spare ? '（已扣除備品）' : '') + '，請補足後再確認。');
     }
-    ensure(planTotal(data, plan.id) <= plan.budget, '選品超過採購預算。');
+    const over = planTotal(data, plan.id) - plan.budget;
+    ensure(over <= 0, '選品總額超過預算 ' + over.toLocaleString('en-US') + ' 元，請調整選品或預算後再確認。');
     plan.status = 'CONFIRMED';
     touchPlan(plan, context);
     audit(data, context, 'CONFIRM_PLAN', plan.id);
@@ -1310,11 +1352,22 @@ const FEM = (() => {
     return { quantity: total };
   }
 
-  function quoteLinks(data, quoteId, equipmentIds) {
+  // 估價單關聯器材，可填各器材的估價單價；新填或改過的單價即為該器材的最新價格（重存相同單價不會覆蓋之後在別處更新的價格）。
+  function quoteLinks(data, quoteId, equipmentIds, prices = {}, context = null) {
     ensure(Array.isArray(equipmentIds) && equipmentIds.length > 0 && equipmentIds.length <= 100, '每張估價單須關聯 1 至 100 項器材。');
+    ensure(prices && typeof prices === 'object' && !Array.isArray(prices), '估價單價格式有誤。');
     const ids = [...new Set(equipmentIds)];
-    const links = ids.map(id => ({ quoteId, equipmentId: row(data.Equipment, id, '器材').id }));
+    const previous = new Map(data.QuoteEquipment.filter(link => link.quoteId === quoteId).map(link => [link.equipmentId, link.price]));
+    const links = ids.map(id => {
+      const equipment = row(data.Equipment, id, '器材');
+      const given = prices[id];
+      const price = given === undefined || given === '' || given === null || given === 0 ? '' : integer(given, '估價單價', 1, maxAmount);
+      return { quoteId, equipmentId: equipment.id, price };
+    });
     data.QuoteEquipment = data.QuoteEquipment.filter(link => link.quoteId !== quoteId).concat(links);
+    for (const link of links) {
+      if (link.price !== '' && previous.get(link.equipmentId) !== link.price) setLatestPrice(data, context, row(data.Equipment, link.equipmentId, '器材'), '', link.price);
+    }
   }
 
   function quoteName(value) {
@@ -1385,5 +1438,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, latestPrice, seed };
 })();
