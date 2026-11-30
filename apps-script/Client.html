@@ -2322,18 +2322,56 @@
 
   const refillDemand = plan => state.data.demandSummary.filter(entry => entry.year === plan.year && entry.scope === 'REFILL' && entry.quantity > 0);
   // 領取清冊：依採購案列出每個單位應領取的器材、規格明細（長度、尺寸、顏色）、已配發數量與簽收欄，每個單位一頁，可列印或下載。
+  // 自訂配發分配：不是依系統建議量採購的器材，由承辦人指定各單位應領數量；領取清冊依此列出，確認後可一次依分配登錄配發。
+  const distributionOf = item => { try { const value = JSON.parse(item?.distribution || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } };
+  function distributionPanel(plan, items) {
+    if (!isStaff() || !items.length) return '';
+    const item = items.find(entry => entry.id === state.distributionItem) || null;
+    const chooser = select('distributionItem', '器材', items.map(entry => [entry.id, entry.itemLabel + '（' + amt(entry.quantity - (entry.spare || 0)) + ' ' + entry.measure +
+      (Object.keys(distributionOf(entry)).length ? '，已自訂分配' : '') + '）']), item?.id || '', '選擇要分配的器材');
+    if (!item) return panel('自訂配發分配', '<div id="distribution-box">' + chooser + help('不是依系統建議量採購的器材（例如另外加購的傷患保護毯），可在這裡指定配發給哪些單位、各多少；領取清冊會依此列出應領數量。') + '</div>');
+    const shares = distributionOf(item);
+    const regular = item.quantity - (item.spare || 0);
+    const issuedTo = unitId => state.data.history.filter(entry => entry.planItemId === item.id && entry.unitId === unitId && !(entry.kind || '')).reduce((sum, entry) => sum + entry.quantity, 0);
+    const confirmed = plan.status === 'CONFIRMED';
+    const cards = brigades(directoryUnits()).map((section, index) => {
+      const members = section.members.filter(({ unit }) => unit.active || shares[unit.id]);
+      if (!members.length) return '';
+      return '<fieldset class="brigade-card" style="--brigade:' + section.color + '"><legend><b>' + text(section.name) + '</b> <small data-dist-sum="' + index + '"></small></legend><div class="brigade-units">' +
+        members.map(({ unit, depth }) => '<label class="dist-unit' + (section.head && !depth ? ' unit-head' : '') + '"' + (depth > 1 ? ' style="padding-left:' + (depth - 1) + 'rem"' : '') + '>' +
+          '<span class="unit-check-name">' + text(unit.name) + (confirmed && issuedTo(unit.id) ? '<small>已發 ' + amt(issuedTo(unit.id)) + '</small>' : '') + '</span>' +
+          '<input type="number" class="inline-num" min="0" max="100000" step="1" name="dist-' + text(unit.id) + '" data-dist-unit="' + text(unit.id) + '" data-dist-brigade="' + index + '" value="' + text(shares[unit.id] || '') + '" placeholder="0" aria-label="' + text(unit.name) + '分配數量"></label>').join('') +
+        '</div></fieldset>';
+    }).join('');
+    const allocated = Object.keys(shares).length && confirmed;
+    return panel('自訂配發分配', '<div id="distribution-box">' + chooser +
+      form('distribution-form', '<input type="hidden" name="planItemId" value="' + text(item.id) + '"><p class="dist-total" data-regular="' + regular + '">已分配 <b id="dist-total">0</b>／可配發 ' + amt(regular) + ' ' + text(item.measure) +
+        (item.spare ? '（備品 ' + amt(item.spare) + ' 另行配發）' : '') + ' <span id="dist-left"></span></p>' +
+        '<div class="brigade-grid">' + cards + '</div>' +
+        help('填各單位的應領數量，空白或 0 代表不配發。儲存後領取清冊以此為這項器材的應領數量（取代系統計算的需要量）。') +
+        '<div class="buttons">' + btn('儲存分配', 'primary') + '<button type="button" class="btn" data-dist-clear>全部清空</button></div>') +
+      (allocated ? form('distribution-issue', group(input('date', '配發日期', today, 'date', 'required')) +
+        help('依已儲存的分配，為每個單位補發「分配數量－已發」，已發足的單位略過。') + '<div>' + btn('依分配登錄配發', 'primary') + '</div>') : '') + '</div>');
+  }
   function receiptUnits(plan) {
     const items = state.data.items.filter(item => item.planId === plan.id);
     const itemIds = new Set(items.map(item => item.id));
     const lines = planLines(plan.id);
     const issued = state.data.history.filter(entry => itemIds.has(entry.planItemId) && entry.unitId);
-    const ids = new Set([...lines.map(line => line.unitId).filter(Boolean), ...issued.map(entry => entry.unitId)]);
+    const shared = items.filter(item => Object.keys(distributionOf(item)).length);
+    const ids = new Set([...lines.map(line => line.unitId).filter(Boolean), ...issued.map(entry => entry.unitId), ...shared.flatMap(item => Object.keys(distributionOf(item)))]);
     const order = unitTree(directoryUnits()).map(({ unit }) => unit.id);
     return [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(unitId => {
       const unitLines = lines.filter(line => line.unitId === unitId);
       const needs = needsOfLines(unitLines);
       const pieces = piecesOfLines(unitLines);
+      // 自訂配發分配取代系統計算的需要量。
+      for (const item of shared) {
+        const key = item.scope ? item.groupId + '|' + item.scope : item.groupId;
+        needs[key] = Number(distributionOf(item)[unitId]) || 0;
+      }
       const sizes = sizesOfLines(unitLines);
+      shared.filter(item => !item.scope).forEach(item => { delete pieces[item.groupId]; delete sizes[item.groupId]; });
       const unitIssued = issued.filter(entry => entry.unitId === unitId);
       const rows = [];
       const keys = new Set([...Object.keys(needs).filter(key => needs[key] > 0),
@@ -2402,11 +2440,15 @@
       '<div class="sign"><span>發放人（簽章）：</span><span>承辦人（簽章）：</span><span>單位主管（簽章）：</span><span>發放日期：　　年　　月　　日</span></div></section>';
     return printShell(plan.name + ' 簽收總表', true, units.length ? body : '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
   }
+  // 應領項數只算有應領數量的器材；已發為已配發達應領數量的項數，例如「應領 7 項・已發 0／7」。
+  const receiptCount = rows => {
+    const needed = rows.filter(row => row.need);
+    return '應領 ' + amt(needed.length) + ' 項・已發 ' + amt(needed.filter(row => row.issued >= row.need).length) + '／' + amt(needed.length);
+  };
   function receiptPreview(plan) {
     const units = receiptUnits(plan);
     if (!units.length) return '<p class="empty">這個採購案目前沒有指定單位的需要量或配發紀錄。</p>';
-    return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + amt(rows.length) + ' 項，' +
-      amt(rows.filter(row => row.issued >= row.need && row.need).length) + ' 項已配發足量</span><span class="panel-tools">' +
+    return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + receiptCount(rows) + '</span><span class="panel-tools">' +
       action('列印本單位明細', 'printUnitReceipt', plan.id + '|' + unitId) + action('下載本單位明細', 'downloadUnitReceipt', plan.id + '|' + unitId) + '</span></summary>' +
       table(['器材', '規格明細', '應領數量', '已配發'], rows.map(row => [text(row.name), text(row.spec || '—'), row.need ? amt(row.need) + ' ' + text(row.measure) : '—',
         amt(row.issued) + (row.issuedSpec ? '<small class="item-spec">' + text(row.issuedSpec) + '</small>' : '')])) + '</details>').join('');
@@ -2459,7 +2501,8 @@
         const spare = item.spare || 0;
         return { regular: item.quantity - spare - totals.regular, spare: spare - totals.spare, store: totals.store - totals.transfer };
       };
-      const rows = items.map(item => [text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice),
+      const rows = items.map(item => [text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice) +
+        (Object.keys(distributionOf(item)).length ? '<small class="item-spec">已自訂分配 ' + amt(Object.keys(distributionOf(item)).length) + ' 個單位</small>' : ''),
         (editable ? '<span class="inline-edit"><input type="number" class="inline-num" min="0" max="100000" step="1" value="' + item.quantity + '" data-item-qty="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '數量">' + text(item.measure) + '</span>'
           : amt(item.quantity) + ' ' + text(item.measure)) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''),
         (editable ? '<span class="inline-edit">NT$<input type="number" class="inline-num price" min="0" max="1000000000" step="1" value="' + item.unitPrice + '" data-item-price="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '採購單價"></span>' + latestNote(item)
@@ -2553,7 +2596,7 @@
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
         (editable && items.length ? help('可直接修改數量與採購單價，離開欄位即儲存；採購單價會同步為該器材的最新價格（器材主清冊與其他草稿採購案）。數量改為 0 即移除。') : '') +
-        '</section>' + setPanel + refillPanel + selector + allocation + sparePanel +
+        '</section>' + setPanel + refillPanel + selector + distributionPanel(plan, items) + allocation + sparePanel +
         (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
           '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。</p>' +
           '<div class="buttons">' + action('列印簽收總表', 'printSignoff', plan.id, 'small primary') + action('下載簽收總表', 'downloadSignoff', plan.id) + '</div></div>' +
@@ -3467,6 +3510,38 @@
       $('#allocate-spec').innerHTML = (specs.sizes.length ? '<label>尺寸<select name="size">' + option('不分尺寸', '', '') + specs.sizes.map(size => option(size, size, '')).join('') + '</select></label>' : '') +
         (specs.colors.length ? '<label>顏色<select name="color">' + option('不分顏色', '', '') + specs.colors.map(color => option(color, color, '')).join('') + '</select></label>' : '');
     });
+    $('#distribution-box [name="distributionItem"]')?.addEventListener('change', event => {
+      state.distributionItem = event.target.value;
+      render();
+      document.getElementById('distribution-box')?.scrollIntoView({ block: 'start' });
+    });
+    const distForm = $('#distribution-form');
+    if (distForm) {
+      const tally = () => {
+        const fields = [...distForm.querySelectorAll('[data-dist-unit]')];
+        const total = fields.reduce((sum, field) => sum + (Number(field.value) || 0), 0);
+        const regular = Number(distForm.querySelector('.dist-total').dataset.regular);
+        $('#dist-total').textContent = amt(total);
+        const left = $('#dist-left');
+        left.textContent = total > regular ? '超出 ' + amt(total - regular) : '尚餘 ' + amt(regular - total);
+        left.className = total > regular ? 'over' : 'muted';
+        distForm.querySelectorAll('[data-dist-sum]').forEach(cell => {
+          const sum = fields.filter(field => field.dataset.distBrigade === cell.dataset.distSum).reduce((value, field) => value + (Number(field.value) || 0), 0);
+          cell.textContent = sum ? '共 ' + amt(sum) : '';
+        });
+      };
+      distForm.addEventListener('input', tally);
+      distForm.querySelector('[data-dist-clear]').addEventListener('click', () => { distForm.querySelectorAll('[data-dist-unit]').forEach(field => { field.value = ''; }); tally(); });
+      tally();
+      bind('distribution-form', f => {
+        const distribution = Object.fromEntries([...distForm.querySelectorAll('[data-dist-unit]')].filter(field => Number(field.value) > 0).map(field => [field.dataset.distUnit, Number(field.value)]));
+        return save('savePlanDistribution', { planItemId: f.get('planItemId'), distribution }, Object.keys(distribution).length ? '配發分配已儲存，領取清冊已依此更新。' : '已清除自訂分配，改依系統需要量。');
+      });
+      bind('distribution-issue', (f, element) => {
+        const payload = { planItemId: distForm.querySelector('[name="planItemId"]').value, date: f.get('date') };
+        return save('allocateDistribution', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '已依分配登錄配發。');
+      });
+    }
     bind('allocate-form', (f, element) => {
       const kind = f.get('kind') || '';
       const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date'),

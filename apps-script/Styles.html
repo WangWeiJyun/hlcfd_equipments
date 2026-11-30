@@ -429,6 +429,13 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .brigade-head { display: flex; align-items: center; gap: .45rem; font-weight: 700; color: var(--brigade); cursor: pointer; }
 .brigade-head small { color: var(--muted); font-weight: 500; font-size: .78rem; }
 .brigade-units { display: grid; gap: .1rem; }
+.dist-unit { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .15rem 0; }
+.dist-unit.unit-head .unit-check-name { font-weight: 700; }
+.dist-unit small { display: block; color: var(--muted); font-size: .75rem; }
+.dist-unit .inline-num { width: 5rem; }
+.dist-total { margin: .3rem 0 .6rem; font-size: 1rem; }
+.dist-total .over { color: #a93226; font-weight: 700; }
+#distribution-issue { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line); }
 .unit-check { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .22rem .3rem; border-radius: 6px; font-size: .9rem; cursor: pointer; }
 .unit-check:hover { background: color-mix(in srgb, var(--brigade) 9%, #fff); }
 .unit-check small { color: var(--muted); font-size: .78rem; white-space: nowrap; }

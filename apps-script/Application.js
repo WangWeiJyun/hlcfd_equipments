@@ -37,6 +37,8 @@ function createFEMApp_() {
     confirmPlan: FEM.staff,
     reopenPlan: FEM.staff,
     allocate: FEM.staff,
+    savePlanDistribution: FEM.staff,
+    allocateDistribution: FEM.staff,
     deleteAllocation: FEM.staff,
     exportPlan: FEM.report,
     uploadQuote: FEM.staff,
@@ -49,7 +51,7 @@ function createFEMApp_() {
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
-    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
+    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateDistribution: FEM.allocateDistribution };
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {
@@ -204,7 +206,7 @@ function createFEMApp_() {
         FEM.ensure(entry && Object.keys(entry).length === columns.length, '備份資料欄位數量有誤。');
         for (const column of columns) {
           const value = entry[column];
-          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons') {
+          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons' || column === 'distribution') {
             if (value !== '') FEM.label(value, column, 50000);
             continue;
           }
@@ -361,6 +363,9 @@ function createFEMApp_() {
       FEM.integer(item.quantity, '採購數量', 1, 100000);
       if (item.spare !== '') FEM.integer(item.spare, '其中備品數量', 0, item.quantity);
       FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && FEM.groupsOf(maps.Equipment.get(item.equipmentId)).includes(item.groupId), '備份選品關聯有誤。');
+      const shares = Object.entries(FEM.distributionOf(item.distribution));
+      FEM.ensure(!item.distribution || (shares.length && shares.every(([unitId, count]) => maps.Units.has(unitId) && Number.isSafeInteger(count) && count > 0) &&
+        shares.reduce((sum, [, count]) => sum + count, 0) <= item.quantity - (item.spare || 0)), '備份配發分配有誤。');
     }
     for (const allocation of data.Allocations) {
       const item = maps.PlanItems.get(allocation.planItemId);

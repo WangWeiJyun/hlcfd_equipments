@@ -14,7 +14,8 @@ const FEM = (() => {
     // price：估價單上的單價（選填），填寫後即為該器材的最新價格。
     QuoteEquipment: ['quoteId', 'equipmentId', 'price'],
     Plans: ['id', 'year', 'name', 'budget', 'status', 'version', 'updatedAt'],
-    PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare'],
+    // distribution：自訂配發分配（JSON，單位識別碼→應領數量），例如不是依系統建議量採購的器材由承辦人指定各單位數量；空白時依系統需要量。
+    PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare', 'distribution'],
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind', 'stockKey', 'size', 'color'],
     // 各單位器材的最新數量：以「單位＋功能群組＋每條長度」為鍵（長度空白時以計量單位計，有長度時以條數計）。
@@ -27,7 +28,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'] };
+    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -809,7 +810,9 @@ const FEM = (() => {
       // 備品是多買的數量，含在採購數量內；系統需要量只計非備品。
       const spare = integer(input.spare ?? 0, '其中備品數量', 0, quantity);
       // 選品可超過預算（預算餘額顯示負數），確認採購時才須在預算內。
-      update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id,
+      const assigned = distributionTotal(existing?.distribution);
+      ensure(assigned <= quantity - spare, '已自訂配發分配 ' + assigned + '，採購數量扣除備品後不可少於分配總數，請先調整配發分配。');
+      update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id, distribution: existing?.distribution || '',
         equipmentId: equipment.id, quantity, unitPrice, measure: scopeMeasure(group, scope), scope, spare,
         itemLabel: equipmentText(equipment) + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
       // 採購單價即為該器材的最新價格，同步器材主清冊與其他草稿採購案。
@@ -996,6 +999,53 @@ const FEM = (() => {
   }
 
   // 每項選品的配發統計：一般配發、備品（發到分隊＋存入局倉庫）、局倉庫存入與調撥出去的數量。
+  // ── 自訂配發分配：承辦人指定各單位應領數量，領取清冊依此列出，並可一次依分配登錄配發 ──
+  function distributionOf(value) {
+    if (!value) return {};
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch { return {}; }
+  }
+  const distributionTotal = value => Object.values(distributionOf(value)).reduce((sum, count) => sum + (Number(count) || 0), 0);
+
+  function savePlanDistribution(data, context, input) {
+    const item = row(data.PlanItems, input.planItemId, '採購選品');
+    const plan = row(data.Plans, item.planId, '採購案');
+    ensure(input.distribution && typeof input.distribution === 'object' && !Array.isArray(input.distribution), '配發分配格式有誤。');
+    const entries = Object.entries(input.distribution).map(([unitId, count]) => [row(data.Units, unitId, '配發單位'), integer(count, '分配數量', 0, 100000)]).filter(([, count]) => count > 0);
+    ensure(entries.length <= 200, '配發分配最多 200 個單位。');
+    entries.forEach(([unit]) => ensure(unit.active, '「' + unit.name + '」已停用，無法分配。'));
+    const total = entries.reduce((sum, [, count]) => sum + count, 0);
+    const regular = item.quantity - (item.spare || 0);
+    ensure(total <= regular, '分配總數 ' + total + ' 超過可配發數量 ' + regular + '（備品另行配發）。');
+    item.distribution = entries.length ? JSON.stringify(Object.fromEntries(entries.map(([unit, count]) => [unit.id, count]))) : '';
+    if (plan.status === 'DRAFT') touchPlan(plan, context);
+    audit(data, context, 'SAVE_DISTRIBUTION', item.id);
+    return { planItemId: item.id, total };
+  }
+
+  // 依分配登錄配發：每個單位補發「分配數量－已配發（一般配發）」，已發足的單位略過。
+  function allocateDistribution(data, context, input) {
+    const item = row(data.PlanItems, input.planItemId, '採購選品');
+    ensure(typeof input.operationId === 'string' && /^[a-zA-Z0-9_-]{12,45}$/.test(input.operationId), '配發交易識別碼格式有誤。');
+    const plan = distributionOf(item.distribution);
+    ensure(Object.keys(plan).length, '這項選品還沒有自訂配發分配。');
+    let total = 0;
+    Object.entries(plan).forEach(([unitId, count], index) => {
+      const id = input.operationId + '-' + index;
+      const given = data.Allocations.filter(entry => entry.planItemId === item.id && entry.unitId === unitId && !(entry.kind || '') && entry.id !== id)
+        .reduce((sum, entry) => sum + entry.quantity, 0);
+      const quantity = count - given;
+      if (quantity > 0) {
+        allocate(data, context, { operationId: id, planItemId: item.id, date: input.date, unitId, quantity });
+        total += quantity;
+      }
+    });
+    ensure(total > 0, '各單位都已依分配配發完畢。');
+    return { quantity: total };
+  }
+
   function allocationTotals(data, itemId) {
     const totals = { regular: 0, spare: 0, store: 0, transfer: 0 };
     for (const entry of data.Allocations.filter(item => item.planItemId === itemId)) {
@@ -1438,5 +1488,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, latestPrice, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateDistribution, distributionOf, latestPrice, seed };
 })();
