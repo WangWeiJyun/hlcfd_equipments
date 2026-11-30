@@ -38,7 +38,7 @@ function createFEMApp_() {
     reopenPlan: FEM.staff,
     allocate: FEM.staff,
     savePlanDistribution: FEM.staff,
-    allocateDistribution: FEM.staff,
+    allocateUnits: FEM.staff,
     deleteAllocation: FEM.staff,
     exportPlan: FEM.report,
     uploadQuote: FEM.staff,
@@ -51,7 +51,7 @@ function createFEMApp_() {
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
-    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateDistribution: FEM.allocateDistribution };
+    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits };
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {

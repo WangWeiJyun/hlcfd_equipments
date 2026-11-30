@@ -810,9 +810,11 @@ const FEM = (() => {
       // 備品是多買的數量，含在採購數量內；系統需要量只計非備品。
       const spare = integer(input.spare ?? 0, '其中備品數量', 0, quantity);
       // 選品可超過預算（預算餘額顯示負數），確認採購時才須在預算內。
-      const assigned = distributionTotal(existing?.distribution);
+      // 選品時可一併送出各單位分配（distribution）；未送出時保留原分配。
+      const distribution = input.distribution === undefined ? existing?.distribution || '' : distributionValue(data, input.distribution, quantity - spare);
+      const assigned = distributionTotal(distribution);
       ensure(assigned <= quantity - spare, '已自訂配發分配 ' + assigned + '，採購數量扣除備品後不可少於分配總數，請先調整配發分配。');
-      update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id, distribution: existing?.distribution || '',
+      update(data.PlanItems, { id: existing ? existing.id : context.id(), planId: plan.id, groupId: group.id, distribution,
         equipmentId: equipment.id, quantity, unitPrice, measure: scopeMeasure(group, scope), scope, spare,
         itemLabel: equipmentText(equipment) + (scope ? '（' + scopeLabel(group, scope) + '）' : '') });
       // 採購單價即為該器材的最新價格，同步器材主清冊與其他草稿採購案。
@@ -1009,40 +1011,41 @@ const FEM = (() => {
   }
   const distributionTotal = value => Object.values(distributionOf(value)).reduce((sum, count) => sum + (Number(count) || 0), 0);
 
-  function savePlanDistribution(data, context, input) {
-    const item = row(data.PlanItems, input.planItemId, '採購選品');
-    const plan = row(data.Plans, item.planId, '採購案');
-    ensure(input.distribution && typeof input.distribution === 'object' && !Array.isArray(input.distribution), '配發分配格式有誤。');
-    const entries = Object.entries(input.distribution).map(([unitId, count]) => [row(data.Units, unitId, '配發單位'), integer(count, '分配數量', 0, 100000)]).filter(([, count]) => count > 0);
+  // 分配內容：單位須存在且啟用，數量為 0 以上整數（0 不記錄），總數不可超過可配發數量（採購數量扣除備品）。
+  function distributionValue(data, value, regular) {
+    ensure(value && typeof value === 'object' && !Array.isArray(value), '配發分配格式有誤。');
+    const entries = Object.entries(value).map(([unitId, count]) => [row(data.Units, unitId, '配發單位'), integer(count, '分配數量', 0, 100000)]).filter(([, count]) => count > 0);
     ensure(entries.length <= 200, '配發分配最多 200 個單位。');
     entries.forEach(([unit]) => ensure(unit.active, '「' + unit.name + '」已停用，無法分配。'));
     const total = entries.reduce((sum, [, count]) => sum + count, 0);
-    const regular = item.quantity - (item.spare || 0);
     ensure(total <= regular, '分配總數 ' + total + ' 超過可配發數量 ' + regular + '（備品另行配發）。');
-    item.distribution = entries.length ? JSON.stringify(Object.fromEntries(entries.map(([unit, count]) => [unit.id, count]))) : '';
-    if (plan.status === 'DRAFT') touchPlan(plan, context);
-    audit(data, context, 'SAVE_DISTRIBUTION', item.id);
-    return { planItemId: item.id, total };
+    return entries.length ? JSON.stringify(Object.fromEntries(entries.map(([unit, count]) => [unit.id, count]))) : '';
   }
 
-  // 依分配登錄配發：每個單位補發「分配數量－已配發（一般配發）」，已發足的單位略過。
-  function allocateDistribution(data, context, input) {
+  function savePlanDistribution(data, context, input) {
+    const item = row(data.PlanItems, input.planItemId, '採購選品');
+    const plan = row(data.Plans, item.planId, '採購案');
+    item.distribution = distributionValue(data, input.distribution, item.quantity - (item.spare || 0));
+    if (plan.status === 'DRAFT') touchPlan(plan, context);
+    audit(data, context, 'SAVE_DISTRIBUTION', item.id);
+    return { planItemId: item.id, total: distributionTotal(item.distribution) };
+  }
+
+  // 一次登錄多個單位的配發：數量預設帶入「分配數量－已發」，配發時可再修改；0 的單位略過。
+  function allocateUnits(data, context, input) {
     const item = row(data.PlanItems, input.planItemId, '採購選品');
     ensure(typeof input.operationId === 'string' && /^[a-zA-Z0-9_-]{12,45}$/.test(input.operationId), '配發交易識別碼格式有誤。');
-    const plan = distributionOf(item.distribution);
-    ensure(Object.keys(plan).length, '這項選品還沒有自訂配發分配。');
+    ensure(Array.isArray(input.units) && input.units.length <= 200, '配發單位格式有誤。');
+    ensure(new Set(input.units.map(entry => entry?.unitId)).size === input.units.length, '配發單位不可重複。');
     let total = 0;
-    Object.entries(plan).forEach(([unitId, count], index) => {
-      const id = input.operationId + '-' + index;
-      const given = data.Allocations.filter(entry => entry.planItemId === item.id && entry.unitId === unitId && !(entry.kind || '') && entry.id !== id)
-        .reduce((sum, entry) => sum + entry.quantity, 0);
-      const quantity = count - given;
-      if (quantity > 0) {
-        allocate(data, context, { operationId: id, planItemId: item.id, date: input.date, unitId, quantity });
-        total += quantity;
-      }
+    input.units.forEach((entry, index) => {
+      const quantity = integer(entry.quantity, '配發數量', 0, 100000);
+      if (!quantity) return;
+      allocate(data, context, { operationId: input.operationId + '-' + index, planItemId: item.id, date: input.date, unitId: entry.unitId, quantity });
+      total += quantity;
     });
-    ensure(total > 0, '各單位都已依分配配發完畢。');
+    ensure(total > 0, '請至少為一個單位填配發數量。');
+    audit(data, context, 'ALLOCATE_UNITS', item.id);
     return { quantity: total };
   }
 
@@ -1488,5 +1491,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateDistribution, distributionOf, latestPrice, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, latestPrice, seed };
 })();
