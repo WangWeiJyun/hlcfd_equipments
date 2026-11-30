@@ -855,20 +855,29 @@
         '<button type="button" class="btn small" data-append-sets>加入勾選套組</button><p role="alert" data-copy-set-error></p>' : help('其他啟用系統目前沒有可帶入的套組。')) + '</details>';
   }
 
+  // 加入功能群組：依標籤分區複選，可搜尋；有耗材的群組加入主件、耗材兩列。
+  function groupPickerList(kitTags = '') {
+    // 與系統相同標籤的分區排在最前面。
+    const own = tagList(kitTags);
+    const sections = groupsByTag(state.data.groups.filter(group => group.active)).sort(([a], [b]) => Number(own.includes(b)) - Number(own.includes(a)));
+    return sections.length ? sections.map(([name, list]) => '<fieldset class="tag-picker" data-pick-section><legend>' + text(name) + '</legend><div class="checklist">' +
+      list.map(group => '<label class="inline" data-pick-name="' + text(group.name) + '"><input type="checkbox" data-pick-group="' + text(group.id) + '" aria-label="' + text(group.name) + '">' +
+        '<span>' + text(group.name) + (group.baseName ? '<small class="item-spec">主件＋耗材兩列</small>' : '') + '<small class="pick-added" hidden>已在大清冊</small></span></label>').join('') +
+      '</div></fieldset>').join('') : '<p class="muted">尚無啟用的功能群組，請按「＋ 新增功能群組…」。</p>';
+  }
+  const groupPicker = kit => '<details class="group-picker" data-group-picker data-kit-tags="' + text(kit.tag || '') + '"><summary class="btn">＋ 加入功能群組（可複選）</summary><div class="group-picker-body">' +
+    '<div class="group-picker-tools"><input type="search" data-pick-search placeholder="搜尋功能群組" aria-label="搜尋功能群組">' +
+    '<button type="button" class="btn small" data-new-group>＋ 新增功能群組…</button></div>' +
+    '<div class="group-picker-list">' + groupPickerList(kit.tag) + '</div>' +
+    '<div class="buttons"><button type="button" class="btn primary" data-pick-add disabled>加入勾選</button><button type="button" class="btn" data-pick-close>關閉</button></div></div></details>';
+
   // 大清冊預設為檢視模式（精簡列表）；教官團與管理員按「編輯」才出現輸入欄位、拖曳與刪除。
   function kitGrid(kit, canManage) {
     const canEdit = canManage && state.kitEdit === kit.id;
     const parts = partsOf(kit.id);
     const editing = canEdit && state.optionEditor && parts.find(part => part.id === state.optionEditor.partId);
     const rows = parts.map(part => part.groupId ? groupRow(part, '', canEdit) : isSet(part) ? setRow(part, canEdit) : choiceRows(part, canEdit)).join('');
-    const adders = canEdit ? '<div class="grid-adders"><label>加入功能群組<select data-add-group>' + option('選擇功能群組', '', '') + option('＋ 新增功能群組…', '__new_group__', '') +
-      groupOptgroups(state.data.groups.filter(group => group.active), '') +
-      // 有耗材的功能群組直接選取時加入主件、耗材兩列；也可只加其中一列，或加入主件＋耗材同數量的全套列。
-      [['BASE', '只加主件列'], ['REFILL', '只加耗材列'], ['FULL', '全套列（主件＋耗材同數量）']].map(([scope, caption]) => {
-        const entries = state.data.groups.filter(group => group.active && group.baseName);
-        return entries.length ? '<optgroup label="' + caption + '">' +
-          entries.map(group => option(kitPartName(group.id, scope === 'FULL' ? '' : scope), group.id + '|' + scope, '')).join('') + '</optgroup>' : '';
-      }).join('') + '</select></label>' +
+    const adders = canEdit ? '<div class="grid-adders">' + groupPicker(kit) +
       '<button type="button" class="btn" data-add-set>＋ 加入套組</button>' +
       '<button type="button" class="btn" data-add-addon>＋ 加入單位加配套組</button>' +
       '<span class="row-all"><button type="button" class="btn small" data-rows="open">全部展開</button><button type="button" class="btn small" data-rows="close">全部收合</button></span></div>' + copySetPicker(kit.id) : '';
@@ -903,27 +912,66 @@
       const kitId = grid.id.slice(5);
       const body = grid.querySelector('tbody');
       const clearEmpty = () => body.querySelector('.empty-row')?.remove();
-      grid.querySelector('[data-add-group]')?.addEventListener('change', async event => {
-        if (event.target.value === '__new_group__') {
-          event.target.value = '';
+      // 加入功能群組（可複選）：有耗材的群組加入主件、耗材兩列；已在大清冊的略過。
+      const addGroups = (ids, lead = '') => {
+        clearEmpty();
+        const skipped = [];
+        const first = body.children.length;
+        for (const groupId of ids) {
+          const missing = (hasRefill(groupId) ? ['BASE', 'REFILL'] : ['']).filter(scope => !rowOf(groupId, scope));
+          if (!missing.length) { skipped.push(label(state.data.groups, groupId)); continue; }
+          body.insertAdjacentHTML('beforeend', missing.map(scope => groupRow(null, groupId, true, scope)).join(''));
+        }
+        body.children[first]?.querySelector('input')?.focus();
+        const added = body.children.length - first;
+        notify(lead + (added ? '已加入 ' + added + ' 列，填好各級數量後按「儲存大清冊」。' : '') + (skipped.length ? '已在大清冊：' + skipped.join('、') + '，請直接調整數量。' : ''), !added);
+      };
+      const groupPick = grid.querySelector('[data-group-picker]');
+      const pickCount = () => {
+        const count = new Set([...groupPick.querySelectorAll('[data-pick-group]:checked')].map(box => box.dataset.pickGroup)).size;
+        const button = groupPick.querySelector('[data-pick-add]');
+        button.disabled = !count;
+        button.textContent = count ? '加入勾選（' + count + '）' : '加入勾選';
+      };
+      groupPick?.addEventListener('toggle', () => {
+        if (!groupPick.open) return;
+        const present = new Set([...body.querySelectorAll('tr[data-row]')].map(row => row.dataset.group).filter(Boolean));
+        groupPick.querySelectorAll('[data-pick-group]').forEach(box => { box.closest('label').querySelector('.pick-added').hidden = !present.has(box.dataset.pickGroup); });
+        groupPick.querySelector('[data-pick-search]').focus();
+      });
+      groupPick?.addEventListener('change', event => {
+        const box = event.target.closest('[data-pick-group]');
+        if (!box) return;
+        // 同一群組有多個標籤時出現在多個分區，勾選狀態一致。
+        groupPick.querySelectorAll('[data-pick-group="' + CSS.escape(box.dataset.pickGroup) + '"]').forEach(other => { other.checked = box.checked; });
+        pickCount();
+      });
+      groupPick?.addEventListener('input', event => {
+        if (!event.target.matches('[data-pick-search]')) return;
+        const words = event.target.value.trim().toLowerCase();
+        groupPick.querySelectorAll('[data-pick-name]').forEach(entry => { entry.hidden = Boolean(words) && !entry.dataset.pickName.toLowerCase().includes(words); });
+        groupPick.querySelectorAll('[data-pick-section]').forEach(section => { section.hidden = !section.querySelector('[data-pick-name]:not([hidden])'); });
+      });
+      groupPick?.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.matches('[data-pick-search]')) event.preventDefault();
+      });
+      groupPick?.addEventListener('click', async event => {
+        if (event.target.closest('[data-pick-close]')) { groupPick.open = false; return; }
+        if (event.target.closest('[data-pick-add]')) {
+          const ids = [...new Set([...groupPick.querySelectorAll('[data-pick-group]:checked')].map(box => box.dataset.pickGroup))];
+          groupPick.querySelectorAll('[data-pick-group]').forEach(box => { box.checked = false; });
+          pickCount();
+          groupPick.open = false;
+          addGroups(ids);
+          return;
+        }
+        if (event.target.closest('[data-new-group]')) {
           const created = await openQuick('group', { tags: kitOf(kitId)?.tag || '' });
           if (!created) return;
           appendGroupOption(created);
-          clearEmpty();
-          body.insertAdjacentHTML('beforeend', groupRow(null, created.id, true, ''));
-          body.lastElementChild.querySelector('input')?.focus();
-          return;
+          groupPick.open = false;
+          addGroups([created.id], '已新增功能群組「' + created.name + '」。');
         }
-        const [groupId, scope = ''] = event.target.value.split('|');
-        event.target.value = '';
-        if (!groupId) return;
-        clearEmpty();
-        const scopes = scope === 'FULL' ? [''] : scope ? [scope] : hasRefill(groupId) ? ['BASE', 'REFILL'] : [''];
-        const missing = scopes.filter(item => !rowOf(groupId, item));
-        if (!missing.length) { notify('「' + kitPartName(groupId, scopes[0]) + '」已在大清冊中，請直接調整各級數量。', true); return; }
-        const first = body.children.length;
-        body.insertAdjacentHTML('beforeend', missing.map(item => groupRow(null, groupId, true, item)).join(''));
-        body.children[first].querySelector('input')?.focus();
       });
       // 同一功能群組、同一購買內容且不分長度與尺寸的列只能有一列。
       const rowOf = (groupId, scope) => [...body.querySelectorAll('tr[data-row]')].find(row => row.dataset.group === groupId && (row.dataset.scope || '') === scope &&
@@ -1367,9 +1415,10 @@
   const group_ = content => '<div class="fields">' + content + '</div>';
   // 新功能群組建立後，加到畫面上所有功能群組選單（不重畫，保留未儲存的內容）。
   function appendGroupOption(created) {
-    document.querySelectorAll('select[data-add-group], select[name="setGroup"]').forEach(select => {
+    document.querySelectorAll('select[name="setGroup"]').forEach(select => {
       if (![...select.options].some(entry => entry.value === created.id)) select.insertAdjacentHTML('beforeend', option(created.name, created.id, ''));
     });
+    document.querySelectorAll('[data-group-picker]').forEach(picker => { picker.querySelector('.group-picker-list').innerHTML = groupPickerList(picker.dataset.kitTags); });
   }
 
   function kits() {
