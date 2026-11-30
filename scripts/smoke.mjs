@@ -164,14 +164,25 @@ try {
   await status('系統已儲存。');
   await page.locator('details.kit-grid-card > summary').getByText('繩索救援', { exact: true }).waitFor();
   const kitGrid = page.locator('form[id^="grid-"]');
+  // 加入功能群組可複選（依識別碼或名稱勾選），有耗材的群組加入主件、耗材兩列。
+  const openPicker = async scope => {
+    const picker = scope.locator('[data-group-picker]');
+    if (!await picker.evaluate(node => node.open)) await picker.locator('summary').click();
+    return picker;
+  };
+  const pickGroups = async (scope, ...names) => {
+    const picker = await openPicker(scope);
+    for (const name of names) await (name.startsWith('group-') ? picker.locator('[data-pick-group="' + name + '"]') : picker.getByRole('checkbox', { name, exact: true })).first().check();
+    await picker.getByRole('button', { name: '加入勾選（' + names.length + '）' }).click();
+  };
   // 系統分級可直接新增功能群組（加入大清冊）與品項，不必先到器材主清冊；未儲存的內容保留。
-  await kitGrid.locator('[data-add-group]').selectOption('__new_group__');
+  await (await openPicker(kitGrid)).getByRole('button', { name: '＋ 新增功能群組…' }).click();
   const quick = page.locator('#quick-dialog');
   await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬軟式擔架');
   await quick.getByLabel('計量單位（例如個、件、公尺）').fill('個');
   await quick.getByLabel('繩索救援', { exact: true }).uncheck();
   await quick.getByRole('button', { name: '建立功能群組' }).click();
-  await status('已新增功能群組「模擬軟式擔架」。');
+  await status('已新增功能群組「模擬軟式擔架」。已加入 1 列，填好各級數量後按「儲存大清冊」。');
   const stretcherRow = kitGrid.locator('tr[data-row]').filter({ hasText: '模擬軟式擔架' });
   await stretcherRow.locator('[name="q1"]').fill('1');
   await stretcherRow.getByRole('button', { name: '＋ 新增品項' }).click();
@@ -198,25 +209,29 @@ try {
   await stretcherBase.getByRole('button', { name: '移除' }).click();
   await stretcherRefill.getByRole('button', { name: '移除' }).click();
   // 有耗材的功能群組直接選取時，一次加入主件與耗材兩列。
-  await kitGrid.locator('[data-add-group]').selectOption({ label: '模擬軟式擔架' });
+  await pickGroups(kitGrid, '模擬軟式擔架');
   assert.equal(await kitGrid.locator('tr[data-row]').filter({ hasText: '模擬軟式擔架｜' }).count(), 2);
   await stretcherBase.getByRole('button', { name: '移除' }).click();
   await stretcherRefill.getByRole('button', { name: '移除' }).click();
-  // 不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
-  await kitGrid.locator('[data-add-group]').selectOption('group-carabiner');
+  // 一次複選多個功能群組加入；不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
+  const searchPicker = await openPicker(kitGrid);
+  await searchPicker.getByRole('searchbox', { name: '搜尋功能群組' }).fill('備用');
+  assert.deepEqual([...new Set(await searchPicker.locator('[data-pick-name]:visible').evaluateAll(entries => entries.map(entry => entry.dataset.pickName)))], ['模擬備用鉤環']);
+  await searchPicker.getByRole('searchbox', { name: '搜尋功能群組' }).fill('');
+  await pickGroups(kitGrid, 'group-carabiner', '模擬備用鉤環');
+  await status('已加入 2 列，填好各級數量後按「儲存大清冊」。');
   const hookRow = kitGrid.locator('tr[data-group="group-carabiner"]');
   await hookRow.getByRole('button', { name: '＋ 進階設定（依人數、備註）' }).click();
   assert.equal(await hookRow.locator('[name="length"], [name="colorCoded"]').count(), 0);
   await hookRow.locator('[name="basis"]').waitFor();
   await hookRow.getByRole('button', { name: '移除' }).click();
   // 啟用「尺寸」的群組只出現尺寸，沒有每條長度與顏色代號；同一群組可依尺寸分列。
-  await kitGrid.locator('[data-add-group]').selectOption({ label: '模擬備用鉤環' });
   const sizeRow = kitGrid.locator('tr[data-row]').filter({ hasText: '模擬備用鉤環' });
   await sizeRow.getByRole('button', { name: '＋ 進階設定（尺寸、依人數、備註）' }).click();
   assert.equal(await sizeRow.locator('[name="length"], [name="colorCoded"]').count(), 0);
   await sizeRow.getByLabel('尺寸').fill('L');
   await sizeRow.getByRole('button', { name: '移除' }).click();
-  await kitGrid.locator('[data-add-group]').selectOption('group-rope');
+  await pickGroups(kitGrid, 'group-rope');
   const ropeRow = kitGrid.locator('tr[data-group="group-rope"]');
   for (const [level, value] of [['q1', '2'], ['q2', '2'], ['q3', '4']]) await ropeRow.locator('[name="' + level + '"]').fill(value);
   await ropeRow.getByRole('button', { name: '＋ 進階設定（每條長度、顏色代號、依人數、備註）' }).click();
@@ -1092,11 +1107,8 @@ try {
   await targetCard.getByRole('button', { name: '編輯', exact: true }).click();
   assert.deepEqual(await widths(), mobileWidths);
   await targetCard.getByLabel('第一級定義').fill('編輯中的定義');
-  const partSelect = targetCard.locator('[data-add-group]');
-  for (const [scope, quantity] of [['BASE', '2'], ['REFILL', '12']]) {
-    await partSelect.selectOption(tapeGroup.id + '|' + scope);
-    await targetCard.locator('tr[data-scope="' + scope + '"] [name="q1"]').fill(quantity);
-  }
+  await pickGroups(targetCard, tapeGroup.name);
+  for (const [scope, quantity] of [['BASE', '2'], ['REFILL', '12']]) await targetCard.locator('tr[data-scope="' + scope + '"] [name="q1"]').fill(quantity);
   const copyPicker = targetCard.locator('[data-copy-set-picker]');
   await copyPicker.locator('summary').click();
   await copyPicker.getByLabel(/模擬行進組/).check();
