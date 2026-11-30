@@ -523,7 +523,7 @@
 
   function itemRow(groupId = '', quantity = 1, prefix = 'part') {
     return '<div class="part-row">' + '<label>功能群組<select name="' + prefix + 'Group" required>' + option('選擇功能群組', '', groupId) +
-      groupOptgroups(state.data.groups.filter(group => group.active || group.id === groupId), groupId) + '</select></label>' +
+      (prefix === 'set' ? option('＋ 新增功能群組…', '__new_group__', '') : '') + groupOptgroups(state.data.groups.filter(group => group.active || group.id === groupId), groupId) + '</select></label>' +
       input(prefix + 'Qty', '數量', quantity, 'number', 'required step="1" min="1" max="10000"') +
       '<button type="button" class="btn small danger" data-part-remove>移除</button></div>';
   }
@@ -685,6 +685,12 @@
   const basisSummary = part => part?.basis ? '依' + basisNames[part.basis] + '每 ' + amt(part.perPeople || 1) + ' 人' : '';
   const summaryOf = items => items.filter(Boolean).join('・');
   // 進階設定只顯示功能群組啟用的分類（長度、尺寸、顏色）；已設定過的舊資料照常顯示。
+  // 編輯時列出這個功能群組的品項（器材型號），可直接新增品項，不必先到器材主清冊。
+  const modelsLine = groupId => {
+    const models = state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId));
+    return '<div class="row-models" data-models="' + text(groupId) + '"><small class="muted">品項：' + text(models.length ? models.map(equipmentLabel).join('、') : '尚無品項') + '</small>' +
+      '<button type="button" class="link-button" data-new-item="' + text(groupId) + '">＋ 新增品項</button></div>';
+  };
   const sizesOf = groupId => [...new Set(state.data.kitParts.filter(part => part.groupId === groupId && part.size).map(part => part.size))];
   function groupRow(part, groupId, canEdit, scope = part?.scope || '') {
     const id = part?.groupId || groupId;
@@ -713,7 +719,7 @@
       rowName(name, measure) + spec + '</th>' + cells + '</tr>';
     const summary = summaryOf([part?.length ? '每條 ' + amt(part.length) + ' ' + measure : '', part?.size ? '尺寸 ' + part.size : '', part?.colorCoded ? '顏色代號' : '', basisSummary(part), part?.note ? '有備註' : '']);
     return '<tr class="editable' + rowState(part) + '" data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-scope="' + text(scope) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(true) +
-      rowHead(rowName(name, measure), summary, !part) + '<div class="row-body">' + spec + drop + '</div></th>' + cells + '</tr>';
+      rowHead(rowName(name, measure), summary, !part) + '<div class="row-body">' + modelsLine(id) + spec + drop + '</div></th>' + cells + '</tr>';
   }
   function choiceRows(part, canEdit) {
     const name = canEdit ? '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如提拉組合" aria-label="組合名稱">' : rowName(part.name);
@@ -846,7 +852,7 @@
     const parts = partsOf(kit.id);
     const editing = canEdit && state.optionEditor && parts.find(part => part.id === state.optionEditor.partId);
     const rows = parts.map(part => part.groupId ? groupRow(part, '', canEdit) : isSet(part) ? setRow(part, canEdit) : choiceRows(part, canEdit)).join('');
-    const adders = canEdit ? '<div class="grid-adders"><label>加入功能群組<select data-add-group>' + option('選擇功能群組', '', '') +
+    const adders = canEdit ? '<div class="grid-adders"><label>加入功能群組<select data-add-group>' + option('選擇功能群組', '', '') + option('＋ 新增功能群組…', '__new_group__', '') +
       groupOptgroups(state.data.groups.filter(group => group.active), '') +
       ['BASE', 'REFILL'].map(scope => {
         const entries = state.data.groups.filter(group => group.active && group.baseName);
@@ -887,7 +893,17 @@
       const kitId = grid.id.slice(5);
       const body = grid.querySelector('tbody');
       const clearEmpty = () => body.querySelector('.empty-row')?.remove();
-      grid.querySelector('[data-add-group]')?.addEventListener('change', event => {
+      grid.querySelector('[data-add-group]')?.addEventListener('change', async event => {
+        if (event.target.value === '__new_group__') {
+          event.target.value = '';
+          const created = await openQuick('group', { tags: kitOf(kitId)?.tag || '' });
+          if (!created) return;
+          appendGroupOption(created);
+          clearEmpty();
+          body.insertAdjacentHTML('beforeend', groupRow(null, created.id, true, ''));
+          body.lastElementChild.querySelector('input')?.focus();
+          return;
+        }
         const [groupId, scope = ''] = event.target.value.split('|');
         if (!groupId) return;
         clearEmpty();
@@ -1002,7 +1018,24 @@
         if (name && title && name.value.trim()) title.textContent = name.value.trim();
       };
       grid.addEventListener('invalid', event => setOpen(event.target.closest('tr'), true), true);
-      grid.addEventListener('click', event => {
+      // 套組內容的功能群組選單也可直接新增功能群組。
+      grid.addEventListener('change', async event => {
+        const select = event.target.closest('select[name="setGroup"]');
+        if (!select || select.value !== '__new_group__') return;
+        select.value = '';
+        const created = await openQuick('group', { tags: kitOf(kitId)?.tag || '' });
+        if (!created) return;
+        appendGroupOption(created);
+        select.value = created.id;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      grid.addEventListener('click', async event => {
+        const newItem = event.target.closest('[data-new-item]');
+        if (newItem) {
+          const created = await openQuick('item', { groupId: newItem.dataset.newItem });
+          if (created) grid.querySelectorAll('[data-models="' + CSS.escape(newItem.dataset.newItem) + '"]').forEach(line => { line.outerHTML = modelsLine(newItem.dataset.newItem); });
+          return;
+        }
         const toggle = event.target.closest('[data-row-toggle]');
         if (toggle) {
           const head = toggle.closest('tr');
@@ -1218,6 +1251,71 @@
       const perPerson = data.groups.find(group => group.id === item.groupId).perPerson;
       const payload = { units, perPerson, planItemId: item.id, date: f.get('date') };
       return save('allocatePersonal', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '個人裝備已依各單位人數登錄配發。');
+    });
+  }
+
+  // 快速建立：在系統分級編輯時直接新增功能群組或品項，存檔後只更新資料、不重畫畫面，未儲存的大清冊內容不會遺失。
+  function quickDialog() {
+    let dialog = document.getElementById('quick-dialog');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'quick-dialog';
+      dialog.className = 'quick-dialog';
+      document.body.appendChild(dialog);
+    }
+    return dialog;
+  }
+  function openQuick(kind, context = {}) {
+    const dialog = quickDialog();
+    const group = context.groupId ? state.data.groups.find(entry => entry.id === context.groupId) : null;
+    const fields = kind === 'group' ?
+      '<h2>新增功能群組</h2>' + input('name', '名稱（例如軟式擔架）', '', 'text', 'required maxlength="120"') + input('measure', '計量單位（例如個、件、公尺）', '', 'text', 'required maxlength="20"') +
+        tagField('標籤（可複選）', context.tags || '') + variantField(null) :
+      '<h2>新增品項：' + text(group?.name || '') + '</h2>' + group_(input('brand', '品牌', '', 'text', 'maxlength="120"') + input('model', '型號', '', 'text', 'maxlength="120"')) +
+        input('name', '名稱（副廠沒有品牌型號時填寫）', '', 'text', 'maxlength="120"') + input('spec', '規格（選填）', '', 'text', 'maxlength="200"') +
+        group_(input('price', '參考單價（元）', '', 'number', 'min="0" max="1000000000" step="1"') +
+          '<label>種類<select name="category">' + option('未分類', '', '') + option(categoryNames.CONSUMABLE, 'CONSUMABLE', '') + option(categoryNames.DURABLE, 'DURABLE', '') + '</select></label>') +
+        input('colors', '顏色清單（選填，以「、」分隔，例如紅、藍）', '', 'text', 'maxlength="300"') + help('單價 1 萬元以上自動列為財產。');
+    dialog.innerHTML = '<form method="dialog" id="quick-form">' + fields + '<p class="quick-error" role="alert" hidden></p><div class="buttons">' + btn(kind === 'group' ? '建立功能群組' : '建立品項', 'primary') +
+      '<button type="button" class="btn" data-quick-cancel>取消</button></div></form>';
+    dialog.showModal();
+    dialog.querySelector('input')?.focus();
+    return new Promise(resolve => {
+      const formElement = dialog.querySelector('form');
+      dialog.querySelector('[data-quick-cancel]').onclick = () => { dialog.close(); resolve(null); };
+      dialog.oncancel = () => resolve(null);
+      formElement.onsubmit = async event => {
+        event.preventDefault();
+        const f = new FormData(formElement);
+        const error = dialog.querySelector('.quick-error');
+        error.hidden = true;
+        const payload = kind === 'group'
+          ? { table: 'Groups', name: f.get('name'), measure: f.get('measure'), tags: readTags(f), active: true, variants: readVariants(f, false) }
+          : { table: 'Equipment', groupIds: [group.id], brand: f.get('brand'), model: f.get('model'), name: f.get('name'), spec: f.get('spec'), active: true,
+            price: Number(f.get('price')) || 0, category: Number(f.get('price')) >= 10000 ? 'PROPERTY' : f.get('category'),
+            colors: String(f.get('colors') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean) };
+        const submit = formElement.querySelector('button.primary');
+        submit.disabled = true;
+        try {
+          const created = await call('saveCatalog', payload);
+          if (fresh) { state.data = fresh; fresh = null; }
+          dialog.close();
+          notify(kind === 'group' ? '已新增功能群組「' + created.name + '」。' : '已新增品項「' + equipmentLabel(created) + '」。');
+          resolve(created);
+        } catch (failure) {
+          error.textContent = failure.message || '建立失敗。';
+          error.hidden = false;
+        } finally {
+          submit.disabled = false;
+        }
+      };
+    });
+  }
+  const group_ = content => '<div class="fields">' + content + '</div>';
+  // 新功能群組建立後，加到畫面上所有功能群組選單（不重畫，保留未儲存的內容）。
+  function appendGroupOption(created) {
+    document.querySelectorAll('select[data-add-group], select[name="setGroup"]').forEach(select => {
+      if (![...select.options].some(entry => entry.value === created.id)) select.insertAdjacentHTML('beforeend', option(created.name, created.id, ''));
     });
   }
 

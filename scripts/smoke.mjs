@@ -164,6 +164,25 @@ try {
   await status('系統已儲存。');
   await page.locator('details.kit-grid-card > summary').getByText('繩索救援', { exact: true }).waitFor();
   const kitGrid = page.locator('form[id^="grid-"]');
+  // 系統分級可直接新增功能群組（加入大清冊）與品項，不必先到器材主清冊；未儲存的內容保留。
+  await kitGrid.locator('[data-add-group]').selectOption('__new_group__');
+  const quick = page.locator('#quick-dialog');
+  await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬軟式擔架');
+  await quick.getByLabel('計量單位（例如個、件、公尺）').fill('個');
+  await quick.getByLabel('繩索救援', { exact: true }).uncheck();
+  await quick.getByRole('button', { name: '建立功能群組' }).click();
+  await status('已新增功能群組「模擬軟式擔架」。');
+  const stretcherRow = kitGrid.locator('tr[data-row]').filter({ hasText: '模擬軟式擔架' });
+  await stretcherRow.locator('[name="q1"]').fill('1');
+  await stretcherRow.getByRole('button', { name: '＋ 新增品項' }).click();
+  await quick.getByLabel('品牌', { exact: true }).fill('模擬庚牌');
+  await quick.getByLabel('型號', { exact: true }).fill('S-1');
+  await quick.getByLabel('參考單價（元）').fill('8000');
+  await quick.getByRole('button', { name: '建立品項' }).click();
+  await status('已新增品項「模擬庚牌 S-1」。');
+  await stretcherRow.getByText('品項：模擬庚牌 S-1').waitFor();
+  assert.equal(await stretcherRow.locator('[name="q1"]').inputValue(), '1');
+  await stretcherRow.getByRole('button', { name: '移除' }).click();
   // 不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
   await kitGrid.locator('[data-add-group]').selectOption('group-carabiner');
   const hookRow = kitGrid.locator('tr[data-group="group-carabiner"]');
