@@ -419,7 +419,8 @@ const FEM = (() => {
     entry.perPeople = basis ? integer(input.perPeople ?? (old?.perPeople || 1), '每幾人', 1, 1000) : '';
     for (const level of levels) entry['q' + level] = integer(input['q' + level], '第' + level + '級數量', 0, 10000);
     ensure(!entry.unitAddon || (!entry.basis && levels.every(level => entry['q' + level] === 0) && (old || input.items !== undefined)), '加配套組的數量由各單位設定，並須填寫每組內容。');
-    ensure(entry.unitAddon || levels.some(level => entry['q' + level] > 0), '「' + (entry.name || data.Groups.find(group => group.id === entry.groupId)?.name) + '」請至少為一個等級設定數量。');
+    const partGroup = data.Groups.find(group => group.id === entry.groupId);
+    ensure(entry.unitAddon || levels.some(level => entry['q' + level] > 0), '「' + (entry.name || partGroup?.name + (entry.scope ? '｜' + scopeLabel(partGroup, entry.scope) : '')) + '」請至少為一個等級設定數量。');
     update(data.KitParts, entry);
     // 套組（只有一種內容的組合）：大清冊可直接送出每組內容，存成與組合同名的唯一選項；已有多個選項的組合須逐一編輯選項。
     if (choice && input.items !== undefined) {

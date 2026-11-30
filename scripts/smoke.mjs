@@ -252,8 +252,10 @@ try {
   assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
   // 等級定義：說明各級代表的能力，隨大清冊一起儲存。
   await kitGrid.getByLabel('第三級定義').fill('模擬：可執行長距離橫渡');
+  // 複選加入後未填數量（各級皆為 0）的新列略過不存，其他內容照常儲存。
+  await pickGroups(kitGrid, 'group-carabiner');
   await kitGrid.getByRole('button', { name: '儲存大清冊' }).click();
-  await status('大清冊已儲存。');
+  await status('大清冊已儲存。未填數量的 1 列沒有加入：繩索救援鉤環。');
   // 儲存後回到檢視模式：精簡列表，沒有輸入欄位、拖曳把手與刪除按鈕。
   const kitCard = page.locator('details.kit-grid-card');
   assert.equal(await kitCard.locator('input, select, [data-row-drag]').count(), 0);

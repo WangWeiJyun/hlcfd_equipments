@@ -1213,7 +1213,25 @@
           return entry;
         });
       const descriptions = () => [1, 2, 3].map(level => grid.querySelector('[name="desc' + level + '"]')?.value ?? '');
-      bind(grid.id, () => save('saveKitLayout', { kitId, parts: layoutParts(), descriptions: descriptions(), removed: [...removed] }, '大清冊已儲存。', () => { state.kitEdit = ''; state.optionEditor = null; }));
+      // 儲存前檢查各級數量：未填數量（各級皆為 0）的新列略過不存；已儲存的列一次標出全部，請填數量或刪除。
+      const rowLabel = row => row.querySelector('.row-body [name="name"]')?.value.trim() || row.querySelector('.part-name')?.textContent.trim() || '未命名的列';
+      const emptyRow = row => !row.hasAttribute('data-unit-addon') && [1, 2, 3].every(level => !(Number(row.querySelector('[name="q' + level + '"]')?.value) > 0));
+      bind(grid.id, () => {
+        body.querySelectorAll('tr.row-error').forEach(row => row.classList.remove('row-error'));
+        const empty = [...body.querySelectorAll('tr[data-row]')].filter(emptyRow);
+        const saved = empty.filter(row => row.dataset.part);
+        if (saved.length) {
+          saved.forEach(row => { row.classList.add('row-error'); setOpen(row, true); });
+          saved[0].scrollIntoView({ block: 'center' });
+          throw new Error('以下各列各級數量都是 0，請至少為一個等級填數量，不需要的請按「刪除」：' + saved.map(rowLabel).join('、'));
+        }
+        const skipped = empty.map(rowLabel);
+        const skip = new Set(empty);
+        const all = layoutParts();
+        const parts = [...body.querySelectorAll('tr[data-row]')].map((row, index) => skip.has(row) ? null : all[index]).filter(Boolean);
+        return save('saveKitLayout', { kitId, parts, descriptions: descriptions(), removed: [...removed] },
+          '大清冊已儲存。' + (skipped.length ? '未填數量的 ' + skipped.length + ' 列沒有加入：' + skipped.join('、') + '。' : ''), () => { state.kitEdit = ''; state.optionEditor = null; });
+      });
     });
   }
 
