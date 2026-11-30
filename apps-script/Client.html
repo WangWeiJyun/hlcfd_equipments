@@ -29,7 +29,7 @@
   const catalogNames = { Units: '消防單位', Groups: '功能群組', Equipment: '器材型號' };
   const text = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const amt = value => number.format(value);
-  const money = value => 'NT$ ' + amt(value);
+  const money = value => (value < 0 ? '-NT$ ' + amt(-value) : 'NT$ ' + amt(value));
   const label = (items, id) => items.find(item => item.id === id)?.name || '—';
   // 器材以「品牌＋型號」為主；副廠沒有品牌型號時以名稱為主，另一項附在括號內（與伺服器的 equipmentText 相同）。
   const brandModel = item => [item?.brand, item?.model].filter(Boolean).join(' ');
@@ -2446,14 +2446,24 @@
       whole('budget', '預算金額（元）', plan?.budget ?? '', 0, 1000000000)) + '<div>' + btn(plan ? '更新採購案' : '建立採購案', 'primary') + '</div>');
     let detail = '';
     if (plan) {
-      const metrics = '<div class="metrics">' + [['核列預算', plan.budget], ['選品總額', total], ['預算餘額', plan.budget - total]].map(([name, value]) =>
-        '<div class="metric"><span>' + text(name) + '</span><b>' + money(value) + '</b></div>').join('') + '</div>';
+      // 選品可超過預算：預算餘額顯示負數並標紅，確認採購時才須在預算內。
+      const metrics = '<div class="metrics">' + [['核列預算', plan.budget], ['選品總額', total], [plan.budget - total < 0 ? '預算餘額（超出預算）' : '預算餘額', plan.budget - total]].map(([name, value]) =>
+        '<div class="metric' + (value < 0 ? ' over-budget' : '') + '"><span>' + text(name) + '</span><b>' + money(value) + '</b></div>').join('') + '</div>';
+      // 最新價格：器材主清冊、採購選品與估價單共用同一個價格；舊選品與最新價格不同時可帶入。
+      const latestOf = item => Number(purchasePrice(data.equipment.find(entry => entry.id === item.equipmentId), item.scope || '')) || 0;
+      const stale = items.filter(item => latestOf(item) && latestOf(item) !== item.unitPrice);
+      const latestNote = item => editable && latestOf(item) && latestOf(item) !== item.unitPrice ? '<small class="item-spec latest-price">最新價格 ' + money(latestOf(item)) + '</small>' +
+        action('帶入最新價格', 'latestPrice', item.id) : '';
       const remaining = item => {
         const totals = allocTotals(item.id);
         const spare = item.spare || 0;
         return { regular: item.quantity - spare - totals.regular, spare: spare - totals.spare, store: totals.store - totals.transfer };
       };
-      const rows = items.map(item => [text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice), amt(item.quantity) + ' ' + text(item.measure) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''), money(item.unitPrice),
+      const rows = items.map(item => [text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice),
+        (editable ? '<span class="inline-edit"><input type="number" class="inline-num" min="0" max="100000" step="1" value="' + item.quantity + '" data-item-qty="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '數量">' + text(item.measure) + '</span>'
+          : amt(item.quantity) + ' ' + text(item.measure)) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''),
+        (editable ? '<span class="inline-edit">NT$<input type="number" class="inline-num price" min="0" max="1000000000" step="1" value="' + item.unitPrice + '" data-item-price="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '採購單價"></span>' + latestNote(item)
+          : money(item.unitPrice)),
         money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
         ...(editable ? ['<div class="buttons">' + action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
       const selector = editable ? panel('選品與數量', form('item-form', group('<label>器材<select name="equipmentId" required>' + itemOptions() + '</select></label>' +
@@ -2461,7 +2471,8 @@
         whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
         '<div id="clear-item-filter" hidden><button type="button" class="btn small">取消帶入，顯示全部器材</button></div>' +
         help('備品含在採購數量內，例如採購 10 條其中備品 2 條；系統需要量只計非備品，備品配發時另外記錄去向。') +
-        help('同一功能群組限選一款；有耗材的功能群組可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
+        help('同一功能群組限選一款；有耗材的功能群組可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') +
+        help('採購單價預設為該器材的最新價格；改填的單價會成為最新價格，同步到器材主清冊與其他草稿採購案（已確認的採購案不變）。選品可超過預算，確認採購時須在預算內。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
       const lines = data.planKits.filter(line => line.planId === plan.id);
       const needs = planNeedsOf(plan.id);
       const kitForm = editable ? planKitPanel(plan) : '';
@@ -2538,9 +2549,10 @@
       });
       const sparePanel = spareRows.length ? panel('備品去向', table(['器材', '備品數', '已發分隊', '局倉庫現存', '尚未分配'], spareRows)) : '';
       detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
-        action('匯出 CSV', 'exportPlan', plan.id) + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
+        (editable && stale.length ? action('全部帶入最新價格（' + stale.length + '）', 'refreshPrices', plan.id) : '') + action('匯出 CSV', 'exportPlan', plan.id) + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
         table(['器材／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
+        (editable && items.length ? help('可直接修改數量與採購單價，離開欄位即儲存；採購單價會同步為該器材的最新價格（器材主清冊與其他草稿採購案）。數量改為 0 即移除。') : '') +
         '</section>' + setPanel + refillPanel + selector + allocation + sparePanel +
         (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
           '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。</p>' +
@@ -2555,16 +2567,24 @@
   function quotes() {
     const data = state.data;
     const quote = data.quotes.find(entry => entry.id === state.quoteId && !entry.deletedAt);
-    const current = quote ? data.quoteLinks.filter(link => link.quoteId === quote.id).map(link => link.equipmentId) : [];
-    const checklist = '<fieldset><legend>關聯器材</legend><div class="checklist">' + (data.equipment.length ? data.equipment.map(entry =>
-      '<label class="inline"><input type="checkbox" name="equipmentIds" value="' + text(entry.id) + '" ' +
-      (current.includes(entry.id) ? 'checked' : '') + '>' + text(equipmentLabel(entry)) + '</label>').join('') : help('請先新增器材。')) + '</div></fieldset>';
+    const currentLinks = quote ? data.quoteLinks.filter(link => link.quoteId === quote.id) : [];
+    const current = currentLinks.map(link => link.equipmentId);
+    // 每項器材可填估價單上的單價（選填）：新填或改過的單價會成為該器材的最新價格，同步器材主清冊與草稿採購案。
+    const checklist = '<fieldset><legend>關聯器材與估價單價</legend>' + help('勾選這份估價單包含的器材，並填估價單上的單價（選填）。填寫的單價會成為該器材的最新價格，同步到器材主清冊與草稿採購案。') +
+      '<div class="quote-items">' + (data.equipment.length ? data.equipment.map(entry => {
+        const link = currentLinks.find(item => item.equipmentId === entry.id);
+        return '<div class="quote-item"><label class="inline"><input type="checkbox" name="equipmentIds" value="' + text(entry.id) + '" ' + (link ? 'checked' : '') + '>' + text(equipmentLabel(entry)) +
+          '<small class="item-spec">目前價格 ' + (entry.price ? money(entry.price) : '未設定') + '</small></label>' +
+          '<input type="number" class="inline-num price" name="quotePrice-' + text(entry.id) + '" min="0" max="1000000000" step="1" value="' + text(link?.price ?? '') + '" placeholder="估價單價" aria-label="' + text(equipmentLabel(entry)) + '估價單價"></div>';
+      }).join('') : help('請先新增器材。')) + '</div></fieldset>';
     const uploading = quote ? help(quote.name) : input('file', '估價單 PDF（上限 3 MiB）', '', 'file', 'required accept="application/pdf,.pdf"');
     const control = panel(quote ? '調整估價單關聯' : '上傳估價單', form('quote-form', uploading + checklist +
       '<div class="buttons">' + btn(quote ? '儲存關聯' : '上傳並關聯', 'primary') +
       (quote ? action('返回上傳', 'newQuote', '') : '') + '</div>'));
-    const links = quoteId => data.quoteLinks.filter(link => link.quoteId === quoteId).map(link => data.equipment.find(entry => entry.id === link.equipmentId))
-      .filter(Boolean).map(equipmentLabel).join('、');
+    const links = quoteId => data.quoteLinks.filter(link => link.quoteId === quoteId).map(link => {
+      const entry = data.equipment.find(item => item.id === link.equipmentId);
+      return entry ? equipmentLabel(entry) + (link.price ? '（' + money(link.price) + '）' : '') : '';
+    }).filter(Boolean).join('、');
     const listing = panel('估價單清單', table(['檔案名稱', '關聯器材', '操作'], data.quotes.filter(entry => !entry.deletedAt).map(entry =>
       [text(entry.name), text(links(entry.id)), '<div class="buttons">' + action('下載 PDF', 'downloadQuote', entry.id) +
         action('編輯關聯', 'editQuote', entry.id) + action('刪除', 'deleteQuote', entry.id, 'small danger') + '</div>'])));
@@ -2920,7 +2940,7 @@
     demands: '依年度與消防單位填報需求、發起或回報調查，並查閱彙整。',
     stock: '各單位最新數量與缺額，依大隊、單位、系統或標籤篩選，看出什麼缺最多。',
     procurement: '控管預算、確認品項並登錄配發。',
-    quotes: '一份 PDF 可關聯多項器材，每項器材也可掛載多份估價單。',
+    quotes: '一份 PDF 可關聯多項器材，每項器材也可掛載多份估價單。可填各器材的估價單價，作為最新價格。',
     history: '查詢已登錄的採購配發紀錄，登錄錯誤時可刪除。',
     settings: '指派帳號權限、管理備份並查閱異動。'
   };
@@ -3356,6 +3376,21 @@
       equipment.form.elements.spare.value = picked?.spare || 0;
       itemPrice();
     });
+    // 選品明細直接修改數量或採購單價，離開欄位即儲存。
+    document.querySelectorAll('[data-item-qty], [data-item-price]').forEach(field => field.addEventListener('change', () => {
+      const item = state.data.items.find(row => row.id === (field.dataset.itemQty || field.dataset.itemPrice));
+      const plan = selectedPlan();
+      const value = Number(field.value);
+      if (!item || !plan || !Number.isInteger(value) || value < 0) { notify('請輸入 0 以上的整數。', true); return; }
+      const quantity = field.dataset.itemQty ? value : item.quantity;
+      if (!quantity && !confirm('數量改為 0 會移除這項選品，確定繼續？')) { field.value = item.quantity; return; }
+      run(() => save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, scope: item.scope || '',
+        quantity, unitPrice: field.dataset.itemPrice ? value : item.unitPrice, spare: Math.min(item.spare || 0, quantity) },
+        !quantity ? '選品已移除。' : field.dataset.itemPrice ? (value ? '採購單價已更新，並同步為最新價格。' : '採購單價已更新。') : '數量已更新。'));
+    }));
+    document.querySelectorAll('[data-item-qty], [data-item-price]').forEach(field => field.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); field.blur(); }
+    }));
     bind('item-form', f => {
       const plan = selectedPlan();
       const [groupId, equipmentId] = String(f.get('equipmentId')).split('|');
@@ -3441,10 +3476,11 @@
     bind('quote-form', async (f, element) => {
       const equipmentIds = f.getAll('equipmentIds');
       if (!equipmentIds.length) throw new Error('請勾選至少一項器材。');
-      if (state.quoteId) return save('linkQuote', { quoteId: state.quoteId, equipmentIds }, '估價單關聯已儲存。', () => { state.quoteId = ''; });
+      const prices = Object.fromEntries(equipmentIds.map(id => [id, f.get('quotePrice-' + id) === '' ? '' : Number(f.get('quotePrice-' + id))]));
+      if (state.quoteId) return save('linkQuote', { quoteId: state.quoteId, equipmentIds, prices }, '估價單關聯已儲存。', () => { state.quoteId = ''; });
       const file = f.get('file');
       const base64 = await readPdf(file);
-      return save('uploadQuote', { name: file.name, base64, equipmentIds, operationId: operation(element, JSON.stringify([file.name, base64, equipmentIds])) },
+      return save('uploadQuote', { name: file.name, base64, equipmentIds, prices, operationId: operation(element, JSON.stringify([file.name, base64, equipmentIds, prices])) },
         '估價單已上傳並關聯器材。');
     });
     const role = $('#user-form [name="role"]');
@@ -3612,6 +3648,14 @@
       equipment.focus();
       notify('已帶入「' + purchaseName(groupId, scope) + '」需要的數量，請確認型號與單價後儲存選品。');
     },
+    latestPrice: id => {
+      const plan = selectedPlan();
+      const item = state.data.items.find(row => row.id === id);
+      const latest = Number(purchasePrice(state.data.equipment.find(entry => entry.id === item.equipmentId), item.scope || '')) || 0;
+      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, scope: item.scope || '',
+        quantity: item.quantity, unitPrice: latest, spare: item.spare || 0 }, '已帶入最新價格 ' + money(latest) + '。');
+    },
+    refreshPrices: id => save('refreshPlanPrices', { planId: id, version: selectedPlan().version }, '已全部帶入最新價格。'),
     removeItem: id => {
       if (!confirm('確定移除這項選品？')) return;
       const plan = selectedPlan();

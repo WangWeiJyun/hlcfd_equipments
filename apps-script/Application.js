@@ -33,6 +33,7 @@ function createFEMApp_() {
     savePlanKits: FEM.staff,
     importPlanKits: FEM.staff,
     selectItem: FEM.staff,
+    refreshPlanPrices: FEM.staff,
     confirmPlan: FEM.staff,
     reopenPlan: FEM.staff,
     allocate: FEM.staff,
@@ -47,7 +48,7 @@ function createFEMApp_() {
   };
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
-    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation };
   const backupVersion = 1;
 
@@ -124,7 +125,7 @@ function createFEMApp_() {
         JSON.stringify(links) === JSON.stringify([...new Set(input.equipmentIds)].sort()), '上傳交易已存在，內容須一致。');
       return { id };
     }
-    FEM.quoteLinks(data, id, input.equipmentIds);
+    FEM.quoteLinks(data, id, input.equipmentIds, input.prices, context);
     const driveId = runtime.create(name, content.bytes);
     try {
       data.Quotes.push({ id, name, driveId, size: content.bytes.length, sha256: content.sha256, createdAt: context.now, createdBy: context.user.email, deletedAt: '' });
@@ -208,7 +209,7 @@ function createFEMApp_() {
             continue;
           }
           if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
-          if ((optional.includes(column) || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
+          if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
           else if (column === 'active' || column === 'colorCoded' || column === 'unitAddon') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
@@ -353,7 +354,7 @@ function createFEMApp_() {
     }
     for (const plan of data.Plans) {
       FEM.year(plan.year);
-      FEM.ensure(['DRAFT', 'CONFIRMED'].includes(plan.status) && plan.version >= 1 && FEM.planTotal(data, plan.id) <= plan.budget &&
+      FEM.ensure(['DRAFT', 'CONFIRMED'].includes(plan.status) && plan.version >= 1 && (plan.status === 'DRAFT' || FEM.planTotal(data, plan.id) <= plan.budget) &&
         (plan.status === 'DRAFT' || data.PlanItems.some(item => item.planId === plan.id)), '備份採購案狀態或預算有誤。');
     }
     for (const item of data.PlanItems) {
@@ -473,7 +474,7 @@ function createFEMApp_() {
     const quote = FEM.row(data.Quotes, input.quoteId, '估價單');
     if (action === 'deleteQuote') return deleteQuote(runtime, before, data, context, quote);
     FEM.ensure(!quote.deletedAt, '這張估價單已刪除。');
-    FEM.quoteLinks(data, quote.id, input.equipmentIds);
+    FEM.quoteLinks(data, quote.id, input.equipmentIds, input.prices, context);
     FEM.audit(data, context, 'LINK_QUOTE', quote.id);
     runtime.write(before, data);
     return { id: quote.id };

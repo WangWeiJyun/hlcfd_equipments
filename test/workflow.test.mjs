@@ -633,20 +633,75 @@ test('同群組換品牌、數量調整、預算、CSV 及狀態鎖定', () => {
   const plan = act('savePlan', { year, name: '=模擬公式', budget: 40000 }, role.PROCUREMENT);
   const first = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, quantity: 2, unitPrice: 9500 }, role.PROCUREMENT);
   const alternative = 'equipment-rope-b';
-  assert.throws(() => act('selectItem', { planId: plan.id, version: first.version, equipmentId: alternative, quantity: 4, unitPrice: 10200 }), /超過採購預算/);
+  // 選品可超過預算，預算餘額為負數；確認採購時才須在預算內。
+  const over = act('selectItem', { planId: plan.id, version: first.version, equipmentId: alternative, quantity: 4, unitPrice: 10200 });
+  assert.match(act('exportPlan', { planId: plan.id }), /"40800","40000","-800"/);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: over.version }), /超過預算 800 元/);
   assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /已更新/);
-  const second = act('selectItem', { planId: plan.id, version: first.version, equipmentId: alternative, quantity: 3, unitPrice: 10200 });
+  const second = act('selectItem', { planId: plan.id, version: over.version, equipmentId: alternative, quantity: 3, unitPrice: 10200 });
   assert.equal(act('dashboard').items.length, 1);
   assert.equal(act('dashboard').items[0].equipmentId, alternative);
-  assert.throws(() => act('savePlan', { planId: plan.id, version: second.version, year, name: '模擬', budget: 30000 }), /預算不得低於/);
+  const lowered = act('savePlan', { planId: plan.id, version: second.version, year, name: '=模擬公式', budget: 30000 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: lowered.version }), /超過預算 600 元/);
+  const restored = act('savePlan', { planId: plan.id, version: lowered.version, year, name: '=模擬公式', budget: 40000 });
   const csv = act('exportPlan', { planId: plan.id }, role.VIEWER);
   assert.ok(csv.startsWith('\uFEFF'));
   assert.match(csv, /"'=模擬公式"/);
   assert.match(csv, /"30600","40000","9400"/);
   assert.throws(() => act('exportPlan', { planId: plan.id }, role.UNIT), /無權/);
-  const confirmed = act('confirmPlan', { planId: plan.id, version: second.version });
+  const confirmed = act('confirmPlan', { planId: plan.id, version: restored.version });
   assert.equal(confirmed.status, 'CONFIRMED');
   assert.throws(() => act('selectItem', { planId: plan.id, version: confirmed.version, equipmentId: alternative, quantity: 0 }), /鎖定/);
+});
+
+test('同一器材全系統只有一個最新價格：主清冊、採購選品與估價單互相同步，已確認的採購案保留原單價', () => {
+  const { act } = fresh();
+  const price = () => act('dashboard').equipment.find(entry => entry.id === equipmentId).price;
+  const itemPrice = planId => act('dashboard').items.find(item => item.planId === planId).unitPrice;
+  let a = act('savePlan', { year, name: '模擬甲案', budget: 1000000 }, role.PROCUREMENT);
+  let b = act('savePlan', { year, name: '模擬乙案', budget: 1000000 });
+  let done = act('savePlan', { year, name: '模擬已確認案', budget: 1000000 });
+  a = act('selectItem', { planId: a.id, version: a.version, equipmentId, quantity: 2, unitPrice: 9500 });
+  b = act('selectItem', { planId: b.id, version: b.version, equipmentId, quantity: 1, unitPrice: 9500 });
+  done = act('selectItem', { planId: done.id, version: done.version, equipmentId, quantity: 1, unitPrice: 9500 });
+  done = act('confirmPlan', { planId: done.id, version: done.version });
+  // 採購選品改單價：主清冊與其他草稿採購案同步。
+  a = act('selectItem', { planId: a.id, version: a.version, equipmentId, quantity: 2, unitPrice: 9800 });
+  assert.equal(price(), 9800);
+  assert.equal(itemPrice(b.id), 9800);
+  assert.equal(itemPrice(done.id), 9500);
+  // 主清冊改單價：草稿採購案同步。
+  const model = act('dashboard').equipment.find(entry => entry.id === equipmentId);
+  act('saveCatalog', { table: 'Equipment', ...model, groupIds: [groupId], price: 9900 }, role.INSTRUCTOR);
+  assert.equal(itemPrice(a.id), 9900);
+  // 估價單新填單價為最新價格；重存相同單價不覆蓋之後的更新。
+  const pdf = Buffer.from('%PDF-1.4\n模擬估價單\n').toString('base64');
+  const quote = act('uploadQuote', { name: '模擬估價單.pdf', base64: pdf, equipmentIds: [equipmentId], prices: { [equipmentId]: 9700 }, operationId: 'quote-price-0001' }, role.PROCUREMENT);
+  assert.equal(price(), 9700);
+  assert.equal(itemPrice(b.id), 9700);
+  assert.equal(act('dashboard').quoteLinks.find(link => link.quoteId === quote.id).price, 9700);
+  b = act('dashboard').plans.find(plan => plan.id === b.id);
+  act('selectItem', { planId: b.id, version: b.version, equipmentId, quantity: 1, unitPrice: 9600 });
+  act('linkQuote', { quoteId: quote.id, equipmentIds: [equipmentId], prices: { [equipmentId]: 9700 } });
+  assert.equal(price(), 9600);
+  assert.throws(() => act('linkQuote', { quoteId: quote.id, equipmentIds: [equipmentId], prices: { [equipmentId]: -1 } }), /估價單價/);
+  // 帶入最新價格：沒有同步過的舊選品一次改為最新價格。
+  let current = act('dashboard').plans.find(plan => plan.id === a.id);
+  const target = act('dashboard').equipment.find(entry => entry.id === equipmentId);
+  assert.equal(itemPrice(a.id), 9600);
+  const restored = memoryEnvironment({ admin: 'newadmin@example.invalid' }).act;
+  restored('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(restored('dashboard').quoteLinks[0].price, 9700);
+  current = act('refreshPlanPrices', { planId: current.id, version: current.version });
+  assert.equal(current.changed, 0);
+  assert.equal(target.price, 9600);
+  // 單價留 0 不會覆蓋最新價格；按「帶入最新價格」後改為最新價格。
+  b = act('dashboard').plans.find(plan => plan.id === b.id);
+  b = act('selectItem', { planId: b.id, version: b.version, equipmentId, quantity: 1, unitPrice: 0 });
+  assert.equal(price(), 9600);
+  assert.equal(itemPrice(b.id), 0);
+  assert.equal(act('refreshPlanPrices', { planId: b.id, version: b.version }).changed, 1);
+  assert.equal(itemPrice(b.id), 9600);
 });
 
 test('採購配發會防止超發及重複登錄，歷史留存當時名稱', () => {
