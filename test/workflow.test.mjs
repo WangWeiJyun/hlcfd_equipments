@@ -1113,6 +1113,28 @@ test('系統的主件與耗材各自計量，分項採購可只確認耗材', ()
   assert.match(restored('exportPlan', { planId: plan.id }), /只買耗材：膠帶）","捲","9","50","450"/);
 });
 
+test('全套列可改為主件、耗材兩列，原列與新列同一次儲存；已使用的列不可刪除', () => {
+  const { act } = fresh();
+  const group = act('saveCatalog', { table: 'Groups', name: '模擬貼膜組', measure: '台', active: true }, role.INSTRUCTOR);
+  const kit = act('saveKit', { name: '模擬破壞系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: group.id, q1: 1, q2: 1, q3: 2 }] }, role.INSTRUCTOR);
+  const full = act('dashboard').kitParts.find(part => part.kitId === kit.id);
+  act('saveCatalog', { table: 'Groups', id: group.id, name: group.name, measure: group.measure, tags: '', active: true,
+    baseName: '貼膜台', refillName: '貼膜', refillMeasure: '捲' }, role.INSTRUCTOR);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: full.id, groupId: group.id, q1: 1, q2: 1, q3: 2 }], removed: [full.id] }), /同時儲存與刪除/);
+  act('saveKitLayout', { kitId: kit.id, removed: [full.id], parts: [
+    { groupId: group.id, scope: 'BASE', q1: 1, q2: 1, q3: 1 },
+    { groupId: group.id, scope: 'REFILL', q1: 2, q2: 4, q3: 6 }
+  ] }, role.INSTRUCTOR);
+  const parts = act('dashboard').kitParts.filter(part => part.kitId === kit.id);
+  assert.deepEqual(parts.map(part => [part.scope, part.q3]), [['BASE', 1], ['REFILL', 6]]);
+  const refill = parts.find(part => part.scope === 'REFILL');
+  act('saveDemand', { year, kitId: kit.id, unitId, quantity: 1, owned: { [refill.id]: 1 } }, role.PROCUREMENT);
+  const base = parts.find(part => part.scope === 'BASE');
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: base.id, groupId: group.id, scope: 'BASE', q1: 1, q2: 1, q3: 1 }], removed: [refill.id] }, role.INSTRUCTOR), /已有數量/);
+  assert.equal(act('dashboard').kitParts.filter(part => part.kitId === kit.id).length, 2);
+});
+
 test('指定單位在基礎分級外加配固定套組，需求與採購保留組數快照', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);

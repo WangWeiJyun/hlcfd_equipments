@@ -182,7 +182,26 @@ try {
   await status('已新增品項「模擬庚牌 S-1」。');
   await stretcherRow.getByText('品項：模擬庚牌 S-1').waitFor();
   assert.equal(await stretcherRow.locator('[name="q1"]').inputValue(), '1');
-  await stretcherRow.getByRole('button', { name: '移除' }).click();
+  // 在大清冊直接設定耗材：該列改為主件、耗材兩列，沿用原數量並可分開調整。
+  await stretcherRow.getByRole('button', { name: '＋ 設定耗材（主件與耗材分開設數量）' }).click();
+  await quick.getByLabel('主件（例如膠帶台）').fill('模擬擔架本體');
+  await quick.getByLabel('耗材（例如膠帶）').fill('模擬固定帶');
+  await quick.getByLabel(/耗材計量單位/).fill('條');
+  await quick.getByRole('button', { name: '儲存耗材設定' }).click();
+  await status('已改為主件、耗材兩列，請調整各級數量後按「儲存大清冊」。');
+  const stretcherBase = kitGrid.locator('tr[data-row][data-scope="BASE"]').filter({ hasText: '模擬軟式擔架｜主件：模擬擔架本體' });
+  const stretcherRefill = kitGrid.locator('tr[data-row][data-scope="REFILL"]').filter({ hasText: '模擬軟式擔架｜耗材：模擬固定帶' });
+  assert.equal(await stretcherBase.locator('[name="q1"]').inputValue(), '1');
+  assert.equal(await stretcherRefill.locator('[name="q1"]').inputValue(), '1');
+  await stretcherRefill.locator('[name="q3"]').fill('6');
+  assert.equal(await stretcherBase.locator('[name="q3"]').inputValue(), '0');
+  await stretcherBase.getByRole('button', { name: '移除' }).click();
+  await stretcherRefill.getByRole('button', { name: '移除' }).click();
+  // 有耗材的功能群組直接選取時，一次加入主件與耗材兩列。
+  await kitGrid.locator('[data-add-group]').selectOption({ label: '模擬軟式擔架' });
+  assert.equal(await kitGrid.locator('tr[data-row]').filter({ hasText: '模擬軟式擔架｜' }).count(), 2);
+  await stretcherBase.getByRole('button', { name: '移除' }).click();
+  await stretcherRefill.getByRole('button', { name: '移除' }).click();
   // 不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
   await kitGrid.locator('[data-add-group]').selectOption('group-carabiner');
   const hookRow = kitGrid.locator('tr[data-group="group-carabiner"]');
