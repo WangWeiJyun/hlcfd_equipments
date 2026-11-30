@@ -692,10 +692,19 @@
       '<button type="button" class="link-button" data-new-item="' + text(groupId) + '">＋ 新增品項</button></div>';
   };
   const sizesOf = groupId => [...new Set(state.data.kitParts.filter(part => part.groupId === groupId && part.size).map(part => part.size))];
+  // 有耗材的功能群組在大清冊分「主件」「耗材」兩列，各級數量分開設定；舊的「全套」列（主件＋耗材同數量）仍可使用。
+  const kitPartName = (id, scope) => {
+    const group = groupOf(id);
+    if (!group?.baseName) return label(state.data.groups, id);
+    return group.name + '｜' + (scope === 'REFILL' ? '耗材：' + group.refillName : scope === 'BASE' ? '主件：' + group.baseName : '全套（' + group.baseName + '＋' + group.refillName + '）');
+  };
+  const refillTools = (id, scope) => scope ? '' : hasRefill(id)
+    ? '<button type="button" class="link-button" data-split-refill>改為主件、耗材分開設定數量</button>'
+    : '<button type="button" class="link-button" data-set-refill="' + text(id) + '">＋ 設定耗材（主件與耗材分開設數量）</button>';
   function groupRow(part, groupId, canEdit, scope = part?.scope || '') {
     const id = part?.groupId || groupId;
     const measure = purchaseMeasure(id, scope);
-    const name = purchaseName(id, scope) + (part?.size ? '（' + part.size + '）' : '');
+    const name = kitPartName(id, scope) + (part?.size ? '（' + part.size + '）' : '');
     const variants = scope ? [] : groupVariants(id);
     const byLength = !scope && (variants.includes('LENGTH') || Boolean(part?.length));
     const byColor = !scope && (variants.includes('COLOR') || Boolean(part?.colorCoded));
@@ -714,12 +723,12 @@
       (!byColor ? '' : '<label class="inline"><input type="checkbox" name="colorCoded" ' + (part?.colorCoded ? 'checked' : '') + '>顏色代號區分</label>') + basisFields(part) + noteField(part) + '</div>'
       : (part.length ? '<small class="muted">每條 ' + amt(part.length) + ' ' + text(measure) + '</small>' : '') +
         (part.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '') + noteText(part);
-    const drop = canEdit ? '<span class="row-tools">' + (part ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') + '</span>' : '';
+    const drop = canEdit ? '<span class="row-tools">' + (part?.id ? remove('deleteKitPart', part.id) : '<button type="button" class="btn small danger" data-remove-row>移除</button>') + '</span>' : '';
     if (!canEdit) return '<tr data-row data-part="' + text(part.id) + '" data-group="' + text(id) + '" data-scope="' + text(scope) + '" data-measure="' + text(measure) + '"><th scope="row">' +
       rowName(name, measure) + spec + '</th>' + cells + '</tr>';
     const summary = summaryOf([part?.length ? '每條 ' + amt(part.length) + ' ' + measure : '', part?.size ? '尺寸 ' + part.size : '', part?.colorCoded ? '顏色代號' : '', basisSummary(part), part?.note ? '有備註' : '']);
-    return '<tr class="editable' + rowState(part) + '" data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-scope="' + text(scope) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(true) +
-      rowHead(rowName(name, measure), summary, !part) + '<div class="row-body">' + modelsLine(id) + spec + drop + '</div></th>' + cells + '</tr>';
+    return '<tr class="editable' + rowState(part?.id ? part : null) + '" data-row data-part="' + text(part?.id || '') + '" data-group="' + text(id) + '" data-scope="' + text(scope) + '" data-measure="' + text(measure) + '"><th scope="row">' + rowHandle(true) +
+      rowHead(rowName(name, measure), summary, !part?.id) + '<div class="row-body">' + modelsLine(id) + refillTools(id, scope) + spec + drop + '</div></th>' + cells + '</tr>';
   }
   function choiceRows(part, canEdit) {
     const name = canEdit ? '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如提拉組合" aria-label="組合名稱">' : rowName(part.name);
@@ -799,7 +808,7 @@
     const result = { low: 0, high: 0, missing: new Set(), perPeople: [] };
     const cost = (groupId, quantity, scope) => {
       const price = groupPrice(groupId, '', scope);
-      if (!price) { result.missing.add(purchaseName(groupId, scope)); return [0, 0]; }
+      if (!price) { result.missing.add(kitPartName(groupId, scope)); return [0, 0]; }
       return [price[0] * quantity, price[1] * quantity];
     };
     for (const part of partsOf(kitId)) {
@@ -854,10 +863,11 @@
     const rows = parts.map(part => part.groupId ? groupRow(part, '', canEdit) : isSet(part) ? setRow(part, canEdit) : choiceRows(part, canEdit)).join('');
     const adders = canEdit ? '<div class="grid-adders"><label>加入功能群組<select data-add-group>' + option('選擇功能群組', '', '') + option('＋ 新增功能群組…', '__new_group__', '') +
       groupOptgroups(state.data.groups.filter(group => group.active), '') +
-      ['BASE', 'REFILL'].map(scope => {
+      // 有耗材的功能群組直接選取時加入主件、耗材兩列；也可只加其中一列，或加入主件＋耗材同數量的全套列。
+      [['BASE', '只加主件列'], ['REFILL', '只加耗材列'], ['FULL', '全套列（主件＋耗材同數量）']].map(([scope, caption]) => {
         const entries = state.data.groups.filter(group => group.active && group.baseName);
-        return entries.length ? '<optgroup label="' + scopeNames[scope] + '">' +
-          entries.map(group => option(group.name + '｜' + scopeLabel(group.id, scope), purchaseKey(group.id, scope), '')).join('') + '</optgroup>' : '';
+        return entries.length ? '<optgroup label="' + caption + '">' +
+          entries.map(group => option(kitPartName(group.id, scope === 'FULL' ? '' : scope), group.id + '|' + scope, '')).join('') + '</optgroup>' : '';
       }).join('') + '</select></label>' +
       '<button type="button" class="btn" data-add-set>＋ 加入套組</button>' +
       '<button type="button" class="btn" data-add-addon>＋ 加入單位加配套組</button>' +
@@ -905,12 +915,30 @@
           return;
         }
         const [groupId, scope = ''] = event.target.value.split('|');
+        event.target.value = '';
         if (!groupId) return;
         clearEmpty();
-        body.insertAdjacentHTML('beforeend', groupRow(null, groupId, true, scope));
-        event.target.value = '';
-        body.lastElementChild.querySelector('input')?.focus();
+        const scopes = scope === 'FULL' ? [''] : scope ? [scope] : hasRefill(groupId) ? ['BASE', 'REFILL'] : [''];
+        const missing = scopes.filter(item => !rowOf(groupId, item));
+        if (!missing.length) { notify('「' + kitPartName(groupId, scopes[0]) + '」已在大清冊中，請直接調整各級數量。', true); return; }
+        const first = body.children.length;
+        body.insertAdjacentHTML('beforeend', missing.map(item => groupRow(null, groupId, true, item)).join(''));
+        body.children[first].querySelector('input')?.focus();
       });
+      // 同一功能群組、同一購買內容且不分長度與尺寸的列只能有一列。
+      const rowOf = (groupId, scope) => [...body.querySelectorAll('tr[data-row]')].find(row => row.dataset.group === groupId && (row.dataset.scope || '') === scope &&
+        !row.querySelector('[name="length"]')?.value && !row.querySelector('[name="size"]')?.value.trim());
+      // 全套列改為主件、耗材兩列：沿用原本各級數量，原列在儲存大清冊時一併刪除。
+      const removed = new Set();
+      const splitRow = row => {
+        const groupId = row.dataset.group;
+        const quantities = Object.fromEntries([1, 2, 3].map(level => ['q' + level, Number(row.querySelector('[name="q' + level + '"]').value) || 0]));
+        const scopes = ['BASE', 'REFILL'].filter(scope => !rowOf(groupId, scope));
+        row.insertAdjacentHTML('afterend', scopes.map(scope => groupRow({ ...quantities, groupId, scope }, groupId, true, scope)).join(''));
+        if (row.dataset.part) removed.add(row.dataset.part);
+        row.remove();
+        notify('已改為主件、耗材兩列，請調整各級數量後按「儲存大清冊」。');
+      };
       grid.querySelector('[data-add-set]')?.addEventListener('click', () => {
         clearEmpty();
         body.insertAdjacentHTML('beforeend', setRow(null, true));
@@ -1036,6 +1064,21 @@
           if (created) grid.querySelectorAll('[data-models="' + CSS.escape(newItem.dataset.newItem) + '"]').forEach(line => { line.outerHTML = modelsLine(newItem.dataset.newItem); });
           return;
         }
+        if (event.target.closest('[data-split-refill]')) { splitRow(event.target.closest('tr')); return; }
+        const setRefill = event.target.closest('[data-set-refill]');
+        if (setRefill) {
+          const groupId = setRefill.dataset.setRefill;
+          const target = setRefill.closest('tr');
+          const saved = await openQuick('refill', { groupId });
+          if (!saved) return;
+          // 同一群組的其他全套列改顯示「改為主件、耗材分開設定數量」。
+          [...body.querySelectorAll('tr[data-row]')].filter(row => row.dataset.group === groupId && !row.dataset.scope).forEach(row => {
+            row.querySelector('[data-set-refill]')?.insertAdjacentHTML('afterend', refillTools(groupId, ''));
+            row.querySelector('[data-set-refill]')?.remove();
+          });
+          splitRow(target);
+          return;
+        }
         const toggle = event.target.closest('[data-row-toggle]');
         if (toggle) {
           const head = toggle.closest('tr');
@@ -1122,7 +1165,7 @@
           return entry;
         });
       const descriptions = () => [1, 2, 3].map(level => grid.querySelector('[name="desc' + level + '"]')?.value ?? '');
-      bind(grid.id, () => save('saveKitLayout', { kitId, parts: layoutParts(), descriptions: descriptions() }, '大清冊已儲存。', () => { state.kitEdit = ''; state.optionEditor = null; }));
+      bind(grid.id, () => save('saveKitLayout', { kitId, parts: layoutParts(), descriptions: descriptions(), removed: [...removed] }, '大清冊已儲存。', () => { state.kitEdit = ''; state.optionEditor = null; }));
     });
   }
 
@@ -1270,15 +1313,23 @@
     const group = context.groupId ? state.data.groups.find(entry => entry.id === context.groupId) : null;
     const fields = kind === 'group' ?
       '<h2>新增功能群組</h2>' + input('name', '名稱（例如軟式擔架）', '', 'text', 'required maxlength="120"') + input('measure', '計量單位（例如個、件、公尺）', '', 'text', 'required maxlength="20"') +
-        tagField('標籤（可複選）', context.tags || '') + variantField(null) :
+        tagField('標籤（可複選）', context.tags || '') + variantField(null) + refillField(null) :
+      kind === 'refill' ? '<h2>設定耗材：' + text(group?.name || '') + '</h2>' + help('例如膠帶台＋膠帶。設定後大清冊改為主件、耗材兩列，各級數量分開填；採購與需求填報也可只買主件或耗材。') +
+        input('baseName', '主件（例如膠帶台）', '', 'text', 'required maxlength="40"') + input('refillName', '耗材（例如膠帶）', '', 'text', 'required maxlength="40"') +
+        input('refillMeasure', '耗材計量單位（選填，例如捲；留白沿用「' + (group?.measure || '') + '」）', '', 'text', 'maxlength="20"') :
       '<h2>新增品項：' + text(group?.name || '') + '</h2>' + group_(input('brand', '品牌', '', 'text', 'maxlength="120"') + input('model', '型號', '', 'text', 'maxlength="120"')) +
         input('name', '名稱（副廠沒有品牌型號時填寫）', '', 'text', 'maxlength="120"') + input('spec', '規格（選填）', '', 'text', 'maxlength="200"') +
         group_(input('price', '參考單價（元）', '', 'number', 'min="0" max="1000000000" step="1"') +
           '<label>種類<select name="category">' + option('未分類', '', '') + option(categoryNames.CONSUMABLE, 'CONSUMABLE', '') + option(categoryNames.DURABLE, 'DURABLE', '') + '</select></label>') +
         input('colors', '顏色清單（選填，以「、」分隔，例如紅、藍）', '', 'text', 'maxlength="300"') + help('單價 1 萬元以上自動列為財產。');
-    dialog.innerHTML = '<form method="dialog" id="quick-form">' + fields + '<p class="quick-error" role="alert" hidden></p><div class="buttons">' + btn(kind === 'group' ? '建立功能群組' : '建立品項', 'primary') +
+    dialog.innerHTML = '<form method="dialog" id="quick-form">' + fields + '<p class="quick-error" role="alert" hidden></p><div class="buttons">' + btn({ group: '建立功能群組', refill: '儲存耗材設定', item: '建立品項' }[kind], 'primary') +
       '<button type="button" class="btn" data-quick-cancel>取消</button></div></form>';
     dialog.showModal();
+    dialog.querySelector('[data-refill-toggle]')?.addEventListener('change', event => {
+      const area = dialog.querySelector('.refill-area');
+      area.hidden = !event.target.checked;
+      area.querySelectorAll('[name="baseName"], [name="refillName"]').forEach(field => { field.required = event.target.checked; });
+    });
     dialog.querySelector('input')?.focus();
     return new Promise(resolve => {
       const formElement = dialog.querySelector('form');
@@ -1290,7 +1341,9 @@
         const error = dialog.querySelector('.quick-error');
         error.hidden = true;
         const payload = kind === 'group'
-          ? { table: 'Groups', name: f.get('name'), measure: f.get('measure'), tags: readTags(f), active: true, variants: readVariants(f, false) }
+          ? { table: 'Groups', name: f.get('name'), measure: f.get('measure'), tags: readTags(f), active: true, variants: readVariants(f, false), ...readRefill(f) }
+          : kind === 'refill' ? { table: 'Groups', id: group.id, name: group.name, measure: group.measure, tags: group.tag || '', active: group.active,
+            baseName: f.get('baseName'), refillName: f.get('refillName'), refillMeasure: f.get('refillMeasure') }
           : { table: 'Equipment', groupIds: [group.id], brand: f.get('brand'), model: f.get('model'), name: f.get('name'), spec: f.get('spec'), active: true,
             price: Number(f.get('price')) || 0, category: Number(f.get('price')) >= 10000 ? 'PROPERTY' : f.get('category'),
             colors: String(f.get('colors') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean) };
@@ -1300,7 +1353,7 @@
           const created = await call('saveCatalog', payload);
           if (fresh) { state.data = fresh; fresh = null; }
           dialog.close();
-          notify(kind === 'group' ? '已新增功能群組「' + created.name + '」。' : '已新增品項「' + equipmentLabel(created) + '」。');
+          notify(kind === 'group' ? '已新增功能群組「' + created.name + '」。' : kind === 'refill' ? '已設定「' + created.name + '」的主件與耗材。' : '已新增品項「' + equipmentLabel(created) + '」。');
           resolve(created);
         } catch (failure) {
           error.textContent = failure.message || '建立失敗。';

@@ -445,6 +445,15 @@ const FEM = (() => {
     const kit = row(data.Kits, input.kitId, '系統');
     ensure(Array.isArray(input.parts) && input.parts.length <= 100, '系統內容最多 100 項。');
     if (input.descriptions !== undefined) Object.assign(kit, levelDescriptions(input.descriptions, kit));
+    // 一併刪除的列（例如全套列改為主件、耗材分列），沿用刪除時的使用檢查，與新列同一次儲存。
+    const removed = input.removed ?? [];
+    ensure(Array.isArray(removed) && removed.length <= 100, '刪除的系統內容格式有誤。');
+    for (const id of removed) {
+      const part = row(data.KitParts, id, '系統內容');
+      ensure(part.kitId === kit.id, '系統內容不屬於這個系統，請重新載入。');
+      ensure(!input.parts.some(item => item?.id === id), '同一列不可同時儲存與刪除。');
+      deleteCatalog(data, context, { table: 'KitParts', id });
+    }
     const entries = input.parts.map(part => placeKitPart(data, context, part, kit.id));
     const listed = new Set(entries.map(entry => entry.id));
     ensure(listed.size === entries.length, '同一列內容不可重複送出。');
