@@ -551,7 +551,7 @@ try {
   assert.equal(await item.getByLabel('採購數量').inputValue(), '10');
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存。');
-  await page.getByText('模擬戊牌 T-1（模擬膠帶組）（只買耗材：膠帶）').waitFor();
+  await page.locator('.data-table').getByText('模擬戊牌 T-1（模擬膠帶組）（只買耗材：膠帶）').waitFor();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: '匯出 CSV' }).click();
   assert.match((await csv).suggestedFilename(), /\.csv$/);
@@ -572,6 +572,21 @@ try {
   const spareTrail = page.locator('section.panel', { has: page.getByRole('heading', { name: '備品去向' }) }).getByRole('row').filter({ hasText: 'R-200' });
   assert.equal(await spareTrail.locator('td').nth(3).textContent(), '局倉庫現存1');
   assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
+  // 自訂配發分配：不是依系統需要量採購的器材，指定各單位數量，領取清冊依此列出，再一次依分配登錄配發。
+  const distBox = page.locator('#distribution-box');
+  const tapeItem = await distBox.getByLabel('器材').locator('option', { hasText: '只買耗材' }).getAttribute('value');
+  await distBox.getByLabel('器材').selectOption(tapeItem);
+  await distBox.getByLabel('模擬東區分隊分配數量').fill('6');
+  await distBox.getByLabel('模擬西區分隊分配數量').fill('5');
+  await distBox.getByText('超出 1').waitFor();
+  await distBox.getByLabel('模擬西區分隊分配數量').fill('4');
+  await distBox.getByText('尚餘 0').waitFor();
+  await distBox.getByRole('button', { name: '儲存分配' }).click();
+  await status('配發分配已儲存，領取清冊已依此更新。');
+  await page.getByText('已自訂分配 2 個單位').waitFor();
+  await page.locator('#distribution-box').getByRole('button', { name: '依分配登錄配發' }).click();
+  await status('已依分配登錄配發。');
+  await page.locator('#distribution-box').getByText('已發 4').waitFor();
   // 領取清冊：簽收總表（核銷用）所有單位在同一張表；各單位領取明細每個單位一份。
   await page.getByRole('button', { name: '領取清冊', exact: true }).click();
   const receipt = page.locator('.receipt-panel');
@@ -744,8 +759,8 @@ try {
   await status('帳號已刪除。');
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'viewer@example.invalid' }).count(), 0);
   await nav('配發紀錄');
-  // 一般配發與備品存入局倉庫各一筆，都刪除後局倉庫庫存也清空。
-  for (let left = 2; left > 0; left--) {
+  // 一般配發、備品存入局倉庫各一筆，加上依分配配發的兩筆，都刪除後局倉庫庫存也清空。
+  for (let left = 4; left > 0; left--) {
     const before = await page.locator('[data-action="deleteAllocation"]').count();
     await page.getByRole('row').filter({ hasText: '模擬瀏覽器採購' }).getByRole('button', { name: '刪除' }).first().click();
     await page.waitForFunction(count => document.querySelectorAll('[data-action="deleteAllocation"]').length === count - 1, before);
