@@ -2402,11 +2402,15 @@
       '<div class="sign"><span>發放人（簽章）：</span><span>承辦人（簽章）：</span><span>單位主管（簽章）：</span><span>發放日期：　　年　　月　　日</span></div></section>';
     return printShell(plan.name + ' 簽收總表', true, units.length ? body : '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
   }
+  // 應領項數只算有應領數量的器材；已發為已配發達應領數量的項數，例如「應領 7 項・已發 0／7」。
+  const receiptCount = rows => {
+    const needed = rows.filter(row => row.need);
+    return '應領 ' + amt(needed.length) + ' 項・已發 ' + amt(needed.filter(row => row.issued >= row.need).length) + '／' + amt(needed.length);
+  };
   function receiptPreview(plan) {
     const units = receiptUnits(plan);
     if (!units.length) return '<p class="empty">這個採購案目前沒有指定單位的需要量或配發紀錄。</p>';
-    return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + amt(rows.length) + ' 項，' +
-      amt(rows.filter(row => row.issued >= row.need && row.need).length) + ' 項已配發足量</span><span class="panel-tools">' +
+    return units.map(({ unitId, rows }) => '<details class="receipt-unit"><summary><b>' + text(unitName(unitId)) + '</b><span class="muted">' + receiptCount(rows) + '</span><span class="panel-tools">' +
       action('列印本單位明細', 'printUnitReceipt', plan.id + '|' + unitId) + action('下載本單位明細', 'downloadUnitReceipt', plan.id + '|' + unitId) + '</span></summary>' +
       table(['器材', '規格明細', '應領數量', '已配發'], rows.map(row => [text(row.name), text(row.spec || '—'), row.need ? amt(row.need) + ' ' + text(row.measure) : '—',
         amt(row.issued) + (row.issuedSpec ? '<small class="item-spec">' + text(row.issuedSpec) + '</small>' : '')])) + '</details>').join('');

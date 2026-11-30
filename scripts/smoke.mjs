@@ -576,6 +576,7 @@ try {
   await page.getByRole('button', { name: '領取清冊', exact: true }).click();
   const receipt = page.locator('.receipt-panel');
   const eastReceipt = receipt.locator('.receipt-unit', { hasText: '模擬東區分隊' });
+  assert.match(await eastReceipt.locator('summary .muted').textContent(), /^應領 \d+ 項・已發 \d+／\d+$/);
   await eastReceipt.locator('summary b').click();
   assert.match(await eastReceipt.innerText(), /模擬乙牌 R-200（救援繩）\t—\t—\t1$/);
   const readDownload = async (button, pattern) => {
