@@ -543,6 +543,14 @@ b.short { color: var(--danger); }
 .budget-box.over > div:last-child { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
 /* 配發規格選單與其他欄位排在同一列。 */
 #allocate-spec { display: contents; }
+/* 快速建立功能群組與品項的對話框。 */
+.quick-dialog { width: min(560px, 94vw); max-height: 88vh; border: 1px solid var(--border); border-radius: 14px; padding: 1rem 1.1rem; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); }
+.quick-dialog::backdrop { background: rgba(16, 32, 30, .45); }
+.quick-dialog form { display: grid; gap: .6rem; }
+.quick-dialog h2 { margin: 0 0 .2rem; font-size: 1.05rem; }
+.quick-error { margin: 0; color: var(--danger); font-weight: 600; }
+.row-models { display: grid; gap: .1rem; margin-bottom: .3rem; font-weight: 400; }
+.row-models small { white-space: normal; }
 /* 領取清冊預覽：每個單位一個可展開區塊。 */
 .receipt-unit { border: 1px solid var(--border); border-radius: 10px; padding: .4rem .7rem; margin-bottom: .5rem; }
 .receipt-unit > summary { cursor: pointer; display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
