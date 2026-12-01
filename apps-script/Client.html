@@ -2,7 +2,7 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', receiptPlan: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', itemKit: '', receiptPlan: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -3140,9 +3140,12 @@
           : money(item.unitPrice)),
         money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
         ...(editable ? ['<div class="buttons">' + action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
-      const selector = editable ? panel('選品與數量', form('item-form', group('<label>種類（篩選品項）<select name="itemCategory" data-item-category>' + option('全部種類', '', '') +
+      const selector = editable ? panel('選品與數量', form('item-form', group(
+        '<label>系統（篩選品項）<select name="itemKit">' + option('全部系統', '', state.itemKit) +
+        state.data.kits.filter(kit => kit.active).map(kit => option(kit.name, kit.id, state.itemKit)).join('') + '</select></label>' +
+        '<label>種類（篩選品項）<select name="itemCategory" data-item-category>' + option('全部種類', '', '') +
         Object.entries(categoryNames).map(([value, name]) => option(name, value, '')).join('') + '</select></label>' +
-        '<label>品項<select name="equipmentId" required>' + itemOptions() + '</select></label>' +
+        '<label>品項<select name="equipmentId" required>' + itemOptions('', '', state.itemKit) + '</select></label>' +
         '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000) +
         whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
         // 採購時即可分配到各單位，確認後配發時自動帶入，仍可再修改。
@@ -3653,6 +3656,7 @@
       (tab !== 'settings' || isAdmin()) && (tab !== 'procurement' || (!isUnit() && !isInstructor())) && (tab !== 'history' || !isInstructor()));
     if (!allowed.includes(state.tab)) state.tab = 'overview';
     if (!selectedPlan() && state.planId) state.planId = '';
+    if (state.itemKit && !kitOf(state.itemKit)?.active) state.itemKit = '';
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
     $('#identity').innerHTML = '<b>' + text(roleLabels[user.role]) + '</b>' + text(user.email);
@@ -3714,22 +3718,29 @@
   }
 
   // 同一型號可屬多個器材，每個選項保留實際選品的群組與型號。
-  function itemOptions(groupId = '', category = '') {
+  function itemOptions(groupId = '', category = '', kitId = '') {
     const { groups, equipment } = state.data;
-    const activeGroups = groups.filter(group => group.active && (!groupId || group.id === groupId));
+    const kitGroups = kitId ? new Set(kitStockItems(kitId).map(entry => entry.groupId)) : null;
+    const activeGroups = groups.filter(group => group.active && (!groupId || group.id === groupId) && (!kitGroups || kitGroups.has(group.id)));
     const models = equipment.filter(item => item.active && (!category || categoryOf(item) === category));
     return option('選擇品項', '', '') + groupsByTag(activeGroups).map(([name, list]) => {
-      const choices = list.flatMap(group => models.filter(item => groupIdsOf(item).includes(group.id)).map(item =>
-        option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, ''))).join('');
+      const choices = list.map(group => {
+        const options = models.filter(item => groupIdsOf(item).includes(group.id)).map(item =>
+          option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, '')).join('');
+        return options || (kitGroups ? '<option disabled>' + text(group.name + '｜沒有符合篩選的啟用品項') + '</option>' : '');
+      }).join('');
       return choices ? '<optgroup label="' + text(name) + '">' + choices + '</optgroup>' : '';
     }).join('');
   }
 
-  function filterItemOptions(groupId = '', category = $('#item-form [name="itemCategory"]')?.value || '') {
+  function filterItemOptions(groupId = '', category = $('#item-form [name="itemCategory"]')?.value || '', kitId = state.itemKit) {
     const equipment = $('#item-form [name="equipmentId"]');
     const picker = $('#item-form [name="itemCategory"]');
     if (picker && picker.value !== category) picker.value = category;
-    equipment.innerHTML = itemOptions(groupId, category);
+    if (kitId && groupId && !kitStockItems(kitId).some(entry => entry.groupId === groupId)) kitId = '';
+    state.itemKit = kitId;
+    equipment.form.elements.itemKit.value = kitId;
+    equipment.innerHTML = itemOptions(groupId, category, kitId);
     $('#clear-item-filter').hidden = !groupId;
     return equipment;
   }
@@ -4079,6 +4090,11 @@
     });
     const equipment = $('#item-form [name="equipmentId"]');
     // 依種類（財產、物品－消耗品、物品－非消耗品）篩選品項選單。
+    $('#item-form [name="itemKit"]')?.addEventListener('change', event => {
+      filterItemOptions('', undefined, event.target.value);
+      itemScope('');
+      fillItemDistribution();
+    });
     $('#item-form [name="itemCategory"]')?.addEventListener('change', event => {
       const [groupId] = String(equipment.value).split('|');
       filterItemOptions($('#clear-item-filter').hidden ? '' : groupId, event.target.value);
@@ -4103,7 +4119,7 @@
     });
     $('#clear-item-filter button')?.addEventListener('click', () => {
       equipment.form.reset();
-      filterItemOptions('', '');
+      filterItemOptions('', '', '');
       itemScope('');
       fillItemDistribution();
       equipment.focus();
@@ -4371,7 +4387,7 @@
     resetDemand: () => { state.demand = null; render(); },
     editItem: id => {
       const item = state.data.items.find(row => row.id === id);
-      const equipment = filterItemOptions();
+      const equipment = filterItemOptions('', undefined, '');
       equipment.value = item.groupId + '|' + item.equipmentId;
       if (!equipment.value) throw new Error('此品項已停用，請選擇其他品項或移除原選品。');
       itemScope(item.scope || '', false);
@@ -4408,7 +4424,7 @@
         .sort((a, b) => (purchasePrice(a, scope) || Infinity) - (purchasePrice(b, scope) || Infinity));
       const equipment = $('#item-form [name="equipmentId"]');
       if (!equipment || !candidates.length) throw new Error('請先選擇草稿採購案，且該器材需有啟用的型號。');
-      filterItemOptions(groupId, state.stockCategory);
+      filterItemOptions(groupId, state.stockCategory, state.stockKit);
       equipment.value = groupId + '|' + candidates[0].id;
       itemScope(scope);
       $('#item-form [name="quantity"]').value = entry.short * (length || 1);

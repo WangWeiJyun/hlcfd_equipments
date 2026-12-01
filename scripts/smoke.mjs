@@ -1362,6 +1362,21 @@ try {
   await issuePage.reload();
   await issueNav.getByRole('button', { name: '採購選品' }).click();
   await issuePage.locator('[name="planChooser"]').selectOption(shortagePlan.id);
+  const componentForm = issuePage.locator('#item-form');
+  const itemKitFilter = componentForm.locator('[name="itemKit"]');
+  const filteredItems = componentForm.locator('[name="equipmentId"]');
+  await itemKitFilter.selectOption(stockKit.id);
+  const selectable = await filteredItems.locator('option:not([disabled])').evaluateAll(entries => entries.map(entry => entry.value));
+  assert.ok(selectable.some(value => value.startsWith(tapeGroup.id + '|')));
+  assert.ok(selectable.includes(cornerGuard.id + '|' + filmRollModel.id));
+  assert.ok(!selectable.includes('group-carabiner|equipment-carabiner'));
+  await filteredItems.selectOption(selectable.find(value => value.startsWith(tapeGroup.id + '|')));
+  await componentForm.locator('[name="scope"]').selectOption('BASE');
+  assert.equal(await componentForm.locator('[name="unitPrice"]').inputValue(), '400');
+  await filteredItems.selectOption(cornerGuard.id + '|' + filmRollModel.id);
+  await componentForm.locator('[name="scope"]').selectOption('REFILL');
+  assert.equal(await componentForm.locator('[name="unitPrice"]').inputValue(), '40');
+
   const componentShortages = issuePage.locator('section.panel', { has: issuePage.getByRole('heading', { name: '缺額清冊' }) });
   await componentShortages.locator('[name="stockKit"]').selectOption(shortageKit.id);
   await componentShortages.locator('[name="stockUnit"]').selectOption('unit-east');
@@ -1369,7 +1384,6 @@ try {
   const shortageAmount = async row => (await row.locator('td').nth(1).textContent()).replace(/^缺額/, '');
   assert.equal(await shortageAmount(componentRow('主件：模擬膠帶台')), '3 台');
   assert.equal(await shortageAmount(componentRow('耗材：模擬膠帶')), '6 捲');
-  const componentForm = issuePage.locator('#item-form');
   for (const [name, scope, count, unit, price, model] of [
     ['主件：模擬貼膜主體', 'BASE', '2', '組', '200', filmBaseModel],
     ['耗材：模擬貼膜捲', 'REFILL', '5', '捲', '40', filmRollModel],
