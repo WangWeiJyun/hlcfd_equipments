@@ -1267,8 +1267,39 @@ try {
     descriptions: ['說明'.repeat(30), '', ''],
     parts: Array.from({ length: 22 }, (_, index) => ({ groupId: 'group-rope', length: index + 1, q1: 1, q2: 2, q3: 3 }))
   });
+  const stockKit = await fixture('saveKit', { name: '模擬車禍救援現況', active: true });
+  const cornerGuard = await fixture('saveCatalog', { table: 'Groups', name: '模擬銳角保護膠膜', measure: '張', active: true });
+  await fixture('saveKitLayout', { kitId: stockKit.id, parts: [
+    ...Array.from({ length: 30 }, (_, index) => ({ groupId: 'group-rope', length: index + 1, q1: 1, q2: 0, q3: 0 })),
+    { groupId: tapeGroup.id, scope: 'BASE', q1: 2, q2: 0, q3: 0 },
+    { groupId: tapeGroup.id, scope: 'REFILL', q1: 6, q2: 0, q3: 0 },
+    { groupId: cornerGuard.id, q1: 0, q2: 2, q3: 0 }
+  ] });
+  await fixture('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: stockKit.id, level: 1 }] });
   await issuePage.reload();
-  await issuePage.getByRole('navigation').getByRole('button', { name: '系統分級' }).click();
+  const issueNav = issuePage.getByRole('navigation');
+  await issueNav.getByRole('button', { name: '器材現況' }).click();
+  await issuePage.locator('[name="stockKit"]').selectOption(stockKit.id);
+  await issuePage.locator('[name="stockUnit"]').selectOption('unit-east');
+  const cornerRank = issuePage.getByRole('row').filter({ hasText: '模擬銳角保護膠膜' });
+  assert.match(await cornerRank.locator('td').nth(2).textContent(), /未回報$/);
+  await issuePage.getByRole('button', { name: '單位明細', exact: true }).click();
+  const stockBoard = issuePage.locator('.stock-board');
+  assert.equal(await stockBoard.getByRole('columnheader').count(), 34);
+  await issuePage.getByRole('button', { name: '編輯最新數量' }).click();
+  const tapeBase = stockBoard.getByLabel(/模擬膠帶台最新數量/);
+  const tapeRefill = stockBoard.getByLabel(/耗材：模擬膠帶最新數量/);
+  const cornerQuantity = stockBoard.getByLabel(/模擬銳角保護膠膜最新數量/);
+  assert.equal(await cornerQuantity.inputValue(), '');
+  await tapeBase.fill('2');
+  await tapeRefill.fill('0');
+  await cornerQuantity.fill('3');
+  await issuePage.getByRole('button', { name: '儲存最新數量' }).click();
+  await issuePage.getByRole('status').getByText('已更新 3 筆最新數量。').waitFor();
+  await issuePage.getByRole('button', { name: '編輯最新數量' }).click();
+  assert.deepEqual(await Promise.all([tapeBase.inputValue(), tapeRefill.inputValue(), cornerQuantity.inputValue()]), ['2', '0', '3']);
+  await issuePage.getByRole('button', { name: '取消', exact: true }).click();
+  await issueNav.getByRole('button', { name: '系統分級' }).click();
   const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>
     headers.map(row => Array.from(row.cells, cell => cell.getBoundingClientRect().width)));
   await issuePage.setViewportSize({ width: 1366, height: 900 });

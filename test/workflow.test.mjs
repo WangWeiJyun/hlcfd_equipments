@@ -1473,6 +1473,44 @@ test('系統管理員可直接修正各單位最新數量；超出標準的數�
   assert.equal(target.act('dashboard').stocks.find(entry => entry.unitId === 'unit-east').quantity, 8);
 });
 
+test('器材現況分開計算主件與各耗材，管理員登打後可備份還原', () => {
+  const { act } = fresh();
+  const film = act('saveCatalog', { table: 'Groups', name: '模擬玻璃覆蓋組', measure: '個', active: true,
+    baseName: '底座', consumables: [{ name: '玻璃膠膜', measure: '捲' }, { name: '銳角保護膠膜', measure: '張' }] });
+  const kit = act('saveKit', { name: '模擬車禍救援系統', active: true });
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: film.id, scope: 'BASE', q1: 2, q2: 0, q3: 0 },
+    { groupId: film.id, scope: 'REFILL', q1: 6, q2: 0, q3: 0 },
+    { name: '模擬防護組', q1: 2, q2: 0, q3: 0, items: [{ groupId: film.id, scope: 'REFILL:2', quantity: 4 }] }
+  ] });
+  act('saveKitRecommendations', { changes: [{ unitId, kitId: kit.id, level: 1 }] });
+  const inventory = dashboard => dashboard.inventory.filter(entry => entry.groupId === film.id && entry.unitId === unitId);
+  const counts = dashboard => Object.fromEntries(inventory(dashboard).map(entry => [entry.scope, [entry.standard, entry.current]]));
+  same(counts(act('dashboard')), { BASE: [2, null], REFILL: [6, null], 'REFILL:2': [8, null] });
+
+  const entry = (scope, quantity) => ({ unitId, groupId: film.id, scope, quantity });
+  const entries = [entry('BASE', 3), entry('REFILL', 0), entry('REFILL:2', 5)];
+  assert.throws(() => act('saveStocks', { entries }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('saveStocks', { entries: [...entries, entry('REFILL:8', 1)] }), /沒有這項耗材/);
+  same(counts(act('dashboard')), { BASE: [2, null], REFILL: [6, null], 'REFILL:2': [8, null] });
+  act('saveStocks', { entries });
+  const survey = act('saveSurvey', { title: '模擬全套盤點', groupIds: [film.id], unitIds: [unitId] });
+  act('answerSurvey', { surveyId: survey.id, unitId, entries: [{ groupId: film.id, quantity: 4 }] });
+  const expected = { BASE: [2, 3], REFILL: [6, 0], 'REFILL:2': [8, 5], '': [0, 4] };
+  same(counts(act('dashboard', {}, role.UNIT)), expected);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  const backup = act('exportBackup');
+  target.act('restoreBackup', { content: backup.content });
+  same(counts(target.act('dashboard')), expected);
+
+  const legacy = JSON.parse(backup.content);
+  legacy.data.Stocks = legacy.data.Stocks.filter(stock => !stock.scope);
+  for (const stock of legacy.data.Stocks) delete stock.scope;
+  const upgraded = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  upgraded.act('restoreBackup', { content: JSON.stringify(legacy) });
+  same(counts(upgraded.act('dashboard')), { BASE: [2, null], REFILL: [6, null], 'REFILL:2': [8, null], '': [0, 4] });
+});
+
 test('配發可依尺寸與顏色記錄，規格只限教官團開出的規格，並同步該規格的最新數量', () => {
   const { act } = fresh();
   const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);

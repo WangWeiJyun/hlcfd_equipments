@@ -391,10 +391,12 @@ function createFEMApp_() {
     }
     for (const allocation of data.Allocations) FEM.ensure(['', 'M'].includes(allocation.stockKey) || /^[1-9]\d{0,5}$/.test(allocation.stockKey), '備份配發的最新數量紀錄有誤。');
     // 最新數量、調查與回覆的關聯。
-    unique(data.Stocks, entry => JSON.stringify([entry.unitId, entry.groupId, entry.length, entry.size, entry.color]));
+    unique(data.Stocks, entry => JSON.stringify([entry.unitId, entry.groupId, entry.length, entry.size, entry.color, entry.scope]));
     for (const stock of data.Stocks) {
       FEM.integer(stock.quantity, '最新數量', 0, 100000);
-      FEM.ensure(maps.Units.has(stock.unitId) && maps.Groups.has(stock.groupId) && FEM.stockSources.includes(stock.source), '備份最新數量關聯有誤。');
+      const group = maps.Groups.get(stock.groupId);
+      FEM.ensure(maps.Units.has(stock.unitId) && group && FEM.stockSources.includes(stock.source) &&
+        FEM.scopesOf(group).includes(stock.scope) && (!stock.scope || (!stock.length && !stock.size && !stock.color)), '備份最新數量關聯有誤。');
     }
     const surveyIds = new Set(data.Surveys.map(entry => entry.id));
     for (const survey of data.Surveys) {

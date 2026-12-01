@@ -120,7 +120,7 @@
   const itemName = (groupId, length, size = '', color = '') => label(state.data.groups, groupId) + (length ? '（每條 ' + amt(length) + ' ' + (state.data.groups.find(group => group.id === groupId)?.measure || '') + '）' : '') +
     (size ? '（' + size + '）' : '') + (color ? '－' + color : '');
   const itemMeasure = (groupId, length) => length ? '條' : state.data.groups.find(group => group.id === groupId)?.measure || '';
-  const stockRow = (unitId, groupId, length, size = '') => (state.data.inventory || []).find(entry => entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || '') && (entry.size || '') === (size || ''));
+  const stockRow = (unitId, groupId, length, size = '') => (state.data.inventory || []).find(entry => !entry.scope && entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || '') && (entry.size || '') === (size || ''));
   const isAdmin = () => state.data.user.role === 'ADMIN';
   const isInstructor = () => state.data.user.role === 'INSTRUCTOR';
   const isUnit = () => state.data.user.role === 'UNIT';
@@ -2393,7 +2393,7 @@
     const items = state.data.surveyItems[survey.id] || [];
     const unitSelect = isUnit() ? '' : select('surveyUnit', '代填單位', idList(survey.unitIds).map(id => [id, unitName(id) + (surveyReply(survey, id) ? '（已回覆）' : '')]), unitId);
     // 規格只限教官團開出的長度、尺寸與顏色；同一器材分顏色時，標準與缺額以各顏色合計（同一組列共用）。
-    const exact = item => (state.data.stocks || []).find(entry => entry.unitId === unitId && entry.groupId === item.groupId && (entry.length || '') === (item.length || '') &&
+    const exact = item => (state.data.stocks || []).find(entry => !entry.scope && entry.unitId === unitId && entry.groupId === item.groupId && (entry.length || '') === (item.length || '') &&
       (entry.size || '') === (item.size || '') && (entry.color || '') === (item.color || ''));
     const peers = item => items.filter(other => stockKey(other.groupId, other.length, other.size) === stockKey(item.groupId, item.length, item.size));
     const rows = items.map(item => {
@@ -2592,22 +2592,44 @@
 
   // ── 器材現況：各單位最新數量與缺額（標準－最新數量），所有角色都可查閱 ──
   // 篩選：大隊、單位、系統、標籤（沿用頁首的標籤篩選），採購另可依種類篩選；缺額排行看什麼缺最多，單位明細看各單位情形。
-  const kitGroupIds = kitId => new Set(partsOf(kitId).flatMap(part => part.groupId ? [part.groupId] :
-    optionsOf(part.id).flatMap(entry => state.data.kitOptionItems.filter(item => item.optionId === entry.id).map(item => item.groupId))));
+  const stockItemKey = entry => JSON.stringify([entry.groupId, entry.length || '', entry.size || '', entry.scope || '']);
+  const stockItemName = entry => entry.scope ? kitPartName(entry.groupId, entry.scope) : itemName(entry.groupId, entry.length, entry.size);
+  const stockMeasure = entry => entry.scope ? purchaseMeasure(entry.groupId, entry.scope) : itemMeasure(entry.groupId, entry.length);
+  const kitStockItems = (kitId, activeOnly) => partsOf(kitId).flatMap(part => part.groupId ? [part] :
+    optionsOf(part.id).filter(option => !activeOnly || option.active)
+      .flatMap(option => state.data.kitOptionItems.filter(item => item.optionId === option.id)));
   function stockUnits(brigadeId, unitId) {
     const sections = brigades(directoryUnits());
     const section = sections.find(entry => entry.head?.id === brigadeId);
     const units = (section ? section.members : sections.flatMap(entry => entry.members)).map(({ unit }) => unit);
     return units.filter(unit => !unitId || unit.id === unitId);
   }
-  function stockRows({ brigadeId = '', unitId = '', kitId = '', category = '' } = {}) {
+  function stockRows({ brigadeId = '', unitId = '', kitId = '', category = '' } = {}, includeKitItems = false) {
     const units = new Set(stockUnits(brigadeId, unitId).map(unit => unit.id));
-    const kitGroups = kitId ? kitGroupIds(kitId) : null;
-    return (state.data.inventory || []).filter(entry => {
-      const group = state.data.groups.find(item => item.id === entry.groupId);
-      return units.has(entry.unitId) && group && (!kitGroups || kitGroups.has(entry.groupId)) && tagMatch(group.tag) &&
+    const kitItems = kitId ? kitStockItems(kitId, includeKitItems) : [];
+    const kitGroups = new Set(kitItems.map(entry => entry.groupId));
+    const kitKeys = new Set(kitItems.map(stockItemKey));
+    const unqualified = new Set(kitItems.filter(entry => !entry.length && !entry.size).map(entry => purchaseKey(entry.groupId, entry.scope)));
+    const inKit = entry => !kitId || (includeKitItems
+      ? kitKeys.has(stockItemKey(entry)) || unqualified.has(purchaseKey(entry.groupId, entry.scope))
+      : kitGroups.has(entry.groupId));
+    const matches = entry => {
+      const group = groupOf(entry.groupId);
+      return group && tagMatch(group.tag) &&
         (!category || state.data.equipment.some(item => item.active && groupIdsOf(item).includes(group.id) && categoryOf(item) === category));
-    });
+    };
+    const rows = (state.data.inventory || []).filter(entry => units.has(entry.unitId) && (includeKitItems || !entry.scope) &&
+      inKit(entry) && matches(entry));
+    if (includeKitItems && units.size) {
+      const seen = new Set(rows.map(stockItemKey));
+      for (const entry of kitItems) {
+        const key = stockItemKey(entry);
+        if (seen.has(key) || !groupOf(entry.groupId)?.active || !matches(entry)) continue;
+        seen.add(key);
+        rows.push({ groupId: entry.groupId, length: entry.length || '', size: entry.size || '', scope: entry.scope || '', standard: 0, current: null });
+      }
+    }
+    return rows;
   }
   // 大金額以「萬」表示，避免在手機上斷行。
   const wan = (low, high) => {
@@ -2624,21 +2646,22 @@
   function shortageRanking(rows, category = '') {
     const totals = new Map();
     for (const entry of rows) {
-      const key = stockKey(entry.groupId, entry.length, entry.size);
-      if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, size: entry.size || '', standard: 0, current: 0, short: 0, shortUnits: 0, unknown: 0, spare: 0, spares: [] });
+      const key = stockItemKey(entry);
+      if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, size: entry.size || '', scope: entry.scope || '', standard: 0, current: 0, reported: false, short: 0, shortUnits: 0, unknown: 0, spare: 0, spares: [] });
       const total = totals.get(key);
       if (spareOf(entry) > 0) { total.spare += spareOf(entry); total.spares.push({ unitId: entry.unitId, spare: spareOf(entry) }); }
       total.standard += entry.standard;
       total.current += entry.current ?? 0;
+      if (entry.current != null) total.reported = true;
       total.short += shortOf(entry);
       if (shortOf(entry) > 0) total.shortUnits++;
       if (entry.current === null && entry.standard > 0) total.unknown++;
     }
     return [...totals.values()].map(total => {
-      const price = groupPrice(total.groupId, category);
+      const price = groupPrice(total.groupId, category, total.scope);
       const amount = total.short * (total.length || 1);
       return { ...total, price, low: price ? price[0] * amount : 0, high: price ? price[1] * amount : 0 };
-    }).sort((a, b) => b.short - a.short || itemName(a.groupId, a.length, a.size).localeCompare(itemName(b.groupId, b.length, b.size), 'zh-Hant'));
+    }).sort((a, b) => b.short - a.short || stockItemName(a).localeCompare(stockItemName(b), 'zh-Hant'));
   }
   const costText = entry => !entry.price ? '未設定單價' : entry.low === entry.high ? money(entry.low) : money(entry.low) + '～' + amt(entry.high);
   function stockFilters(prefix, values, withCategory) {
@@ -2652,7 +2675,7 @@
   }
   function stock() {
     const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
-    const rows = stockRows(filters);
+    const rows = stockRows(filters, true);
     const ranking = shortageRanking(rows, filters.category);
     const editing = state.stockEdit && state.data.user.role === 'ADMIN' && state.stockView === 'matrix';
     const units = stockUnits(filters.brigadeId, filters.unitId);
@@ -2663,37 +2686,38 @@
     const toggle = '<div class="segmented" role="group" aria-label="檢視方式">' + [['rank', '缺額排行'], ['matrix', '單位明細']].map(([value, name]) =>
       '<button type="button" class="btn small" data-stock-view="' + value + '" aria-pressed="' + (state.stockView === value) + '">' + name + '</button>').join('') + '</div>';
     const rankTable = table(['器材', '標準合計', '最新數量合計', '缺額', '缺額單位', '可調度備品', '未回報', '估算補足金額'], ranking.map(entry => [
-      text(itemName(entry.groupId, entry.length, entry.size)), amt(entry.standard) + ' ' + text(itemMeasure(entry.groupId, entry.length)), amt(entry.current),
+      text(stockItemName(entry)), amt(entry.standard) + ' ' + text(stockMeasure(entry)), entry.reported || entry.standard ? amt(entry.current) : '未回報',
       entry.short ? '<b class="short">' + amt(entry.short) + '</b>' : '0', amt(entry.shortUnits),
       entry.spare ? '<b class="spare">' + amt(entry.spare) + '</b><small class="item-spec">' + text(spareText(entry.spares)) + '</small>' : '—', entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—', text(costText(entry))]),
       '目前沒有符合篩選的器材標準或最新數量。');
-    // 單位明細：列為單位（依大隊分區），欄為缺額最多的前 30 項器材，格內為「最新／標準」，缺額以紅色標示。
-    const columns = ranking.slice(0, 30);
+    // 單位明細：選定系統時列出該系統完整器材，其餘只列缺額最多的前 30 項。
+    const columns = filters.kitId ? ranking : ranking.slice(0, 30);
+    const byUnit = new Map(rows.filter(entry => entry.unitId).map(entry => [entry.unitId + '/' + stockItemKey(entry), entry]));
     const matrix = columns.length ? '<div class="table-wrap rec-board-wrap"><table class="rec-board stock-board" style="--kits:' + columns.length + '"><colgroup><col class="unit-col">' +
       columns.map(() => '<col class="kit-col">').join('') + '</colgroup><thead><tr><th scope="col">消防單位</th>' + columns.map(entry => '<th scope="col"><span class="kit-head">' +
-      text(itemName(entry.groupId, entry.length, entry.size)) + '</span></th>').join('') + '</tr></thead><tbody>' + brigades(directoryUnits()).map(section => section.members.filter(({ unit }) => units.includes(unit)).map(({ unit, depth }) =>
+      text(stockItemName(entry)) + (entry.scope ? ' <small class="muted">（' + text(stockMeasure(entry)) + '）</small>' : '') + '</span></th>').join('') + '</tr></thead><tbody>' + brigades(directoryUnits()).map(section => section.members.filter(({ unit }) => units.includes(unit)).map(({ unit, depth }) =>
       '<tr class="' + (section.head && !depth ? 'brigade-row' : 'unit-row') + '" style="--brigade:' + section.color + '"><th scope="row"><span class="unit-label" style="padding-left:' + Math.max(0, depth - 1) * .9 + 'rem">' + text(unit.name) + '</span></th>' +
       columns.map(column => {
-        const entry = rows.find(item => item.unitId === unit.id && item.groupId === column.groupId && item.length === column.length && (item.size || '') === (column.size || ''));
+        const entry = byUnit.get(unit.id + '/' + stockItemKey(column));
         // 系統管理員編輯模式：每格為最新數量輸入欄（各顏色合計），儲存時只送出有改動的格子。
         if (editing) {
           const current = entry?.current ?? '';
           return '<td class="stock-cell" data-state="edit"><input type="number" class="stock-input" min="0" max="100000" step="1" value="' + text(current) + '" data-original="' + text(current) +
             '" data-unit="' + text(unit.id) + '" data-group="' + text(column.groupId) + '" data-length="' + text(column.length || '') + '" data-size="' + text(column.size || '') +
-            '" aria-label="' + text(unit.name + '－' + itemName(column.groupId, column.length, column.size)) + '最新數量" placeholder="未回報">' + (entry?.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') + '</td>';
+            '" data-scope="' + text(column.scope) + '" aria-label="' + text(unit.name + '－' + stockItemName(column)) + '最新數量" placeholder="未回報">' + (entry?.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') + '</td>';
         }
-        if (!entry) return '<td class="stock-cell" data-state="none">—</td>';
+        if (!entry) return filters.kitId ? '<td class="stock-cell" data-state="unknown">未回報</td>' : '<td class="stock-cell" data-state="none">—</td>';
         const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : spareOf(entry) > 0 ? 'spare' : 'ok';
-        return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + itemName(entry.groupId, entry.length, entry.size) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
+        return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + stockItemName(entry) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
           (entry.current === null ? '未回報' : amt(entry.current)) + (entry.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') +
           (spareOf(entry) > 0 ? '<small class="spare-note">備品 ' + amt(spareOf(entry)) + '</small>' : '') + '</td>';
       }).join('') + '</tr>').join('')).join('') + '</tbody></table></div>' +
-      (ranking.length > 30 ? help('只列缺額最多的前 30 項，請用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
+      (ranking.length > columns.length ? help('只列缺額最多的前 30 項，請用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
     const adminTools = state.data.user.role === 'ADMIN' && state.stockView === 'matrix' && columns.length ? '<div class="buttons stock-edit-tools">' + (editing
       ? '<button type="button" class="btn small primary" data-stock-save>儲存最新數量</button><button type="button" class="btn small" data-stock-edit="off">取消</button>'
       : '<button type="button" class="btn small" data-stock-edit="on">編輯最新數量</button>') + '</div>' : '';
     return stack('<div class="toolbar">' + tagFilterBar() + '</div>' + '<section class="panel"><div class="panel-head"><h2>器材現況</h2>' + toggle + '</div>' +
-      stockFilters('stock', filters, true) + metrics + adminTools + (editing ? help('直接修改各單位目前實際的數量（各顏色合計），按「儲存最新數量」只送出有改動的格子。數量高於標準時，超出部分會列為該單位的備品。') : '') +
+      stockFilters('stock', filters, true) + metrics + adminTools + (editing ? help('依各欄計量單位修改現有數量（各顏色合計）。確認沒有庫存時請填 0。數量高於標準時，超出部分會列為該單位的備品。') : '') +
       (state.stockView === 'matrix' ? matrix : rankTable) +
       help('最新數量來自調查回報、需求填報的已有或現有數量、配發紀錄與管理員修正；標準依建議配發等級×套數、器材建議量與個人裝備每人配發量計算。未回報的單位以 0 計入缺額。最新數量超出標準的部分列為「備品」，所有人都看得到，缺額時可先向有備品的單位調度。') + '</section>');
   }
@@ -2720,8 +2744,15 @@
       document.querySelector('.stock-input')?.focus();
     }));
     document.querySelector('[data-stock-save]')?.addEventListener('click', event => run(() => {
-      const entries = [...document.querySelectorAll('.stock-input')].filter(field => field.value !== '' && field.value !== field.dataset.original).map(field => ({
-        unitId: field.dataset.unit, groupId: field.dataset.group, length: field.dataset.length ? Number(field.dataset.length) : '', size: field.dataset.size, quantity: Number(field.value) }));
+      const fields = [...document.querySelectorAll('.stock-input')];
+      const invalid = fields.filter(field => !field.validity.valid);
+      if (invalid.length) {
+        notify('請輸入 0 至 100000 的整數：' + invalid.map(field => field.getAttribute('aria-label')).join('、'), true);
+        invalid[0].focus();
+        return;
+      }
+      const entries = fields.filter(field => field.value !== '' && field.value !== field.dataset.original).map(field => ({
+        unitId: field.dataset.unit, groupId: field.dataset.group, length: field.dataset.length ? Number(field.dataset.length) : '', size: field.dataset.size, scope: field.dataset.scope, quantity: Number(field.value) }));
       if (!entries.length) { state.stockEdit = false; render(); notify('沒有修改任何數量。'); return; }
       return save('saveStocks', { entries }, '已更新 ' + entries.length + ' 筆最新數量。', () => { state.stockEdit = false; });
     }, event.currentTarget));
