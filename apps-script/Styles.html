@@ -582,9 +582,11 @@ b.short { color: var(--danger); }
 .procurement-matrix small { display: block; color: var(--muted); }
 .procurement-matrix td { white-space: normal; }
 .procurement-matrix .matrix-set + .matrix-set { border-top: 1px solid var(--line); margin-top: .3rem; padding-top: .3rem; }
-.procurement-matrix .matrix-set summary { cursor: pointer; text-align: left; }
-.procurement-matrix .matrix-set ul { display: grid; gap: .5rem; list-style: none; margin: .4rem 0 0; padding: 0; text-align: left; }
-.procurement-matrix .matrix-set li { overflow-wrap: anywhere; }
+.procurement-matrix .matrix-system th, .procurement-matrix .matrix-system td { background: #f0f5f2; }
+.procurement-matrix .matrix-fold { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 44px; padding: .2rem 0; border: 0; background: transparent; color: var(--ink); text-align: left; font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
+.procurement-matrix .matrix-fold::before { content: ''; flex: none; border-block: .28em solid transparent; border-left: .38em solid currentColor; margin-inline: .15em; }
+.procurement-matrix .matrix-fold[aria-expanded="true"]::before { transform: rotate(90deg); }
+.procurement-matrix .matrix-components th[scope="row"] { padding-left: 1.35rem; }
 .table-wrap.table-scroll { max-height: 60vh; overflow: auto; }
 .purchase-detail { min-width: 41rem; border-collapse: separate; border-spacing: 0; }
 .purchase-detail thead th { position: sticky; top: 0; z-index: 2; }
