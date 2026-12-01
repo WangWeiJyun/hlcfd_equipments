@@ -121,7 +121,7 @@ try {
   await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 在拖拉區點器材名稱直接開啟編輯；按 Esc 取消後回到拖拉區原本的位置。
   const boardChip = page.locator('.zone[data-group="group-carabiner"] .chip', { hasText: '模擬拖曳器材' });
-  await boardChip.scrollIntoViewIfNeeded();
+  await boardChip.locator('[data-action="editFromBoard"]').scrollIntoViewIfNeeded();
   const boardY = await page.evaluate(() => window.scrollY);
   await boardChip.locator('[data-action="editFromBoard"]').click();
   assert.equal(await page.locator('[form="row-edit"][name="brand"]').inputValue(), '模擬己牌');
@@ -195,9 +195,9 @@ try {
   assert.equal(await stretcherRow.locator('[name="q1"]').inputValue(), '1');
   // 在大清冊直接設定耗材：該列改為主件、耗材兩列，沿用原數量並可分開調整。
   await stretcherRow.getByRole('button', { name: '＋ 設定耗材（主件與耗材分開設數量）' }).click();
-  await quick.getByLabel('主件（例如膠帶台）').fill('模擬擔架本體');
-  await quick.getByLabel('耗材（例如膠帶）').fill('模擬固定帶');
-  await quick.getByLabel(/耗材計量單位/).fill('條');
+  await quick.getByLabel('主件', { exact: true }).fill('模擬擔架本體');
+  await quick.getByLabel('耗材項目').fill('模擬固定帶');
+  await quick.getByLabel('耗材計量單位').fill('條');
   await quick.getByRole('button', { name: '儲存耗材設定' }).click();
   await status('已改為主件、耗材兩列，請調整各級數量後按「儲存大清冊」。');
   const stretcherBase = kitGrid.locator('tr[data-row][data-scope="BASE"]').filter({ hasText: '模擬軟式擔架｜主件：模擬擔架本體' });
@@ -250,6 +250,15 @@ try {
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
   assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
+  // 組合內容選有耗材的器材時，主件、耗材分開兩個數量；可改為全套。
+  await liftRow.getByRole('button', { name: '＋ 器材' }).click();
+  const stretcherItem = liftRow.locator('.set-list .part-row').last();
+  await stretcherItem.locator('select').selectOption({ label: '模擬軟式擔架' });
+  await liftRow.getByLabel('模擬軟式擔架｜耗材：模擬固定帶每組數量').fill('3');
+  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架｜主件：模擬擔架本體 2、模擬軟式擔架｜耗材：模擬固定帶 6');
+  await liftRow.getByRole('button', { name: '改為全套（同一數量）' }).click();
+  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架 6');
+  await liftRow.locator('.set-list .part-row').last().getByRole('button', { name: '移除' }).click();
   // 器材列可用右鍵（手機長按、或「⋯」按鈕）選單併入組合；每組數量依各級數量÷組合組數換算。
   await pickGroups(kitGrid, 'group-carabiner');
   const hookRow2 = kitGrid.locator('tr[data-group="group-carabiner"]');
@@ -358,11 +367,25 @@ try {
   assert.equal(await catalogForm.locator('.refill-area').isHidden(), true);
   await catalogForm.locator('[name="hasRefill"]').check();
   await catalogForm.getByLabel('主件', { exact: true }).fill('膠帶台');
-  await catalogForm.getByLabel('耗材', { exact: true }).fill('膠帶');
-  await catalogForm.getByLabel('耗材計量單位（選填）').fill('捲');
+  await catalogForm.getByLabel('耗材項目').fill('膠帶');
+  await catalogForm.getByLabel('耗材計量單位').fill('捲');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.getByText('含耗材：膠帶台＋膠帶').waitFor();
+  await page.getByText('主件：膠帶台；耗材：膠帶', { exact: true }).waitFor();
+  // 一項器材可有多種耗材（例如軍刀鋸：鋸片、電池）；電池類耗材由品項以下拉選單指定電池種類。
+  await page.getByRole('button', { name: '＋ 新增器材' }).click();
+  await catalogForm.getByLabel('名稱').fill('模擬軍刀鋸');
+  await catalogForm.getByLabel('計量單位', { exact: true }).fill('支');
+  await catalogForm.locator('[name="hasRefill"]').check();
+  await catalogForm.getByLabel('主件', { exact: true }).fill('鋸機');
+  await catalogForm.getByLabel('耗材項目').fill('鋸片');
+  await catalogForm.getByRole('button', { name: '＋ 新增耗材' }).click();
+  await catalogForm.getByLabel('耗材項目').nth(1).fill('電池');
+  await catalogForm.getByLabel('耗材計量單位').nth(1).fill('顆');
+  await catalogForm.locator('[name="consumableBattery"]').nth(1).selectOption('1');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  await page.getByText('主件：鋸機；耗材：鋸片、電池（電池）', { exact: true }).waitFor();
   await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.getByRole('button', { name: '未設標籤' }).click();
   await catalogForm.getByLabel('模擬封箱膠帶').check();
@@ -381,7 +404,34 @@ try {
   await catalogForm.locator('[name="refillPrice"]').fill('80');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.getByText('主件 NT$ 220　耗材 NT$ 80').waitFor();
+  await page.getByText('主件 NT$ 220　膠帶 NT$ 80').waitFor();
+  // 軍刀鋸品項：編輯時各耗材分開填單價，電池以下拉選單選種類；名稱寫法不同但相同的電池種類不可重複新增。
+  await page.getByRole('button', { name: '＋ 新增品項' }).click();
+  await catalogForm.getByRole('button', { name: '未設標籤' }).click();
+  await catalogForm.getByLabel('模擬軍刀鋸').check();
+  await catalogForm.locator('[name="brand"]').fill('模擬戊牌');
+  await catalogForm.locator('[name="model"]').fill('SAW-1');
+  await catalogForm.locator('[name="price"]').fill('9000');
+  await catalogForm.locator('[name="category"]').selectOption('DURABLE');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  const sawModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'SAW-1' });
+  await sawModel.getByRole('button', { name: '編輯' }).click();
+  const sawEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
+  await sawEdit.getByLabel('鋸片參考單價（元，選填）').fill('300');
+  await sawEdit.getByLabel('電池參考單價（元，選填）').fill('2400');
+  await sawEdit.getByLabel('電池種類').selectOption('__new_battery__');
+  await quick.getByLabel('電池種類名稱').fill('模擬甲牌18v  鋰電池');
+  await quick.getByRole('button', { name: '新增電池種類' }).click();
+  await quick.getByText('已有相同的電池種類「模擬甲牌 18V 鋰電池」，請直接選用。').waitFor();
+  await quick.getByRole('button', { name: '取消' }).click();
+  await sawEdit.getByLabel('電池種類').selectOption({ label: '模擬甲牌 18V 鋰電池' });
+  await sawEdit.getByRole('button', { name: '儲存' }).click();
+  await status('清冊已儲存。');
+  await sawModel.getByText('鋸片 NT$ 300　電池 NT$ 2,400（模擬甲牌 18V 鋰電池）').waitFor();
+  const batteryFold = page.locator('details[data-fold="batteries"]');
+  if (!await batteryFold.evaluate(node => node.open)) await batteryFold.locator('summary').click();
+  await batteryFold.getByRole('row').filter({ hasText: '模擬甲牌 18V 鋰電池' }).getByText('模擬戊牌 SAW-1').waitFor();
   // 副廠器材只填名稱與規格；品牌型號與名稱都沒填時拒絕。
   await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.locator('[name="spec"]').fill('48 mm × 40 m');

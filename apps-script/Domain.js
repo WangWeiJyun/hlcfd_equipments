@@ -2,9 +2,11 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId', 'lat', 'lng'],
     Users: ['email', 'role', 'unitId', 'active'],
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'],
+    // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery），第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'],
     // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一器材的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes'],
+    // consumables：各耗材的品項設定（JSON，以耗材 scope 為鍵：price 參考單價、battery 電池種類 ID）；第一項耗材的單價仍存於 refillPrice。
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Kits: ['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
@@ -25,10 +27,12 @@ const FEM = (() => {
     // 調查：限定品項範圍（系統、器材），要求指定單位回報現有數量。
     Surveys: ['id', 'title', 'kits', 'groups', 'unitIds', 'dueDate', 'status', 'note', 'createdBy', 'createdAt', 'creatorUnitId'],
     SurveyReplies: ['surveyId', 'unitId', 'answeredAt', 'answeredBy'],
-    Audit: ['id', 'action', 'entityId', 'by', 'at']
+    Audit: ['id', 'action', 'entityId', 'by', 'at'],
+    // 電池種類：統一清單（例如 3 號電池、Makita 18V），品項以下拉選單指定，避免人工輸入格式不一致；同種電池可互相支援。
+    BatteryTypes: ['id', 'name', 'active']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -55,7 +59,7 @@ const FEM = (() => {
     ensure(list.every(item => variantKinds.includes(item)), '分類設定有誤。');
     return variantKinds.filter(item => list.includes(item)).join('、');
   }
-  const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies'];
+  const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes'];
   // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
   const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION'];
   const levels = [1, 2, 3];
@@ -180,17 +184,41 @@ const FEM = (() => {
 
   // 購買內容：只有設定主件與耗材的器材可選只買耗材或只買主件。
   const purchaseKey = (groupId, scope) => scope ? groupId + '|' + scope : groupId;
-  const scopeMeasure = (group, scope) => (scope === 'REFILL' && group.refillMeasure) || group.measure;
-  const scopeName = (group, scope) => scope === 'REFILL' ? group.refillName : scope === 'BASE' ? group.baseName : group.name;
+  // 一項器材可有多種耗材（例如軍刀鋸：鋸片、電池）。第一項耗材的購買內容為 REFILL（相容舊資料），其餘為 REFILL:2、REFILL:3…，刪除後編號不重用。
+  function consumablesOf(group) {
+    if (!group?.baseName) return [];
+    if (group.consumables) {
+      try {
+        const list = JSON.parse(group.consumables);
+        if (Array.isArray(list) && list.length) return list;
+      } catch { /* 格式有誤時改用舊欄位。 */ }
+    }
+    return group.refillName ? [{ scope: 'REFILL', name: group.refillName, measure: group.refillMeasure || '', battery: false }] : [];
+  }
+  const consumableOf = (group, scope) => consumablesOf(group).find(item => item.scope === scope) || null;
+  const isRefill = scope => /^REFILL(:\d+)?$/.test(scope || '');
+  const scopesOf = group => group?.baseName ? ['', 'BASE', ...consumablesOf(group).map(item => item.scope)] : [''];
+  const scopeMeasure = (group, scope) => (isRefill(scope) && consumableOf(group, scope)?.measure) || group.measure;
+  const scopeName = (group, scope) => isRefill(scope) ? consumableOf(group, scope)?.name || group.refillName : scope === 'BASE' ? group.baseName : group.name;
   const kitPartName = (data, part) => part.groupId ? scopeName(row(data.Groups, part.groupId, '器材'), part.scope) : part.name;
   function scopeOf(group, value) {
     const scope = value ?? '';
-    ensure(scopes.includes(scope), '購買內容有誤。');
+    ensure(scope === '' || scope === 'BASE' || isRefill(scope), '購買內容有誤。');
     ensure(!scope || group.baseName, '「' + group.name + '」沒有設定耗材，只能採購全套。');
+    ensure(scopesOf(group).includes(scope), '「' + group.name + '」沒有這項耗材，請重新選擇。');
     return scope;
   }
-  const scopeLabel = (group, scope) => !group?.baseName ? '' : scope === 'REFILL' ? '只買耗材：' + group.refillName : scope === 'BASE' ? '只買主件：' + group.baseName :
-    '全套：' + group.baseName + '＋' + group.refillName;
+  const scopeLabel = (group, scope) => !group?.baseName ? '' : isRefill(scope) ? '只買耗材：' + scopeName(group, scope) : scope === 'BASE' ? '只買主件：' + group.baseName :
+    '全套：' + group.baseName + '＋' + consumablesOf(group).map(item => item.name).join('＋');
+  // 品項的耗材設定：{ "REFILL:2": { price, battery } }；第一項耗材（REFILL）的單價存於 refillPrice。
+  function equipmentConsumables(equipment) {
+    try {
+      const value = JSON.parse(equipment?.consumables || '{}');
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    } catch { return {}; }
+  }
+  const batteryOf = (equipment, scope) => equipmentConsumables(equipment)[scope]?.battery || '';
+  const batteryKey = name => String(name || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 
   // 單位隸屬：上級單位須存在，不可隸屬自己或自己的下轄單位（避免循環）。
   function unitParent(data, id, parentId) {
@@ -253,8 +281,53 @@ const FEM = (() => {
     return { lat, lng };
   }
 
+  // 耗材清單：input.consumables 為 [{ scope?, name, measure, battery }]；沒送時沿用舊清單，並以 refillName、refillMeasure 更新第一項（相容舊表單）。
+  function consumableList(input, old, baseName) {
+    if (!baseName) return '';
+    const previous = consumablesOf(old);
+    // 直接送回既有資料列時 consumables 為 JSON 字串。
+    let given = typeof input.consumables === 'string' ? (input.consumables ? JSON.parse(input.consumables) : undefined) : input.consumables;
+    if (given === undefined) {
+      const refillName = input.refillName ?? old?.refillName ?? '';
+      if (!refillName) return '';
+      given = [{ scope: 'REFILL', name: refillName, measure: input.refillMeasure ?? old?.refillMeasure ?? '', battery: previous[0]?.battery || false }, ...previous.slice(1)];
+    }
+    ensure(Array.isArray(given) && given.length >= 1 && given.length <= 10, '每項器材的耗材為 1 至 10 項。');
+    // 新增的耗材依序編號（REFILL:2、REFILL:3…），已刪除的編號不重用；第一項固定為 REFILL。
+    let next = Math.max(1, ...previous.map(item => Number(item.scope.split(':')[1]) || 1), ...given.map(item => Number(String(item?.scope || '').split(':')[1]) || 1)) + 1;
+    const list = given.map((item, index) => {
+      const known = previous.find(entry => entry.scope === item?.scope);
+      const scope = index === 0 ? 'REFILL' : known && known.scope !== 'REFILL' ? known.scope : 'REFILL:' + next++;
+      return { scope, name: label(item?.name, '耗材名稱', 40), measure: optionalText(item?.measure ?? '', '耗材計量單位', 20), battery: item?.battery === true };
+    });
+    // 第一項換成別的耗材時，原第一項若仍保留，改用新編號。
+    ensure(new Set(list.map(item => item.name)).size === list.length, '同一器材的耗材名稱不可重複。');
+    return JSON.stringify(list);
+  }
+  // 電池種類名稱比對時忽略大小寫、全半形與空白，例如「MAKITA 40V」與「Makita40  V」視為同一種。
+  function saveBatteryType(data, context, input, entry, old) {
+    ensure(!data.BatteryTypes.some(item => item.id !== entry.id && batteryKey(item.name) === batteryKey(entry.name)),
+      '已有相同的電池種類「' + (data.BatteryTypes.find(item => item.id !== entry.id && batteryKey(item.name) === batteryKey(entry.name))?.name || '') + '」，請直接選用。');
+    return entry;
+  }
+  // 品項的耗材設定：價格與電池種類（只能選電池種類清單中的項目）。
+  function equipmentConsumableValue(data, input, old) {
+    const given = input.consumables === undefined || input.consumables === '' ? equipmentConsumables(old) :
+      typeof input.consumables === 'string' ? equipmentConsumables({ consumables: input.consumables }) : input.consumables;
+    ensure(given && typeof given === 'object' && !Array.isArray(given), '品項的耗材設定格式有誤。');
+    const result = {};
+    for (const [scope, value] of Object.entries(given)) {
+      ensure(isRefill(scope) && value && typeof value === 'object', '品項的耗材設定格式有誤。');
+      const item = {};
+      if (scope !== 'REFILL' && value.price !== undefined && value.price !== '') item.price = integer(value.price, '耗材參考單價', 0, maxAmount);
+      if (value.battery) item.battery = row(data.BatteryTypes, value.battery, '電池種類').id;
+      if (Object.keys(item).length) result[scope] = item;
+    }
+    return Object.keys(result).length ? JSON.stringify(result) : '';
+  }
+
   function saveCatalog(data, context, input) {
-    const fields = { Units: '單位', Groups: '器材', Equipment: '品項' };
+    const fields = { Units: '單位', Groups: '器材', Equipment: '品項', BatteryTypes: '電池種類' };
     const table = input.table;
     ensure(Object.prototype.hasOwnProperty.call(fields, table), '清冊資料類型有誤。');
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
@@ -270,14 +343,18 @@ const FEM = (() => {
       entry.note = noteOf(input, old);
       // 主件與耗材名稱須一起填或一起留白；已有分開採購的需求或選品時不可取消。
       const baseName = input.baseName ?? old?.baseName ?? '';
-      const refillName = input.refillName ?? old?.refillName ?? '';
-      ensure(!baseName === !refillName, '有耗材的器材須同時填寫主件與耗材名稱。');
       entry.baseName = baseName ? label(baseName, '主件名稱', 40) : '';
-      entry.refillName = refillName ? label(refillName, '耗材名稱', 40) : '';
-      entry.refillMeasure = entry.refillName ? optionalText(input.refillMeasure ?? old?.refillMeasure ?? '', '耗材計量單位', 20) : '';
+      entry.consumables = consumableList(input, old, entry.baseName);
+      const list = entry.consumables ? JSON.parse(entry.consumables) : [];
+      ensure(!entry.baseName === !list.length, '有耗材的器材須同時填寫主件與耗材名稱。');
+      entry.refillName = list[0]?.name || '';
+      entry.refillMeasure = list[0]?.measure || '';
       entry.variants = variantValue(input.variants ?? old?.variants ?? '');
+      const used = scope => [...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems].some(item => item.groupId === old?.id && (item.scope || '') === scope);
       ensure(entry.baseName || !old || ![...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems].some(item => item.groupId === old.id && item.scope),
         '已有主件或耗材的系統品項、需求或選品，無法取消耗材設定。');
+      const removed = consumablesOf(old).filter(item => !list.some(next => next.scope === item.scope)).find(item => used(item.scope));
+      ensure(!removed, '耗材「' + removed?.name + '」已用於系統、需求或採購，無法移除，請先調整相關資料。');
     }
     if (table === 'Units') {
       entry.staffQuota = headcount(input.staffQuota ?? old?.staffQuota);
@@ -289,7 +366,8 @@ const FEM = (() => {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: optionalText(input.brand, '品牌', 120), model: optionalText(input.model, '型號', 120),
         spec: optionalText(input.spec ?? old?.spec, '規格', 200), price: integer(input.price, '參考單價', 0, maxAmount),
         note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? ''), sizes: sizeValue(input.sizes ?? old?.sizes ?? ''),
-        basePrice: optionalPrice(input.basePrice ?? old?.basePrice ?? '', '主件參考單價'), refillPrice: optionalPrice(input.refillPrice ?? old?.refillPrice ?? '', '耗材參考單價') });
+        basePrice: optionalPrice(input.basePrice ?? old?.basePrice ?? '', '主件參考單價'), refillPrice: optionalPrice(input.refillPrice ?? old?.refillPrice ?? '', '耗材參考單價'),
+        consumables: equipmentConsumableValue(data, input, old) });
       ensure(equipmentKey(entry), '請填寫品牌與型號；副廠或沒有正式品牌型號時，請填寫名稱。');
       const category = input.category ?? old?.category ?? '';
       ensure(categories.includes(category), '品項種類有誤。');
@@ -299,9 +377,11 @@ const FEM = (() => {
       const ids = input.groupIds ?? (input.groupId === undefined ? groupsOf(old) : [input.groupId].filter(Boolean));
       placeEquipment(data, entry, ids);
     }
+    if (table === 'BatteryTypes') saveBatteryType(data, context, input, entry, old);
     update(data[table], entry);
     if (table === 'Equipment' && old) {
-      const changed = scopes.filter(scope => latestPrice(entry, scope) !== latestPrice(old, scope));
+      const allScopes = [...new Set(['', 'BASE', 'REFILL', ...Object.keys(equipmentConsumables(old)), ...Object.keys(equipmentConsumables(entry))])];
+      const changed = allScopes.filter(scope => latestPrice(entry, scope) !== latestPrice(old, scope));
       if (changed.length) syncDraftPrices(data, context, entry, changed);
     }
     audit(data, context, 'SAVE_' + table.toUpperCase(), entry.id);
@@ -341,7 +421,7 @@ const FEM = (() => {
 
   // 只刪除沒有被其他資料使用的清冊列；已有紀錄的資料請停用，以保留歷史。
   function deleteCatalog(data, context, input) {
-    const fields = { Units: '單位', Groups: '器材', Equipment: '品項', Kits: '系統', KitParts: '系統內容', KitOptions: '組合選項' };
+    const fields = { Units: '單位', Groups: '器材', Equipment: '品項', Kits: '系統', KitParts: '系統內容', KitOptions: '組合選項', BatteryTypes: '電池種類' };
     const table = input.table;
     ensure(Object.prototype.hasOwnProperty.call(fields, table), '清冊資料類型有誤。');
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
@@ -353,8 +433,12 @@ const FEM = (() => {
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
       Kits: [['系統內容', data.KitParts, 'kitId'], ['建議配發量', data.Recommendations, 'kitId'], ['需求填報', data.Demands, 'kitId'], ['採購案', data.PlanKits, 'kitId']],
       KitParts: entry.unitAddon ? [] : [['組合選項', data.KitOptions, 'partId']],
-      KitOptions: []
+      KitOptions: [],
+      BatteryTypes: []
     }[table];
+    if (table === 'BatteryTypes' && data.Equipment.some(item => Object.values(equipmentConsumables(item)).some(value => value.battery === entry.id))) {
+      ensure(false, '電池種類已用於品項，無法刪除。請先改選其他電池種類，或改為停用。');
+    }
     if (table === 'KitOptions') ensure(!data.KitParts.find(part => part.id === entry.partId)?.unitAddon, '請在加配組合列維護每組內容。');
     const used = references.filter(([, rows, column]) => rows.some(item => tagList(String(item[column] ?? '')).includes(entry.id))).map(([name]) => name);
     // 需求與採購案以 choices 記錄「組合→選項」，被選用的組合或選項不可刪除。
@@ -739,7 +823,10 @@ const FEM = (() => {
   // 同一品項全系統只有一個價格：器材主清冊、採購選品或估價單任一處更新單價，就是該品項的最新價格，
   // 並同步所有草稿採購案中該品項的採購單價；已確認的採購案保留確認時的單價。
   const priceField = scope => scope === 'REFILL' ? 'refillPrice' : scope === 'BASE' ? 'basePrice' : 'price';
-  const latestPrice = (equipment, scope) => Number.isSafeInteger(equipment?.[priceField(scope)]) ? equipment[priceField(scope)] : 0;
+  function latestPrice(equipment, scope) {
+    const value = isRefill(scope) && scope !== 'REFILL' ? equipmentConsumables(equipment)[scope]?.price : equipment?.[priceField(scope)];
+    return Number.isSafeInteger(value) ? value : 0;
+  }
   function syncDraftPrices(data, context, equipment, scopes) {
     const drafts = new Map(data.Plans.filter(plan => plan.status === 'DRAFT').map(plan => [plan.id, plan]));
     const touched = new Set();
@@ -755,7 +842,11 @@ const FEM = (() => {
   function setLatestPrice(data, context, equipment, scope, price) {
     if (!price) return;
     // 種類不改寫：顯示與匯出依單價判定（1 萬元以上為財產），單價回到 1 萬元以下時沿用原本選的物品種類。
-    equipment[priceField(scope)] = price;
+    if (isRefill(scope) && scope !== 'REFILL') {
+      const settings = equipmentConsumables(equipment);
+      settings[scope] = { ...(settings[scope] || {}), price };
+      equipment.consumables = JSON.stringify(settings);
+    } else equipment[priceField(scope)] = price;
     syncDraftPrices(data, context, equipment, [scope]);
   }
 
@@ -929,6 +1020,40 @@ const FEM = (() => {
   // 採購需要量：同一單位的多套系統共用同一器材時取最大值（同一系統的多列仍相加）；未指定單位的列各自相加。
   function planNeeds(data, planId) {
     const needs = {};
+    for (const shared of planUnitNeeds(data, planId)) for (const [groupId, count] of Object.entries(shared)) needs[groupId] = (needs[groupId] || 0) + count;
+    return needs;
+  }
+  // 電池通用性：電池耗材依選定品項（未選品時取該器材啟用品項一致的電池種類）歸為同一電池種類；
+  // 同一單位的同種電池可互相支援，需要量取各器材的最大值（不同單位相加）。
+  function planBatteryPools(data, planId) {
+    const items = data.PlanItems.filter(entry => entry.planId === planId);
+    const typeOf = key => {
+      const [groupId, scope = ''] = key.split('|');
+      const group = data.Groups.find(entry => entry.id === groupId);
+      if (!isRefill(scope) || !consumableOf(group, scope)?.battery) return '';
+      const item = items.find(entry => entry.groupId === groupId && (entry.scope || '') === scope);
+      if (item) return batteryOf(data.Equipment.find(entry => entry.id === item.equipmentId), scope);
+      const types = [...new Set(data.Equipment.filter(entry => entry.active && groupsOf(entry).includes(groupId)).map(entry => batteryOf(entry, scope)))];
+      return types.length === 1 ? types[0] : '';
+    };
+    const pools = new Map();
+    for (const shared of planUnitNeeds(data, planId)) {
+      const best = {};
+      for (const [key, count] of Object.entries(shared)) {
+        const type = typeOf(key);
+        if (!type || !count) continue;
+        if (!pools.has(type)) pools.set(type, { type, keys: [], separate: 0, shared: 0 });
+        const pool = pools.get(type);
+        if (!pool.keys.includes(key)) pool.keys.push(key);
+        pool.separate += count;
+        best[type] = Math.max(best[type] || 0, count);
+      }
+      for (const [type, count] of Object.entries(best)) pools.get(type).shared += count;
+    }
+    return [...pools.values()];
+  }
+  function planUnitNeeds(data, planId) {
+    const result = [];
     const units = new Map();
     for (const line of data.PlanKits.filter(entry => entry.planId === planId)) {
       const unitKey = line.unitId || 'line:' + line.id;
@@ -943,9 +1068,9 @@ const FEM = (() => {
     for (const kits of units.values()) {
       const shared = {};
       for (const sum of kits.values()) for (const [groupId, count] of Object.entries(sum)) shared[groupId] = Math.max(shared[groupId] || 0, count);
-      for (const [groupId, count] of Object.entries(shared)) needs[groupId] = (needs[groupId] || 0) + count;
+      result.push(shared);
     }
-    return needs;
+    return result;
   }
 
   function choiceText(data, choices) {
@@ -971,7 +1096,20 @@ const FEM = (() => {
       ensure(row(data.Equipment, item.equipmentId, '品項').active && row(data.Groups, item.groupId, '器材').active,
         '選品含已停用的品項或器材，請調整後再確認。');
     }
+    // 同種電池互相支援：同一電池種類的各器材電池合計達到共用需要量即可。
+    const pooled = new Set();
+    for (const pool of planBatteryPools(data, plan.id).filter(entry => entry.keys.length > 1)) {
+      pool.keys.forEach(key => pooled.add(key));
+      const picked = pool.keys.reduce((sum, key) => {
+        const [groupId, scope = ''] = key.split('|');
+        const item = items.find(entry => entry.groupId === groupId && (entry.scope || '') === scope);
+        return sum + (item ? item.quantity - (item.spare || 0) : 0);
+      }, 0);
+      const name = data.BatteryTypes.find(entry => entry.id === pool.type)?.name || '電池';
+      ensure(picked >= pool.shared, '「' + name + '」各器材互相支援需要 ' + pool.shared + ' 顆，目前選品合計 ' + picked + ' 顆，請補足後再確認。');
+    }
     for (const [key, need] of Object.entries(planNeeds(data, plan.id))) {
+      if (pooled.has(key)) continue;
       const [groupId, scope = ''] = key.split('|');
       const group = row(data.Groups, groupId, '器材');
       const item = items.find(item => item.groupId === groupId && (item.scope || '') === scope);
@@ -1494,6 +1632,9 @@ const FEM = (() => {
     data.Groups.push({ id: 'group-rope', name: '繩索救援繩', measure: '公尺', active: true, tag: '繩索救援' },
       { id: 'group-carabiner', name: '繩索救援鉤環', measure: '個', active: true, tag: '繩索救援' },
       { id: 'group-pulley', name: '繩索救援滑輪', measure: '個', active: true, tag: '繩索救援' });
+    // 電池種類清單（模擬）：品項以下拉選單指定，同種電池可互相支援。
+    data.BatteryTypes.push({ id: 'battery-aa', name: '3 號電池（AA）', active: true }, { id: 'battery-aaa', name: '4 號電池（AAA）', active: true },
+      { id: 'battery-18v', name: '模擬甲牌 18V 鋰電池', active: true }, { id: 'battery-40v', name: '模擬甲牌 40V 鋰電池', active: true });
     data.Equipment.push({ id: 'equipment-light-a', groupId: 'group-light', name: '頭燈', brand: '模擬甲牌', model: 'L-100', price: 1800, active: true },
       { id: 'equipment-light-b', groupId: 'group-light', name: '頭燈', brand: '模擬乙牌', model: 'L-200', price: 2100, active: true },
       { id: 'equipment-fan', groupId: 'group-fan', name: '排煙機', brand: '模擬丙牌', model: 'F-100', price: 42000, active: true },
@@ -1510,5 +1651,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, latestPrice, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();

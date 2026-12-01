@@ -80,6 +80,7 @@ function createFEMApp_() {
       kitParts: data.KitParts,
       kitOptions: data.KitOptions,
       kitOptionItems: data.KitOptionItems,
+      batteryTypes: data.BatteryTypes,
       users: user.role === 'ADMIN' ? data.Users : [],
       demandSummary: scoped ? [] : FEM.demandSummary(demands),
       plans: canReport ? data.Plans : [],
@@ -206,7 +207,7 @@ function createFEMApp_() {
         FEM.ensure(entry && Object.keys(entry).length === columns.length, '備份資料欄位數量有誤。');
         for (const column of columns) {
           const value = entry[column];
-          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons' || column === 'distribution') {
+          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons' || column === 'distribution' || column === 'consumables') {
             if (value !== '') FEM.label(value, column, 50000);
             continue;
           }
@@ -260,7 +261,7 @@ function createFEMApp_() {
       FEM.ensure(maps.Kits.has(part.kitId) && (part.groupId ? maps.Groups.has(part.groupId) && part.name === '' : part.name !== '' && part.length === '') &&
         FEM.levels.every(level => part['q' + level] <= 10000) &&
         (part.basis === '' ? part.perPeople === '' : Object.prototype.hasOwnProperty.call(FEM.bases, part.basis) && part.perPeople >= 1), '備份系統內容有誤。');
-      FEM.ensure(FEM.scopes.includes(part.scope) && (!part.scope ||
+      FEM.ensure((!part.scope || FEM.scopesOf(maps.Groups.get(part.groupId)).includes(part.scope)) && (!part.scope ||
         (maps.Groups.get(part.groupId)?.baseName && part.length === '' && !part.colorCoded)), '備份系統內容的購買範圍有誤。');
       if (part.unitAddon) {
         const options = data.KitOptions.filter(option => option.partId === part.id);
@@ -300,10 +301,20 @@ function createFEMApp_() {
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
     unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId, entry.scope]));
     // 只買耗材或只買主件僅限設定主件與耗材名稱的器材。
-    const scopeOk = entry => FEM.scopes.includes(entry.scope) && (!entry.scope || (entry.groupId && maps.Groups.get(entry.groupId)?.baseName !== ''));
+    const scopeOk = entry => !entry.scope || (entry.groupId && FEM.scopesOf(maps.Groups.get(entry.groupId)).includes(entry.scope));
     for (const group of data.Groups) {
       FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40 &&
         group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份器材的主件與耗材名稱有誤。');
+      const list = FEM.consumablesOf(group);
+      FEM.ensure(!group.consumables || (list.length && list.length <= 10 && list[0].scope === 'REFILL' && list[0].name === group.refillName &&
+        list.every(item => FEM.isRefill(item.scope) && typeof item.name === 'string' && item.name && item.name.length <= 40 && typeof item.battery === 'boolean') &&
+        new Set(list.map(item => item.scope)).size === list.length), '備份器材的耗材清單有誤。');
+    }
+    const batteries = new Set(data.BatteryTypes.map(entry => entry.id));
+    unique(data.BatteryTypes, entry => FEM.batteryKey(entry.name));
+    for (const item of data.Equipment) {
+      FEM.ensure(Object.entries(FEM.equipmentConsumables(item)).every(([scope, value]) => FEM.isRefill(scope) && (!value.battery || batteries.has(value.battery)) &&
+        (value.price === undefined || Number.isSafeInteger(value.price))), '備份品項的耗材設定有誤。');
     }
     FEM.ensure([...data.Demands, ...data.PlanItems].every(scopeOk), '備份的購買內容有誤。');
     for (const user of data.Users) {

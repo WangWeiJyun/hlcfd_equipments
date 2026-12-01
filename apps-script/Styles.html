@@ -273,6 +273,16 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .parts { display: grid; gap: .5rem; margin-bottom: .5rem; }
 .part-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 90px auto; gap: .5rem; align-items: end; }
 .item-order { display: inline-flex; align-items: center; gap: .2rem; }
+.item-qty { display: flex; gap: .4rem; min-width: 0; }
+.item-qty > label { flex: 1 1 0; min-width: 0; }
+.qty-pair { display: grid; gap: .1rem; font-size: .75rem !important; color: var(--muted); font-weight: 650; }
+.qty-pair > span { line-height: 1.1; }
+.item-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .8rem; }
+/* 主件、耗材分開時，兩個數量欄獨占一行，避免擠在排序按鈕旁。 */
+.part-row.split .item-qty { grid-column: 1 / -1; order: 1; }
+.part-row.split .item-tools { order: 2; }
+.part-row.split > [data-part-remove] { grid-column: -2 / -1; justify-self: end; }
+.qty-pair > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-order .btn { min-width: 32px; padding: .2rem .4rem; }
 .item-handle { width: 30px; height: 32px; font-size: .95rem; }
 .part-row.row-dragging { opacity: .85; outline: 2px dashed var(--kind); outline-offset: 2px; border-radius: 6px; background: var(--kind-bg); }
