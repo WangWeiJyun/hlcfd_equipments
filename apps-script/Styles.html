@@ -271,7 +271,11 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 /* 系統分級大清冊：三個等級用綠、黃、紅色塊區分，方便橫向比較。 */
 .panel h3 { margin: 0; font-size: .95rem; }
 .parts { display: grid; gap: .5rem; margin-bottom: .5rem; }
-.part-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; gap: .5rem; align-items: end; }
+.part-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 90px auto; gap: .5rem; align-items: end; }
+.item-order { display: inline-flex; align-items: center; gap: .2rem; }
+.item-order .btn { min-width: 32px; padding: .2rem .4rem; }
+.item-handle { width: 30px; height: 32px; font-size: .95rem; }
+.part-row.row-dragging { opacity: .85; outline: 2px dashed var(--kind); outline-offset: 2px; border-radius: 6px; background: var(--kind-bg); }
 .kit-card { border: 1px solid var(--border); border-radius: 10px; padding: .7rem; display: grid; gap: .5rem; }
 .option-line { margin-top: .35rem; padding-left: .6rem; border-left: 3px solid #cddbd8; font-size: .86rem; color: #314644; }
 .option-line .btn { margin-left: .25rem; }
@@ -373,7 +377,7 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .set-items-edit { margin: .2rem 0 .3rem; padding: .4rem .5rem; border: 1px dashed var(--border); border-radius: 8px; font-weight: 400; }
 .set-items-edit legend { font-size: .78rem; padding: 0 .25rem; }
 .set-list { display: grid; gap: .3rem; margin-bottom: .35rem; }
-.set-list .part-row { grid-template-columns: minmax(0, 1fr) 64px auto; gap: .3rem; }
+.set-list .part-row { grid-template-columns: auto minmax(48px, 1fr) auto; gap: .3rem; align-items: center; }
 /* 套組內容的功能群組名稱較長（例如「玻璃覆蓋貼膜｜耗材：貼膜捲」），選單獨占一行，數量與移除在下一行。 */
 .set-list .part-row label:first-child { grid-column: 1 / -1; }
 .set-list .part-row label { font-size: 0; gap: 0; }
@@ -687,7 +691,8 @@ b.short { color: var(--danger); }
   .grid-table .option-row th { padding-left: .5rem; }
   .grid-table.grid-view th, .grid-table.grid-view td { padding: .35rem .3rem; }
   .grid-table .set-detail { min-width: 0; font-size: .74rem; }
-  .set-list .part-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-list .part-row { grid-template-columns: auto minmax(48px, 1fr) auto; }
+  .item-handle { display: none; }
   .set-list .part-row label:first-child { grid-column: 1 / -1; }
   /* 手機隱藏拖曳把手，騰出名稱欄寬度；改用長按或「⋯」選單的上移、下移調整順序。 */
   .grid-table tr.editable .row-handle { display: none; }
