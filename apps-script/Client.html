@@ -219,7 +219,7 @@
       '<div id="signup-new"' + (signup.unitName ? '' : ' hidden') + '>' + input('unitName', '單位名稱（例如○○分隊）', signup.unitName, 'text', 'maxlength="120"') +
         help('新單位會加入消防單位清冊，管理員之後可調整隸屬的大隊。') + '</div>' +
       input('email', '電子信箱', signup.email, 'email', 'required maxlength="254" autocomplete="email" inputmode="email"') +
-      help('系統會寄送 6 位數驗證碼到這個信箱，確認是您本人後建立帳號。自行申請的帳號為單位填報人，可填報需求、回報調查與查看器材現況；其他角色請聯絡管理員。') +
+      help('系統會寄送 6 位數驗證碼到這個信箱，確認是您本人後建立帳號；若管理員設定需經核准，核准後才能登入。自行申請的帳號為單位填報人，可填報需求、回報調查與查看器材現況；其他角色請聯絡管理員。') +
       '<div class="buttons">' + btn('寄送驗證碼', 'primary') + action('返回登入', 'loginChange', '') + '</div>');
     const second = form('signup-code', help('驗證碼已寄到 ' + signup.email + '（申請「' + signup.label + '」），10 分鐘內有效。找不到信時請查看垃圾郵件。') +
       input('code', '6 位數驗證碼', '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') +
@@ -243,12 +243,22 @@
       notify('驗證碼已寄出，請到信箱查看。');
     });
     bind('signup-code', async f => {
-      setSession(await call('signupVerify', { email: signup.email, code: String(f.get('code')).trim() }));
+      const result = await call('signupVerify', { email: signup.email, code: String(f.get('code')).trim() });
       loginEmail = signup.email;
       keep('fem-login-email', loginEmail);
+      try { window.history.replaceState(null, '', location.pathname); } catch { /* 網址無法修改時不影響使用。 */ }
+      // 需經管理員核准：顯示已送出，核准後再以信箱驗證碼登入。
+      if (result && typeof result === 'object' && result.pending) {
+        const label = signup.label;
+        signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
+        $('#screen').innerHTML = panel('申請已送出', stack('<p class="signup-done">已收到 ' + text(loginEmail) + ' 申請「' + text(result.unitName || label) + '」的帳號，正在等待管理員核准。</p>' +
+          help('管理員核准後，回到登入畫面輸入這個信箱，按「寄送驗證碼」即可登入。') + '<div class="buttons">' + action('返回登入', 'loginChange', '') + '</div>'));
+        notify('申請已送出，等待管理員核准。');
+        return;
+      }
+      setSession(result);
       loginShown = false;
       signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
-      try { window.history.replaceState(null, '', location.pathname); } catch { /* 網址無法修改時不影響使用。 */ }
       await load();
       notify('帳號已建立，歡迎使用。');
     });
@@ -3266,8 +3276,17 @@
     const role = entry?.role || 'UNIT';
     const accountHeaders = ['帳號', '角色', '所屬單位', '狀態', '操作'];
     const accountRows = data.users.map(user => rowHtml(accountHeaders, [text(user.email), text(roleLabels[user.role]),
-      text(user.unitId ? label(data.units, user.unitId) : '—'), user.active ? tag('啟用') : tag('停用', true),
+      text(user.unitId ? label(data.units, user.unitId) : '—'), user.pending === true ? tag('待審核', 'warn') : user.active ? tag('啟用') : tag('停用', true),
       '<div class="buttons">' + action('編輯', 'editUser', user.email) + (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])).join('');
+    // 自行申請帳號的核准：開關與待審核名單（核准即啟用，拒絕即刪除申請）。
+    const pendingUsers = data.users.filter(user => user.pending === true);
+    const approvalOn = data.settings?.signupApproval !== false;
+    const approval = panel('自行申請帳號', stack('<label class="inline switch-line"><input type="checkbox" data-signup-approval' + (approvalOn ? ' checked' : '') + '>自行申請的帳號需經管理員核准</label>' +
+      help(approvalOn ? '開啟中：申請者驗證信箱後列入下方待審核名單，並寄信通知管理員；核准後才能登入。' : '關閉中：申請者驗證信箱後立即建立帳號並登入。') +
+      help('申請連結：在系統網址最後加上 ?signup 傳給各分隊。自行申請的帳號一律為單位填報人。') +
+      (pendingUsers.length ? table(['申請信箱', '申請單位', '操作'], pendingUsers.map(user => [text(user.email), text(user.unitId ? label(data.units, user.unitId) : '—'),
+        '<div class="buttons">' + action('核准', 'approveUser', user.email, 'small primary') + action('拒絕', 'rejectUser', user.email, 'small danger') + '</div>'])) :
+        '<p class="empty">目前沒有待審核的申請。</p>')));
     const accounts = panel('帳號與角色', form('user-form', group(input('email', '電子信箱（建議用 Gmail）', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
@@ -3319,7 +3338,7 @@
     const audit = panel('近期異動紀錄', data.audit.length ? fixedTable('', 'audit-table', auditHeaders, ['24%', '24%', '16%', '36%'], data.audit.map(item => rowHtml(auditHeaders,
       [text(new Date(item.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(item.action), '<span title="' + text(item.entityId) + '">' + text(String(item.entityId).slice(0, 8)) + '…</span>', text(item.by)])).join('')) :
       '<p class="empty">目前沒有資料。</p>');
-    return '<div class="stack settings-page">' + accounts + units + backup + audit + '</div>';
+    return '<div class="stack settings-page">' + approval + accounts + units + backup + audit + '</div>';
   }
 
 
@@ -4197,6 +4216,8 @@
       role.addEventListener('change', toggle);
       toggle();
     }
+    document.querySelector('[data-signup-approval]')?.addEventListener('change', event => run(() =>
+      save('saveSettings', { signupApproval: event.target.checked }, event.target.checked ? '已開啟：自行申請的帳號需經管理員核准。' : '已關閉核准：自行申請的帳號驗證後立即啟用。'), event.target));
     bind('user-form', f => save('saveUser', { email: f.get('email'), role: f.get('role'), active: f.has('active'), unitId: f.get('unitId') },
       '帳號已儲存。', () => { state.user = null; }));
     const count = value => value === '' || value === null ? '' : Number(value);
@@ -4413,6 +4434,11 @@
     },
     loginChange: () => { showLogin(); },
     openSignup: () => showSignup(),
+    approveUser: id => save('approveUser', { email: id }, '已核准 ' + id + '，對方現在可以用信箱驗證碼登入。'),
+    rejectUser: id => {
+      if (!confirm('確定拒絕 ' + id + ' 的帳號申請？申請會被刪除，對方之後可重新申請。')) return;
+      return save('deleteUser', { email: id }, '已拒絕 ' + id + ' 的申請。');
+    },
     deleteUser: id => {
       if (!confirm('確定刪除帳號 ' + id + '？該帳號將無法登入，既有紀錄保留原帳號名稱。')) return;
       return save('deleteUser', { email: id }, '帳號已刪除。', () => { if (state.user?.email === id) state.user = null; });

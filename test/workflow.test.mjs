@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { demoEnvironment, demoPdf, demoRoles, memoryEnvironment } from '../scripts/model.mjs';
+import { FEM, demoEnvironment, demoPdf, demoRoles, memoryEnvironment } from '../scripts/model.mjs';
 
 const year = 2026;
 const date = '2026-11-28';
@@ -1430,6 +1430,28 @@ test('型號可設自己的尺寸：同一器材 A 廠牌分尺寸、B 廠牌單
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.equal(target.act('dashboard').equipment.find(entry => entry.id === sized.id).sizes, 'S、M、L');
+});
+
+test('自行申請預設需管理員核准：待審核帳號不能使用，核准後啟用；開關只有管理員能改，備份保留', () => {
+  const { act, runtime } = fresh();
+  assert.throws(() => act('saveSettings', { signupApproval: false }, role.INSTRUCTOR), /無權/);
+  assert.equal(act('dashboard', {}, role.ADMIN).settings.signupApproval, true);
+  assert.equal(JSON.stringify(act('dashboard', {}, role.INSTRUCTOR).settings), '{}');
+  const data = runtime.read();
+  const ctx = { user: { email: 'pending@example.invalid', role: 'SIGNUP' }, now: new Date().toISOString(), id: () => 'signup-' + Math.random().toString(36).slice(2) };
+  assert.equal(FEM.signup(data, ctx, { email: 'pending@example.invalid', unitId: 'unit-west' }).pending, true);
+  runtime.write(null, data);
+  assert.throws(() => act('dashboard', {}, 'pending@example.invalid'), /無權/);
+  assert.throws(() => act('approveUser', { email: 'pending@example.invalid' }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('approveUser', { email: 'unit@example.invalid' }, role.ADMIN), /不在待審核/);
+  act('approveUser', { email: 'pending@example.invalid' }, role.ADMIN);
+  assert.equal(act('dashboard', {}, 'pending@example.invalid').user.unitId, 'unit-west');
+  act('saveSettings', { signupApproval: false }, role.ADMIN);
+  assert.equal(act('dashboard', {}, role.ADMIN).settings.signupApproval, false);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').settings.signupApproval, false);
+  assert.equal(target.act('dashboard').users.find(user => user.email === 'pending@example.invalid').pending, false);
 });
 
 test('系統管理員可直接修正各單位最新數量；超出標準的數量即為備品，所有角色都看得到', () => {

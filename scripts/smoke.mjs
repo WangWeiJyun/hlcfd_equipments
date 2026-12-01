@@ -121,14 +121,17 @@ try {
   await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 在拖拉區點器材名稱直接開啟編輯；按 Esc 取消後回到拖拉區原本的位置。
   const boardChip = page.locator('.zone[data-group="group-carabiner"] .chip', { hasText: '模擬拖曳器材' });
-  await boardChip.locator('[data-action="editFromBoard"]').scrollIntoViewIfNeeded();
+  // 先把按鈕捲到畫面中間再以 DOM 點擊，避免測試工具點擊前自動捲動（捲動量依瀏覽器字型與版面而異，Chromium 與 Google Chrome 不同）。
+  const boardEdit = boardChip.locator('[data-action="editFromBoard"]');
+  await boardEdit.evaluate(button => button.scrollIntoView({ block: 'center' }));
   const boardY = await page.evaluate(() => window.scrollY);
-  await boardChip.locator('[data-action="editFromBoard"]').click();
+  await boardEdit.evaluate(button => button.click());
   assert.equal(await page.locator('[form="row-edit"][name="brand"]').inputValue(), '模擬己牌');
   assert.equal(await page.locator('[form="row-edit"][name="brand"]').evaluate(field => field === document.activeElement), true);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('tr.edit-row').count(), 0);
-  assert.ok(Math.abs(await page.evaluate(() => window.scrollY) - boardY) < 5, '取消編輯後應回到拖拉區');
+  const restoredY = await page.evaluate(() => window.scrollY);
+  assert.ok(Math.abs(restoredY - boardY) < 5, '取消編輯後應回到拖拉區（點擊前 ' + boardY + '，取消後 ' + restoredY + '）');
   const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
   await dragModel.getByRole('button', { name: '編輯' }).click();
   const picker = page.locator('.row-editor [data-group-picker]');
@@ -758,6 +761,15 @@ try {
     assert.ok(Math.max(...edits) - Math.min(...edits) <= 1, '各列編輯按鈕須對齊：' + edits);
   }
   await checkSettingsAlignment(page);
+  // 自行申請帳號預設需經管理員核准；管理員可關閉或開啟，並在待審核名單核准或拒絕。
+  const approvalToggle = page.getByLabel('自行申請的帳號需經管理員核准');
+  assert.equal(await approvalToggle.isChecked(), true);
+  await page.getByText('目前沒有待審核的申請。').waitFor();
+  await approvalToggle.uncheck();
+  await status('已關閉核准：自行申請的帳號驗證後立即啟用。');
+  assert.equal(await page.getByLabel('自行申請的帳號需經管理員核准').isChecked(), false);
+  await page.getByLabel('自行申請的帳號需經管理員核准').check();
+  await status('已開啟：自行申請的帳號需經管理員核准。');
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
   const backupFile = await (await backup).path();
@@ -1041,6 +1053,7 @@ try {
     if (name === 'signupSend') { sent.push('signup:' + input.email + ':' + (input.unitId || input.unitName)); return {ok: true, value: {email: input.email, unitName: input.unitName || '模擬東區分隊'}}; }
     if (name === 'signupVerify') {
       if (input.code !== '654321') return {ok: false, error: '驗證碼錯誤，請再確認。'};
+      if (input.email.startsWith('wait')) return {ok: true, value: {pending: true, unitName: '模擬東區分隊'}};
       signedIn = true;
       return {ok: true, value: session};
     }
@@ -1078,6 +1091,16 @@ try {
   // 自行申請帳號：分隊收到含 ?signup 的連結，選擇身分別（清冊沒有時自行輸入單位）並以信箱驗證碼建立帳號。
   await pilotPage.getByRole('button', {name: '申請帳號'}).click();
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
+  await pilotPage.getByRole('button', {name: '返回登入'}).click();
+  // 需經核准時：驗證後顯示「申請已送出」，等管理員核准後再登入。
+  await pilotPage.goto(url + '?signup');
+  await pilotPage.getByLabel('身分別（所屬單位）').selectOption('unit-east');
+  await pilotPage.getByLabel('電子信箱').fill('wait@example.invalid');
+  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
+  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  await pilotPage.getByRole('heading', {name: '申請已送出'}).waitFor();
+  await pilotPage.getByText('已收到 wait@example.invalid 申請「模擬東區分隊」的帳號，正在等待管理員核准。').waitFor();
   await pilotPage.getByRole('button', {name: '返回登入'}).click();
   await pilotPage.goto(url + '?signup');
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();

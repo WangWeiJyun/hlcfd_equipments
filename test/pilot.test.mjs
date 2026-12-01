@@ -89,13 +89,14 @@ test('網頁允許匿名開啟，名單成員以信箱驗證碼登入，逐次�
   assert.equal(api('dashboard', {}, viewer).login, true);
 });
 
-test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗證碼確認後建立單位填報人帳號並登入', () => {
+test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗證碼確認；需核准時待管理員核准後才能登入，關閉核准則立即登入', () => {
   const files = pilotSource();
   const cache = new Map();
   const properties = new Map();
   const mails = [];
   const data = FEM.empty();
   FEM.seed(data, new Date().toISOString(), randomUUID);
+  data.Users.push({ email: 'admin@example.invalid', role: 'ADMIN', unitId: '', active: true });
   const context = email => ({ user: { email, role: 'SIGNUP' }, now: new Date().toISOString(), id: randomUUID });
   const api = runInNewContext(files['Session.js'] + files['Code.js'] + `
     config_ = () => ({ environment: 'DEV' });
@@ -116,7 +117,8 @@ test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗�
       dispatch: (_rt, identity) => FEM.authorize(data, identity, FEM.roles),
       signupUnits: () => data.Units.filter(unit => unit.active).map(({ id, name, parentId }) => ({ id, name, parentId })),
       signupCheck: (_rt, input) => FEM.signupCheck(data, input),
-      register: (_rt, input) => FEM.signup(data, context(input.email), input) }) });
+      register: (_rt, input) => FEM.signup(data, context(input.email), input),
+      adminEmails: () => data.Users.filter(user => user.role === 'ADMIN' && user.active).map(user => user.email) }) });
   const lastCode = () => /(\d{6})$/.exec(mails.at(-1).subject)[1];
   // 不需登入即可取得單位清單（下拉選單）。
   assert.equal(api('signupUnits').value.map(unit => unit.id).join(','), 'unit-east,unit-west');
@@ -126,14 +128,36 @@ test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗�
   assert.match(mails.at(-1).body, /模擬西區分隊/);
   assert.match(api('signupSend', { email: 'new@example.invalid', unitId: 'unit-west' }).error, /稍候/);
   assert.match(api('signupVerify', { email: 'new@example.invalid', code: '000000' === lastCode() ? '111111' : '000000' }).error, /錯誤/);
-  const token = api('signupVerify', { email: 'new@example.invalid', code: lastCode() }).value;
+  // 預設需經核准：驗證後為待審核帳號，通知管理員；核准前收不到登入驗證碼。
+  const queued = api('signupVerify', { email: 'new@example.invalid', code: lastCode() }).value;
+  assert.equal(queued.pending, true);
+  assert.equal(queued.unitName, '模擬西區分隊');
+  assert.match(mails.at(-1).subject, /待審核/);
+  assert.ok(mails.at(-1).to.includes('admin@example.invalid'));
+  assert.match(mails.at(-1).body, /new@example\.invalid/);
+  const pendingUser = data.Users.find(user => user.email === 'new@example.invalid');
+  assert.equal(pendingUser.active, false);
+  assert.equal(pendingUser.pending, true);
+  assert.match(api('signupSend', { email: 'new@example.invalid', unitId: 'unit-west' }).error, /等待管理員核准/);
+  const before = mails.length;
+  cache.delete('login-wait:new@example.invalid');
+  api('loginSend', { email: 'new@example.invalid' });
+  assert.equal(mails.length, before);
+  FEM.approveUser(data, context('admin@example.invalid'), { email: 'new@example.invalid' });
+  assert.equal(pendingUser.active, true);
+  assert.equal(pendingUser.pending, false);
+  cache.delete('login-wait:new@example.invalid');
+  api('loginSend', { email: 'new@example.invalid' });
+  const token = api('loginVerify', { email: 'new@example.invalid', code: lastCode() }).value;
   assert.match(token, /^[0-9a-f]{64}$/);
   const session = api('dashboard', {}, token).value;
   assert.equal(session.role, 'UNIT');
   assert.equal(session.unitId, 'unit-west');
+  // 管理員關閉核准：驗證後立即建立啟用帳號並登入。
+  FEM.saveSettings(data, { user: { email: 'admin@example.invalid', role: 'ADMIN' }, now: new Date().toISOString(), id: randomUUID }, { signupApproval: false });
   // 自行輸入清冊沒有的單位名稱時新增該單位；名稱與現有單位相同（忽略空白）時沿用現有單位。
   api('signupSend', { email: 'brand-new@example.invalid', unitName: '模擬北區分隊' });
-  api('signupVerify', { email: 'brand-new@example.invalid', code: lastCode() });
+  assert.match(api('signupVerify', { email: 'brand-new@example.invalid', code: lastCode() }).value, /^[0-9a-f]{64}$/);
   const north = data.Units.find(unit => unit.name === '模擬北區分隊');
   assert.ok(north?.active);
   assert.equal(data.Users.find(user => user.email === 'brand-new@example.invalid').unitId, north.id);

@@ -115,8 +115,17 @@ function mailSignupVerify_(config, input) {
     cache.remove(key);
     return entry;
   });
-  createFEMApp_().register(runtime_(config), { email, unitId: pending.unitId, unitName: pending.unitName });
-  return mailNewSession_(email);
+  const app = createFEMApp_();
+  const result = app.register(runtime_(config), { email, unitId: pending.unitId, unitName: pending.unitName });
+  if (!result.pending) return mailNewSession_(email);
+  // 需經核准：通知管理員，申請者等核准後再以信箱驗證碼登入。
+  const admins = app.adminEmails(runtime_(config));
+  if (admins.length && MailApp.getRemainingDailyQuota() > 0) {
+    const title = config.environment === 'PROD' ? '消防器材需求管理系統' : '消防器材需求管理系統（開發版）';
+    MailApp.sendEmail({ to: admins.join(','), name: title, subject: title + '有新的帳號申請待審核',
+      body: email + ' 申請「' + result.unitName + '」的單位填報人帳號。\n\n請登入系統，在「帳號與備份」的待審核帳號按「核准」或「拒絕」。' });
+  }
+  return { pending: true, unitName: result.unitName };
 }
 
 function mailSession_(token) {
