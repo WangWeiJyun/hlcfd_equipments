@@ -34,16 +34,16 @@ try {
 
   await page.goto(url + '/?role=INSTRUCTOR');
   await nav('器材主清冊');
-  // 已有資料時新增區預設收合；表格標題列的「＋ 新增功能群組」一鍵展開並帶入資料類型。
+  // 已有資料時新增區預設收合；表格標題列的「＋ 新增器材」一鍵展開並帶入資料類型。
   assert.equal(await page.locator('#catalog-form').isVisible(), false);
-  await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
+  await page.getByRole('button', { name: '＋ 新增器材' }).click();
   await page.getByRole('heading', { name: '新增清冊資料' }).waitFor();
   assert.equal(await page.locator('#catalog-form').getByLabel('資料類型').inputValue(), 'Groups');
   await page.locator('#catalog-form').getByLabel('資料類型').selectOption('Groups');
   await page.locator('#catalog-form').getByLabel('名稱').fill('模擬備用鉤環');
   await page.locator('#catalog-form').getByLabel('計量單位', { exact: true }).fill('個');
   await page.locator('#catalog-form [name="tagNew"]').fill('繩索救援、高處救援');
-  // 功能群組可設定分類：這個群組啟用「尺寸」。
+  // 器材可設定分類：這個群組啟用「尺寸」。
   await page.locator('#catalog-form').getByLabel(/^尺寸/).check();
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
@@ -73,10 +73,10 @@ try {
   await page.mouse.down();
   await page.mouse.move(nextGroupBox.x + 16, nextGroupBox.y + nextGroupBox.height * .8, { steps: 6 });
   await page.mouse.up();
-  await status('功能群組順序已儲存。');
+  await status('器材順序已儲存。');
   assert.deepEqual(await groupOrder(), [originalGroupOrder[1], originalGroupOrder[0], ...originalGroupOrder.slice(2)]);
   await ropeGroups.nth(1).locator('[data-group-drag]').press('ArrowUp');
-  await status('功能群組順序已儲存。');
+  await status('器材順序已儲存。');
   assert.deepEqual(await groupOrder(), originalGroupOrder);
   await spareRow.getByRole('button', { name: '編輯' }).click();
   const editRow = page.locator('tr', { has: page.locator('[form="row-edit"][name="measure"]') });
@@ -114,7 +114,7 @@ try {
   assert.equal(await page.locator('.zone[data-group=""] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await dragTo('group-carabiner');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
-  await status('器材已移至「繩索救援鉤環」。');
+  await status('品項已移至「繩索救援鉤環」。');
   await page.unroute('**/api');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
@@ -129,7 +129,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('tr.edit-row').count(), 0);
   assert.ok(Math.abs(await page.evaluate(() => window.scrollY) - boardY) < 5, '取消編輯後應回到拖拉區');
-  const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
+  const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
   await dragModel.getByRole('button', { name: '編輯' }).click();
   const picker = page.locator('.row-editor [data-group-picker]');
   const ropeCategory = picker.getByRole('button', { name: /繩索救援/ });
@@ -164,7 +164,7 @@ try {
   await status('系統已儲存。');
   await page.locator('details.kit-grid-card > summary').getByText('繩索救援', { exact: true }).waitFor();
   const kitGrid = page.locator('form[id^="grid-"]');
-  // 加入功能群組可複選（依識別碼或名稱勾選），有耗材的群組加入主件、耗材兩列。
+  // 加入器材可複選（依識別碼或名稱勾選），有耗材的群組加入主件、耗材兩列。
   const openPicker = async scope => {
     const picker = scope.locator('[data-group-picker]');
     if (!await picker.evaluate(node => node.open)) await picker.locator('summary').click();
@@ -175,14 +175,14 @@ try {
     for (const name of names) await (name.startsWith('group-') ? picker.locator('[data-pick-group="' + name + '"]') : picker.getByRole('checkbox', { name, exact: true })).first().check();
     await picker.getByRole('button', { name: '加入勾選（' + names.length + '）' }).click();
   };
-  // 系統分級可直接新增功能群組（加入大清冊）與品項，不必先到器材主清冊；未儲存的內容保留。
-  await (await openPicker(kitGrid)).getByRole('button', { name: '＋ 新增功能群組…' }).click();
+  // 系統分級可直接新增器材（加入大清冊）與品項，不必先到器材主清冊；未儲存的內容保留。
+  await (await openPicker(kitGrid)).getByRole('button', { name: '＋ 新增器材…' }).click();
   const quick = page.locator('#quick-dialog');
   await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬軟式擔架');
   await quick.getByLabel('計量單位（例如個、件、公尺）').fill('個');
   await quick.getByLabel('繩索救援', { exact: true }).uncheck();
-  await quick.getByRole('button', { name: '建立功能群組' }).click();
-  await status('已新增功能群組「模擬軟式擔架」。已加入 1 列，填好各級數量後按「儲存大清冊」。');
+  await quick.getByRole('button', { name: '建立器材' }).click();
+  await status('已新增器材「模擬軟式擔架」。已加入 1 列，填好各級數量後按「儲存大清冊」。');
   const stretcherRow = kitGrid.locator('tr[data-row]').filter({ hasText: '模擬軟式擔架' });
   await stretcherRow.locator('[name="q1"]').fill('1');
   await stretcherRow.getByRole('button', { name: '＋ 新增品項' }).click();
@@ -208,16 +208,16 @@ try {
   assert.equal(await stretcherBase.locator('[name="q3"]').inputValue(), '0');
   await stretcherBase.getByRole('button', { name: '移除' }).click();
   await stretcherRefill.getByRole('button', { name: '移除' }).click();
-  // 有耗材的功能群組直接選取時，一次加入主件與耗材兩列。
+  // 有耗材的器材直接選取時，一次加入主件與耗材兩列。
   await pickGroups(kitGrid, '模擬軟式擔架');
   assert.equal(await kitGrid.locator('tr[data-row]').filter({ hasText: '模擬軟式擔架｜' }).count(), 2);
   await stretcherBase.getByRole('button', { name: '移除' }).click();
   await stretcherRefill.getByRole('button', { name: '移除' }).click();
-  // 一次複選多個功能群組加入；不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
+  // 一次複選多個器材加入；不是以長度計量的器材（例如鉤環以「個」計）不出現每條長度與顏色代號。
   const searchPicker = await openPicker(kitGrid);
-  await searchPicker.getByRole('searchbox', { name: '搜尋功能群組' }).fill('備用');
+  await searchPicker.getByRole('searchbox', { name: '搜尋器材' }).fill('備用');
   assert.deepEqual([...new Set(await searchPicker.locator('[data-pick-name]:visible').evaluateAll(entries => entries.map(entry => entry.dataset.pickName)))], ['模擬備用鉤環']);
-  await searchPicker.getByRole('searchbox', { name: '搜尋功能群組' }).fill('');
+  await searchPicker.getByRole('searchbox', { name: '搜尋器材' }).fill('');
   await pickGroups(kitGrid, 'group-carabiner', '模擬備用鉤環');
   await status('已加入 2 列，填好各級數量後按「儲存大清冊」。');
   const hookRow = kitGrid.locator('tr[data-group="group-carabiner"]');
@@ -242,26 +242,26 @@ try {
   await ropeRow.locator('[name="colorCoded"]').check();
   assert.equal(await ropeRow.locator('td[data-level="3"] .code-chip').allTextContents().then(codes => codes.join('')), '1234');
   assert.match(await ropeRow.locator('td[data-level="1"] .piece-note').textContent(), /50 公尺 × 2 條＝100 公尺/);
-  // 套組：一個組合只有一種內容時，直接在大清冊列出每組內容，不必另建選項。
-  await kitGrid.getByRole('button', { name: '＋ 加入套組' }).click();
+  // 組合：一個組合只有一種內容時，直接在大清冊列出每組內容，不必另建選項。
+  await kitGrid.getByRole('button', { name: '＋ 加入組合' }).click();
   const liftRow = kitGrid.locator('tr.set-row');
   await liftRow.locator('[name="name"]').fill('提拉組合');
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
   assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
-  // 功能群組列可用右鍵（手機長按、或「⋯」按鈕）選單併入套組；每組數量依各級數量÷套組組數換算。
+  // 器材列可用右鍵（手機長按、或「⋯」按鈕）選單併入組合；每組數量依各級數量÷組合組數換算。
   await pickGroups(kitGrid, 'group-carabiner');
   const hookRow2 = kitGrid.locator('tr[data-group="group-carabiner"]');
   await hookRow2.locator('[name="q2"]').fill('2');
   await hookRow2.locator('[name="q3"]').fill('4');
   await hookRow2.locator('.row-title').click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '併入套組「提拉組合」' }).click();
-  await status('已將「繩索救援鉤環」併入套組「提拉組合」，按「儲存大清冊」後生效。');
+  await page.getByRole('menuitem', { name: '併入組合「提拉組合」' }).click();
+  await status('已將「繩索救援鉤環」併入組合「提拉組合」，按「儲存大清冊」後生效。');
   assert.equal(await hookRow2.count(), 0);
   const mergedHook = liftRow.locator('.set-list .part-row').filter({ has: page.locator('select', { has: page.locator('option[value="group-carabiner"]:checked') }) });
   assert.equal(await mergedHook.locator('input').inputValue(), '2');
-  // 套組內容可調整順序：↑ ↓ 按鈕或在 ⠿ 上按上下鍵。
+  // 組合內容可調整順序：↑ ↓ 按鈕或在 ⠿ 上按上下鍵。
   const setOrder = () => liftRow.locator('.set-list select').evaluateAll(fields => fields.map(field => field.value));
   assert.deepEqual(await setOrder(), ['group-pulley', 'group-carabiner']);
   await mergedHook.getByRole('button', { name: '上移' }).click();
@@ -311,7 +311,7 @@ try {
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="q3"]').inputValue(), '4');
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="length"]').inputValue(), '50');
   assert.equal(await page.locator('tr.set-row [name="setQty"]').inputValue(), '3');
-  // 新增替代選項後，套組改為擇一組合。
+  // 新增替代選項後，組合改為擇一組合。
   await page.locator('tr.set-row [data-row-toggle]').click();
   await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
   const optionForm = page.locator('#option-form');
@@ -349,9 +349,9 @@ try {
   await page.locator('tr.choice-row .tag', { hasText: '擇一' }).waitFor();
   assert.equal(await kitCard.locator('input, select').count(), 0);
   assert.equal(await page.locator('tr.option-row', { hasText: '選項二' }).locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
-  // 有耗材的功能群組：一個群組設定主件與耗材，器材另填主件與耗材單價。
+  // 有耗材的器材：一個群組設定主件與耗材，器材另填主件與耗材單價。
   await nav('器材主清冊');
-  await page.getByRole('button', { name: '＋ 新增功能群組' }).click();
+  await page.getByRole('button', { name: '＋ 新增器材' }).click();
   const catalogForm = page.locator('#catalog-form');
   await catalogForm.getByLabel('名稱').fill('模擬封箱膠帶');
   await catalogForm.getByLabel('計量單位', { exact: true }).fill('個');
@@ -363,7 +363,7 @@ try {
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('含耗材：膠帶台＋膠帶').waitFor();
-  await page.getByRole('button', { name: '＋ 新增器材型號' }).click();
+  await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.getByRole('button', { name: '未設標籤' }).click();
   await catalogForm.getByLabel('模擬封箱膠帶').check();
   await catalogForm.locator('[name="name"]').fill('模擬膠帶組');
@@ -383,7 +383,7 @@ try {
   await status('清冊已儲存。');
   await page.getByText('主件 NT$ 220　耗材 NT$ 80').waitFor();
   // 副廠器材只填名稱與規格；品牌型號與名稱都沒填時拒絕。
-  await page.getByRole('button', { name: '＋ 新增器材型號' }).click();
+  await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.locator('[name="spec"]').fill('48 mm × 40 m');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('請填寫品牌與型號；副廠或沒有正式品牌型號時，請填寫名稱。');
@@ -415,7 +415,7 @@ try {
   await rec.getByLabel('建議配發量').fill('3');
   await rec.getByRole('button', { name: '儲存建議量' }).click();
   await status('建議配發量已儲存。');
-  // 建議配發大清冊：單位為列、系統為欄，編輯模式改等級後一次儲存；系統不出現在下方功能群組表單。
+  // 建議配發大清冊：單位為列、系統為欄，編輯模式改等級後一次儲存；系統不出現在下方器材表單。
   assert.equal(await rec.locator('[name="target"] option[value^="kit:"]').count(), 0);
   const recBoard = page.locator('.rec-board-panel');
   assert.equal(await recBoard.locator('select').count(), 0);
@@ -475,7 +475,7 @@ try {
   const demand = page.locator('#demand-form');
   await demand.locator('[name="target"]').selectOption('group:group-rope');
   await page.getByText('教官團建議配發量 3', { exact: true }).waitFor();
-  // 功能群組需求可選填現有數量（寫入最新數量）；系統需求才有套數。
+  // 器材需求可選填現有數量（寫入最新數量）；系統需求才有套數。
   assert.equal(await page.locator('#demand-onhand').isHidden(), false);
   assert.equal(await page.locator('#demand-sets').isHidden(), true);
   await demand.getByRole('button', { name: '帶入建議' }).click();
@@ -506,7 +506,7 @@ try {
   await status('需求已儲存。');
   await page.getByText('已有：提拉組合 1').waitFor();
   await page.getByRole('cell', { name: '提拉組合：選項二', exact: true }).waitFor();
-  // 有耗材的功能群組可只填耗材補充，不受建議配發量限制。
+  // 有耗材的器材可只填耗材補充，不受建議配發量限制。
   await demand.locator('[name="target"]').selectOption({ label: '模擬封箱膠帶' });
   await demand.locator('[name="scope"]').selectOption('REFILL');
   await page.getByText('只買耗材：膠帶，不受建議配發量限制。').waitFor();
@@ -556,7 +556,7 @@ try {
   await status('選品已儲存。');
   await page.getByText('其中備品 1', { exact: true }).waitFor();
   assert.equal(await page.locator('section', { has: page.getByRole('heading', { name: /選品明細/ }) }).getByRole('cell', { name: '模擬甲牌 R-100（救援繩）' }).count(), 0);
-  // 同一功能群組可另選只買耗材，單價自動帶入耗材參考單價。
+  // 同一器材可另選只買耗材，單價自動帶入耗材參考單價。
   const tapeOption = await item.locator('[name="equipmentId"] option', { hasText: '模擬膠帶組' }).getAttribute('value');
   await item.locator('[name="equipmentId"]').selectOption(tapeOption);
   assert.equal(await item.getByLabel('採購單價（元）').inputValue(), '300');
@@ -584,13 +584,13 @@ try {
   await page.getByRole('button', { name: '確認採購' }).click();
   await status('採購案已確認，可開始配發。');
   const allocation = page.locator('#allocate-form');
-  await allocation.getByLabel('器材').selectOption({ index: 1 });
+  await allocation.getByLabel('品項').selectOption({ index: 1 });
   await allocation.getByLabel('配發單位').selectOption('unit-east');
   await allocation.getByRole('button', { name: '登錄配發' }).click();
   await status('配發已登錄。');
   // 備品存入局倉庫：不需選分隊，備品去向列出局倉庫現存。
-  const spareOption = await allocation.getByLabel('器材').locator('option', { hasText: 'R-200' }).getAttribute('value');
-  await allocation.getByLabel('器材').selectOption(spareOption);
+  const spareOption = await allocation.getByLabel('品項').locator('option', { hasText: 'R-200' }).getAttribute('value');
+  await allocation.getByLabel('品項').selectOption(spareOption);
   await allocation.getByLabel('用途').selectOption('STORE');
   assert.equal(await page.locator('#allocate-unit').isHidden(), true);
   await allocation.getByRole('button', { name: '登錄配發' }).click();
@@ -600,8 +600,8 @@ try {
   assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
   // 多單位配發：帶入採購時的分配（扣除已發），配發時可再修改。
   const distBox = page.locator('#distribution-box');
-  const tapeItem = await distBox.getByLabel('器材').locator('option', { hasText: '只買耗材' }).getAttribute('value');
-  await distBox.getByLabel('器材').selectOption(tapeItem);
+  const tapeItem = await distBox.getByLabel('品項').locator('option', { hasText: '只買耗材' }).getAttribute('value');
+  await distBox.getByLabel('品項').selectOption(tapeItem);
   const unitsAllocate = page.locator('#units-allocate');
   assert.equal(await unitsAllocate.getByLabel('模擬東區分隊數量').inputValue(), '6');
   assert.equal(await unitsAllocate.getByLabel('模擬西區分隊數量').inputValue(), '4');
@@ -646,7 +646,7 @@ try {
   // 估價單價即為最新價格，同步到器材主清冊。
   await quote.getByLabel('模擬甲牌 R-100（救援繩）估價單價').fill('9600');
   await quote.getByRole('button', { name: '上傳並關聯' }).click();
-  await status('估價單已上傳並關聯器材。');
+  await status('估價單已上傳並關聯品項。');
   const row = page.getByRole('row').filter({ hasText: filename });
   await row.getByText('模擬甲牌 R-100（救援繩）（NT$ 9,600）').waitFor();
   await quote.getByRole('checkbox', { name: /^模擬甲牌 R-100（救援繩）\s*目前價格 NT\$ 9,600/ }).waitFor();
@@ -662,13 +662,13 @@ try {
 
   await page.getByLabel('預覽角色').selectOption('ADMIN');
   await nav('器材主清冊');
-  await page.getByRole('heading', { name: '器材型號', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '品項', exact: true }).waitFor();
   await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
-  await page.getByRole('status').getByText(/已用於器材型號.*無法刪除/).waitFor();
+  await page.getByRole('status').getByText(/已用於品項.*無法刪除/).waitFor();
   await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).first().getByRole('button', { name: '刪除' }).click();
-  await status('功能群組已刪除。');
+  await status('器材已刪除。');
   assert.equal(await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).count(), 0);
-  const ropeModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'R-100' });
+  const ropeModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'R-100' });
   await ropeModel.getByRole('button', { name: '編輯' }).click();
   const ropeEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
   await ropeEdit.locator('[name="hasColors"]').check();
@@ -679,10 +679,10 @@ try {
   await status('清冊已儲存。');
   assert.equal(await ropeModel.locator('.color-chip').allTextContents().then(names => names.join('、')), '紅、藍');
   await ropeModel.getByText('靜力繩', { exact: true }).waitFor();
-  // 型號標籤與功能群組標籤相同時只顯示一次。
+  // 型號標籤與器材標籤相同時只顯示一次。
   assert.equal(await ropeModel.locator('.tag', { hasText: '繩索救援' }).count(), 1);
   // 型號可設自己的尺寸（同群組其他型號可為單一尺寸）；取消勾選即改回單一尺寸。
-  const lightModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'L-100' });
+  const lightModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'L-100' });
   await lightModel.getByRole('button', { name: '編輯' }).click();
   const lightEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
   assert.equal(await lightEdit.locator('.size-area').isHidden(), true);
@@ -831,7 +831,7 @@ try {
   const pickValues = () => itemSelect.locator('option[value]:not([value=""])').evaluateAll(options => options.map(entry => entry.value));
   await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 公尺）' }).getByRole('button', { name: '帶入選品' }).click();
   assert.deepEqual([...new Set(await pickValues())], ['group-rope|equipment-rope-b']);
-  await page.locator('#item-form').getByRole('button', { name: '取消帶入，顯示全部器材' }).click();
+  await page.locator('#item-form').getByRole('button', { name: '取消帶入，顯示全部品項' }).click();
   assert.equal(await itemSelect.inputValue(), '');
   assert.ok((await pickValues()).includes('group-carabiner|equipment-carabiner'));
   await page.locator('section.panel', { has: page.getByRole('heading', { name: '缺額清冊' }) }).locator('[name="stockCategory"]').selectOption('');
@@ -958,7 +958,7 @@ try {
   await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touchGroupBox.x + 10, y: touchGroupBox.y + 10 }] });
   await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: touchNextBox.x + 16, y: touchNextBox.y + touchNextBox.height * .7 }] });
   await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await phone.getByRole('status').getByText('功能群組順序已儲存。').waitFor();
+  await phone.getByRole('status').getByText('器材順序已儲存。').waitFor();
   assert.equal(await mobileGroups.nth(1).getAttribute('data-catalog-group'), startingGroup);
 
   // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
@@ -1141,9 +1141,9 @@ try {
   await issuePage.getByRole('status').getByText('已為 2 個單位加入「個人裝備」。').waitFor();
   const gloveNeed = issuePage.getByRole('row').filter({ hasText: '模擬救助手套' }).filter({ hasText: '尚未選品' });
   await gloveNeed.getByText('10 雙').waitFor();
-  // 系統大清冊複選帶入兩個套組，保留原本的未儲存修改，儲存後各套組獨立。
-  const copySource = await fixture('saveKit', { name: '模擬套組來源', active: true });
-  const copyTarget = await fixture('saveKit', { name: '模擬套組目標', active: true });
+  // 系統大清冊複選帶入兩個組合，保留原本的未儲存修改，儲存後各組合獨立。
+  const copySource = await fixture('saveKit', { name: '模擬組合來源', active: true });
+  const copyTarget = await fixture('saveKit', { name: '模擬組合目標', active: true });
   const tapeGroup = await fixture('saveCatalog', { table: 'Groups', name: '模擬系統膠帶', measure: '台',
     active: true, baseName: '模擬膠帶台', refillName: '模擬膠帶', refillMeasure: '捲' });
   await fixture('saveKitLayout', { kitId: copySource.id, parts: [
@@ -1192,7 +1192,7 @@ try {
   await copyPicker.locator('summary').click();
   await copyPicker.getByLabel(/模擬行進組/).check();
   await copyPicker.getByLabel(/模擬提拉組/).check();
-  await copyPicker.getByRole('button', { name: '加入勾選套組' }).click();
+  await copyPicker.getByRole('button', { name: '加入勾選組合' }).click();
   const copiedRows = targetCard.locator('tr.set-row');
   assert.deepEqual(await copiedRows.locator('[name="name"]').evaluateAll(fields => fields.map(field => field.value)), ['模擬行進組', '模擬提拉組']);
   assert.equal(await copiedRows.nth(1).locator('[name="q3"]').inputValue(), '2');
@@ -1201,8 +1201,8 @@ try {
   assert.equal(await targetCard.getByLabel('第一級定義').inputValue(), '編輯中的定義');
   await copyPicker.locator('summary').click();
   await copyPicker.getByLabel(/模擬行進組/).check();
-  await copyPicker.getByRole('button', { name: '加入勾選套組' }).click();
-  await copyPicker.getByRole('alert').getByText(/已有同名套組或組合/).waitFor();
+  await copyPicker.getByRole('button', { name: '加入勾選組合' }).click();
+  await copyPicker.getByRole('alert').getByText(/已有同名的組合/).waitFor();
   assert.equal(await copiedRows.count(), 2);
   await copyPicker.locator('summary').press('Enter');
   await copiedRows.first().locator('[name="setQty"]').fill('5');
@@ -1217,9 +1217,9 @@ try {
   const setQuantity = part => copied.kitOptionItems.find(item => item.optionId === copied.kitOptions.find(opt => opt.partId === part.id).id).quantity;
   assert.deepEqual([setQuantity(sourceSet), setQuantity(targetSet)], [2, 5]);
   await targetCard.getByRole('button', { name: '編輯', exact: true }).click();
-  await targetCard.getByRole('button', { name: '＋ 加入單位加配套組' }).click();
+  await targetCard.getByRole('button', { name: '＋ 加入單位加配組合' }).click();
   const addonRow = targetCard.locator('tr[data-unit-addon]');
-  await addonRow.getByLabel('套組名稱').fill('模擬 RIT 套組');
+  await addonRow.getByLabel('組合名稱').fill('模擬 RIT 組合');
   await addonRow.locator('[name="setGroup"]').selectOption('group-fan');
   await addonRow.locator('[name="setQty"]').fill('2');
   await targetCard.getByRole('button', { name: '儲存大清冊' }).press('Enter');
@@ -1230,15 +1230,15 @@ try {
   await eastKitLevel.selectOption('3');
   const eastKitCell = issuePage.locator('td.lv-cell', { has: eastKitLevel });
   await eastKitCell.locator('.lv-addons summary').press('Enter');
-  await eastKitCell.getByLabel(/模擬 RIT 套組加配組數/).fill('1');
+  await eastKitCell.getByLabel(/模擬 RIT 組合加配組數/).fill('1');
   await issuePage.getByRole('button', { name: '儲存建議等級', exact: true }).press('Enter');
-  await issuePage.locator('.lv-addon-summary').getByText('＋1 組 模擬 RIT 套組').waitFor();
+  await issuePage.locator('.lv-addon-summary').getByText('＋1 組 模擬 RIT 組合').waitFor();
   await issuePage.getByRole('navigation').getByRole('button', { name: '系統分級', exact: true }).click();
   await targetCard.locator('.kit-addon-units summary').press('Enter');
-  await targetCard.getByText('unit-east 第三級 × 1 套 ＋1 組 模擬 RIT 套組').waitFor();
+  await targetCard.getByText('unit-east 第三級 × 1 套 ＋1 組 模擬 RIT 組合').waitFor();
   await issuePage.getByRole('navigation').getByRole('button', { name: '採購選品', exact: true }).click();
   const addonPlanForm = issuePage.locator('#plan-form');
-  await addonPlanForm.getByLabel('採購案名稱').fill('模擬加配套組採購');
+  await addonPlanForm.getByLabel('採購案名稱').fill('模擬加配組合採購');
   await addonPlanForm.getByLabel('預算金額（元）').fill('100000');
   await addonPlanForm.getByRole('button', { name: '建立採購案' }).press('Enter');
   await issuePage.getByRole('status').getByText('採購案已儲存。').waitFor();
@@ -1246,13 +1246,13 @@ try {
   await planAddonForm.locator('[name="kitId"]').selectOption(copyTarget.id);
   await planAddonForm.locator('#plan-item-picker summary').press('Enter');
   await planAddonForm.getByRole('button', { name: '清除品項勾選' }).click();
-  await planAddonForm.getByLabel(/模擬 RIT 套組/).check();
+  await planAddonForm.getByLabel(/模擬 RIT 組合/).check();
   await planAddonForm.getByLabel('unit-east', { exact: true }).check();
   const addonPreview = planAddonForm.locator('#plan-kit-preview');
-  await addonPreview.getByText(/第三級 ＋1 組 模擬 RIT 套組/).waitFor();
+  await addonPreview.getByText(/第三級 ＋1 組 模擬 RIT 組合/).waitFor();
   await addonPreview.getByText('排煙通風 2 台').waitFor();
   await planAddonForm.getByRole('button', { name: '加入採購案' }).press('Enter');
-  await issuePage.getByRole('status').getByText('已為 1 個單位加入「模擬套組目標」。').waitFor();
+  await issuePage.getByRole('status').getByText('已為 1 個單位加入「模擬組合目標」。').waitFor();
   await issuePage.close();
 
   const forged = await fetch(url + '/api', {

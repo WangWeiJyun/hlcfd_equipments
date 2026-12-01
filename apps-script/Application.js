@@ -265,7 +265,7 @@ function createFEMApp_() {
       if (part.unitAddon) {
         const options = data.KitOptions.filter(option => option.partId === part.id);
         FEM.ensure(!part.groupId && !part.basis && FEM.levels.every(level => part['q' + level] === 0) &&
-          options.length === 1 && options[0].active && data.KitOptionItems.some(item => item.optionId === options[0].id), '備份單位加配套組有誤。');
+          options.length === 1 && options[0].active && data.KitOptionItems.some(item => item.optionId === options[0].id), '備份單位加配組合有誤。');
       }
       if (part.name) FEM.label(part.name, '組合名稱');
     }
@@ -293,17 +293,17 @@ function createFEMApp_() {
         (line.unitId === '' || maps.Units.has(line.unitId)) && ownedOk(line.kitId, line.owned) && addonsOk(line, ids), '備份採購系統有誤。');
       for (const id of Object.keys(FEM.choiceMap(line.addons))) {
         const key = JSON.stringify([line.planId, line.unitId, id]);
-        FEM.ensure(line.unitId && !planAddons.has(key), '備份採購加配套組重複或缺少單位。');
+        FEM.ensure(line.unitId && !planAddons.has(key), '備份採購加配組合重複或缺少單位。');
         planAddons.add(key);
       }
     }
     unique(data.QuoteEquipment, entry => JSON.stringify([entry.quoteId, entry.equipmentId]));
     unique(data.PlanItems, entry => JSON.stringify([entry.planId, entry.groupId, entry.scope]));
-    // 只買耗材或只買主件僅限設定主件與耗材名稱的功能群組。
+    // 只買耗材或只買主件僅限設定主件與耗材名稱的器材。
     const scopeOk = entry => FEM.scopes.includes(entry.scope) && (!entry.scope || (entry.groupId && maps.Groups.get(entry.groupId)?.baseName !== ''));
     for (const group of data.Groups) {
       FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40 &&
-        group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份功能群組的主件與耗材名稱有誤。');
+        group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份器材的主件與耗材名稱有誤。');
     }
     FEM.ensure([...data.Demands, ...data.PlanItems].every(scopeOk), '備份的購買內容有誤。');
     for (const user of data.Users) {
@@ -319,7 +319,7 @@ function createFEMApp_() {
         seen.add(parent);
       }
     }
-    for (const item of data.Equipment) FEM.ensure(FEM.groupsOf(item).every(id => maps.Groups.has(id)) && FEM.categories.includes(item.category) && FEM.equipmentKey(item), '備份器材的功能群組、種類或品牌型號有誤。');
+    for (const item of data.Equipment) FEM.ensure(FEM.groupsOf(item).every(id => maps.Groups.has(id)) && FEM.categories.includes(item.category) && FEM.equipmentKey(item), '備份品項的器材、種類或品牌型號有誤。');
     for (const group of data.Groups) if (group.tag !== '') FEM.label(group.tag, '標籤', 60);
     for (const entry of data.Recommendations) {
       if (entry.kitId) FEM.integer(entry.quantity, '建議等級', 1, 3);
@@ -336,7 +336,7 @@ function createFEMApp_() {
       const moreSets = demand.kitId && demand.recommendedQuantity !== '' && demand.quantity === demand.recommendedQuantity && (demand.sets || 1) > 1;
       FEM.ensure((Boolean(demand.exceptionReason) === exceeds || (moreSets && demand.exceptionReason)) && demand.exceptionReason.length <= 500, '備份需求的超量理由有誤。');
       FEM.ensure(demand.kitId && demand.quantity ? Number.isSafeInteger(demand.sets) && demand.sets >= 1 && demand.sets <= 99 || demand.sets === '' : demand.sets === '', '備份需求套數有誤。');
-      FEM.ensure(demand.quantity ? addonsOk(demand) : demand.addons === '', '備份需求的加配套組有誤。');
+      FEM.ensure(demand.quantity ? addonsOk(demand) : demand.addons === '', '備份需求的加配組合有誤。');
       FEM.ensure(demand.onHand === '' || (!demand.kitId && !demand.scope), '備份需求現有數量有誤。');
       FEM.ensure(targetOk(demand) && maps.Units.has(demand.unitId) && (demand.kitId
         ? demand.quantity <= 3 && (demand.quantity ? choicesOk(demand.kitId, demand.quantity, demand.choices) : demand.choices === '{}')
