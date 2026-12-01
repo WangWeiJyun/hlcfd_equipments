@@ -23,8 +23,8 @@ const FEM = (() => {
     PlanItems: ['id', 'planId', 'groupId', 'equipmentId', 'quantity', 'unitPrice', 'itemLabel', 'measure', 'scope', 'spare', 'distribution'],
     PlanKits: ['id', 'planId', 'kitId', 'level', 'choices', 'quantity', 'unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Allocations: ['id', 'planItemId', 'unitId', 'quantity', 'date', 'unitName', 'createdAt', 'createdBy', 'kind', 'stockKey', 'size', 'color'],
-    // 各單位器材的最新數量：以「單位＋器材＋每條長度」為鍵（長度空白時以計量單位計，有長度時以條數計）。
-    Stocks: ['unitId', 'groupId', 'length', 'quantity', 'updatedAt', 'updatedBy', 'source', 'size', 'color'],
+    // 各單位器材的最新數量：可按主件、耗材、長度、尺寸與顏色分開記錄。
+    Stocks: ['unitId', 'groupId', 'length', 'quantity', 'updatedAt', 'updatedBy', 'source', 'size', 'color', 'scope'],
     // 調查：限定品項範圍（系統、器材），要求指定單位回報現有數量。
     Surveys: ['id', 'title', 'kits', 'groups', 'unitIds', 'dueDate', 'status', 'note', 'createdBy', 'createdAt', 'creatorUnitId'],
     SurveyReplies: ['surveyId', 'unitId', 'answeredAt', 'answeredBy'],
@@ -37,7 +37,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Users: ['pending'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
+    Stocks: ['size', 'color', 'scope'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -354,11 +354,12 @@ const FEM = (() => {
       entry.refillName = list[0]?.name || '';
       entry.refillMeasure = list[0]?.measure || '';
       entry.variants = variantValue(input.variants ?? old?.variants ?? '');
-      const used = scope => [...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems].some(item => item.groupId === old?.id && (item.scope || '') === scope);
-      ensure(entry.baseName || !old || ![...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems].some(item => item.groupId === old.id && item.scope),
-        '已有主件或耗材的系統品項、需求或選品，無法取消耗材設定。');
+      const scopedRows = [...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems, ...data.Stocks];
+      const used = scope => scopedRows.some(item => item.groupId === old?.id && (item.scope || '') === scope);
+      ensure(entry.baseName || !old || !scopedRows.some(item => item.groupId === old.id && item.scope),
+        '已有主件或耗材的系統品項、需求、選品或現況紀錄，無法取消耗材設定。');
       const removed = consumablesOf(old).filter(item => !list.some(next => next.scope === item.scope)).find(item => used(item.scope));
-      ensure(!removed, '耗材「' + removed?.name + '」已用於系統、需求或採購，無法移除，請先調整相關資料。');
+      ensure(!removed, '耗材「' + removed?.name + '」已用於系統、需求、採購或現況紀錄，無法移除，請先調整相關資料。');
     }
     if (table === 'Units') {
       entry.staffQuota = headcount(input.staffQuota ?? old?.staffQuota);
@@ -431,9 +432,9 @@ const FEM = (() => {
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const entry = row(data[table], input.id, fields[table]);
     const references = {
-      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId']],
+      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId'], ['器材現況', data.Stocks, 'unitId']],
       Groups: [['品項', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['組合選項', data.KitOptionItems, 'groupId'],
-        ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId']],
+        ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId'], ['器材現況', data.Stocks, 'groupId']],
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
       Kits: [['系統內容', data.KitParts, 'kitId'], ['建議配發量', data.Recommendations, 'kitId'], ['需求填報', data.Demands, 'kitId'], ['採購案', data.PlanKits, 'kitId']],
       KitParts: entry.unitAddon ? [] : [['組合選項', data.KitOptions, 'partId']],
@@ -1283,13 +1284,14 @@ const FEM = (() => {
 
   // ── 最新數量、調查與缺額 ──
   const idList = value => String(value || '').split('、').filter(Boolean);
-  // 最新數量的鍵：器材＋每條長度＋尺寸＋顏色（未分的欄位為空白）；缺額以「器材＋長度＋尺寸」計，顏色合計。
-  const stockKeyOf = (groupId, length, size = '') => groupId + '|' + (length || '') + '|' + (size || '');
-  const sameStock = (entry, unitId, groupId, length, size, color) => entry.unitId === unitId && entry.groupId === groupId &&
+  // 依器材、主件或耗材、每條長度與尺寸計算缺額，各顏色合計。
+  const stockKeyOf = (groupId, length, size = '', scope = '') => JSON.stringify([groupId, length || '', size || '', scope || '']);
+  const sameStock = (entry, unitId, groupId, length, size, color, scope = '') => entry.unitId === unitId && entry.groupId === groupId &&
+    (entry.scope || '') === scope &&
     (entry.length || '') === (length || '') && (entry.size || '') === (size || '') && (entry.color || '') === (color || '');
-  function setStock(data, context, unitId, groupId, length, quantity, source, size = '', color = '') {
-    const key = { unitId, groupId, length: length || '', size: size || '', color: color || '' };
-    const existing = data.Stocks.find(entry => sameStock(entry, unitId, groupId, key.length, key.size, key.color));
+  function setStock(data, context, unitId, groupId, length, quantity, source, size = '', color = '', scope = '') {
+    const key = { unitId, groupId, length: length || '', size: size || '', color: color || '', scope };
+    const existing = data.Stocks.find(entry => sameStock(entry, unitId, groupId, key.length, key.size, key.color, scope));
     const entry = { ...key, quantity, updatedAt: context.now, updatedBy: context.user.email, source };
     if (existing) Object.assign(existing, entry);
     else data.Stocks.push(entry);
@@ -1304,7 +1306,10 @@ const FEM = (() => {
       const group = row(data.Groups, entry?.groupId, '器材');
       const length = entry.length === '' || entry.length === undefined || entry.length === null ? '' : integer(entry.length, '每條長度', 1, 100000);
       const size = optionalText(entry.size ?? '', '尺寸', 40);
-      setStockTotal(data, context, unit.id, group.id, length, integer(entry.quantity, '「' + unit.name + '－' + group.name + '」最新數量', 0, 100000), 'ADMIN', size);
+      const scope = scopeOf(group, entry.scope);
+      ensure(!scope || (!length && !size), '主件與耗材請以各自的計量單位登打。');
+      setStockTotal(data, context, unit.id, group.id, length,
+        integer(entry.quantity, '「' + unit.name + '－' + scopeName(group, scope) + '」最新數量', 0, 100000), 'ADMIN', size, scope);
     }
     audit(data, context, 'SAVE_STOCKS', String(input.entries.length));
     return { count: input.entries.length };
@@ -1368,10 +1373,10 @@ const FEM = (() => {
     return { email: address, unitId: unit.id, unitName: unit.name, newUnit: created, pending };
   }
 
-  function setStockTotal(data, context, unitId, groupId, length, quantity, source, size = '') {
-    data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || '') &&
+  function setStockTotal(data, context, unitId, groupId, length, quantity, source, size = '', scope = '') {
+    data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unitId && entry.groupId === groupId && (entry.scope || '') === scope && (entry.length || '') === (length || '') &&
       (size ? (entry.size || '') === size : true) && ((entry.size || '') !== (size || '') || (entry.color || '') !== '')));
-    setStock(data, context, unitId, groupId, length, quantity, source, size, '');
+    setStock(data, context, unitId, groupId, length, quantity, source, size, '', scope);
   }
   // 器材啟用的分類：空白依計量單位自動判斷（長度單位啟用長度與顏色），NONE 為不分類。
   const lengthUnit = /^(公尺|米|公分|厘米|釐米|公厘|毫米|公里|尺|呎|英呎|吋|碼|m|cm|mm|km|ft|yd)$/i;
@@ -1410,7 +1415,7 @@ const FEM = (() => {
       if (part.groupId) add(part.groupId, part.length, count, part.size);
       else {
         const optionId = kitOptionId(data, part, picked);
-        // 最新數量以全套計，只算主件或耗材的內容不列入。
+        // 既有需求的「已有」仍同步全套數量，分列的主件與耗材在器材現況登打。
         for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId && !entry.scope)) add(item.groupId, '', count * item.quantity);
       }
     }
@@ -1512,7 +1517,7 @@ const FEM = (() => {
       '「' + row(data.Groups, item.groupId, '器材').name + '」現有數量', 0, 100000) }));
     // 調查涵蓋該器材所有規格，回報後以各規格數量取代該單位此群組原有的最新數量。
     const covered = new Set(values.map(item => item.groupId));
-    data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unit.id && covered.has(entry.groupId)));
+    data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unit.id && !entry.scope && covered.has(entry.groupId)));
     for (const item of values) setStock(data, context, unit.id, item.groupId, item.length, item.quantity, 'SURVEY', item.size, item.color);
     const reply = { surveyId: survey.id, unitId: unit.id, answeredAt: context.now, answeredBy: context.user.email };
     const existing = data.SurveyReplies.find(entry => entry.surveyId === survey.id && entry.unitId === unit.id);
@@ -1527,9 +1532,9 @@ const FEM = (() => {
   function unitStandards(data, unit) {
     const merged = new Map();
     let totals = new Map();
-    const add = (groupId, length, quantity, size = '') => {
+    const add = (groupId, length, quantity, size = '', scope = '') => {
       if (!quantity) return;
-      const key = stockKeyOf(groupId, length, size);
+      const key = stockKeyOf(groupId, length, size, scope);
       totals.set(key, (totals.get(key) || 0) + quantity);
     };
     const flush = () => {
@@ -1544,13 +1549,13 @@ const FEM = (() => {
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
       const picked = choiceMap(latest?.choices);
       const addons = choiceMap(rec.addons);
-      for (const part of data.KitParts.filter(entry => entry.kitId === rec.kitId && !entry.scope)) {
+      for (const part of data.KitParts.filter(entry => entry.kitId === rec.kitId)) {
         const count = partTotal(part, rec.quantity, unit, sets, addons);
         if (!count) continue;
-        if (part.groupId) { add(part.groupId, part.length, count, part.size); continue; }
+        if (part.groupId) { add(part.groupId, part.length, count, part.size, part.scope); continue; }
         const options = data.KitOptions.filter(entry => entry.partId === part.id && entry.active);
         const option = options.find(entry => entry.id === picked[part.id]) || options[0];
-        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id && !entry.scope)) add(item.groupId, '', count * item.quantity);
+        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, '', count * item.quantity, '', item.scope);
       }
       flush();
     }
@@ -1569,16 +1574,16 @@ const FEM = (() => {
     for (const unit of data.Units.filter(entry => entry.active || data.Stocks.some(stock => stock.unitId === entry.id))) {
       const standards = unitStandards(data, unit);
       const stocks = data.Stocks.filter(stock => stock.unitId === unit.id);
-      const keys = new Set([...standards.keys(), ...stocks.map(stock => stockKeyOf(stock.groupId, stock.length, stock.size))]);
+      const keys = new Set([...standards.keys(), ...stocks.map(stock => stockKeyOf(stock.groupId, stock.length, stock.size, stock.scope))]);
       for (const key of keys) {
-        const [groupId, rawLength, size] = key.split('|');
-        const length = rawLength ? Number(rawLength) : '';
-        const own = stocks.filter(stock => stock.groupId === groupId && (stock.length || '') === length && (!size || (stock.size || '') === size));
-        const base = length && !own.length && !size ? stocks.filter(stock => stock.groupId === groupId && stock.length === '') : [];
+        const [groupId, length, size, scope] = JSON.parse(key);
+        const groupStocks = stocks.filter(stock => stock.groupId === groupId && (stock.scope || '') === scope);
+        const own = groupStocks.filter(stock => (stock.length || '') === length && (!size || (stock.size || '') === size));
+        const base = length && !own.length && !size ? groupStocks.filter(stock => stock.length === '') : [];
         const sum = list => list.reduce((total, stock) => total + stock.quantity, 0);
         const current = own.length ? sum(own) : base.length ? Math.floor(sum(base) / length) : null;
         const latest = [...own, ...base].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
-        rows.push({ unitId: unit.id, groupId, length, size: size || '', standard: standards.get(key) || 0, current,
+        rows.push({ unitId: unit.id, groupId, length, size: size || '', scope, standard: standards.get(key) || 0, current,
           updatedAt: latest ? latest.updatedAt : '', source: latest ? latest.source : '' });
       }
     }

@@ -588,6 +588,10 @@ b.short { color: var(--danger); }
 b.spare { color: var(--label); }
 .stock-board td[data-state="edit"] { padding: .2rem .3rem; }
 .stock-input { width: 4.8rem; text-align: right; }
+.stock-input:invalid { border-color: var(--danger); }
+@media (pointer: coarse) {
+  .stock-edit-tools .btn.small, [data-stock-view].btn.small { min-height: 44px; }
+}
 .stock-edit-tools { margin: .2rem 0 .6rem; justify-content: flex-end; }
 .switch-line { font-weight: 650; }
 .signup-done { font-size: 1.02rem; margin: 0; }
