@@ -1254,6 +1254,57 @@ test('組合內容可指定只算主件或耗材，需要量分開計算', () =>
   assert.ok(target.act('dashboard').kitOptionItems.some(item => item.groupId === film.id && item.scope === 'REFILL' && item.quantity === 2));
 });
 
+test('一項器材可有多種耗材；電池耗材由品項以下拉清單指定種類，同一單位的同種電池互相支援', () => {
+  const { act } = fresh();
+  // 電池種類比對忽略大小寫、全半形與空白。
+  assert.throws(() => act('saveCatalog', { table: 'BatteryTypes', name: '模擬甲牌18v  鋰電池', active: true }, role.INSTRUCTOR), /已有相同的電池種類「模擬甲牌 18V 鋰電池」/);
+  assert.throws(() => act('saveCatalog', { table: 'BatteryTypes', name: '模擬乙牌 12V', active: true }, role.UNIT), /無權/);
+  const saw = act('saveCatalog', { table: 'Groups', name: '模擬軍刀鋸', measure: '支', active: true, baseName: '鋸機',
+    consumables: [{ name: '鋸片', measure: '片' }, { name: '電池', measure: '顆', battery: true }] }, role.INSTRUCTOR);
+  same(JSON.parse(saw.consumables).map(item => [item.scope, item.name, item.battery]), [['REFILL', '鋸片', false], ['REFILL:2', '電池', true]]);
+  assert.equal(saw.refillName, '鋸片');
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬重複耗材', measure: '支', active: true, baseName: '主機',
+    consumables: [{ name: '電池', measure: '顆' }, { name: '電池', measure: '顆' }] }), /耗材名稱不可重複/);
+  const drill = act('saveCatalog', { table: 'Groups', name: '模擬電鑽', measure: '支', active: true, baseName: '電鑽',
+    consumables: [{ name: '電池', measure: '顆', battery: true }] });
+  const light = act('saveCatalog', { table: 'Groups', name: '模擬工作燈', measure: '支', active: true, baseName: '燈具',
+    consumables: [{ name: '電池', measure: '顆', battery: true }] });
+  // 品項指定各耗材的單價與電池種類（只能選清單中的電池種類）。
+  const model = (group, name, battery, extra = {}) => act('saveCatalog', { table: 'Equipment', groupIds: [group.id], brand: '模擬甲牌', model: name, price: 9000, basePrice: 7000, refillPrice: 300,
+    category: 'CONSUMABLE', active: true, consumables: { [JSON.parse(group.consumables).at(-1).scope]: { battery, ...extra } } });
+  assert.throws(() => model(saw, 'S-0', 'battery-none'), /電池種類/);
+  const sawModel = model(saw, 'S-1', 'battery-18v', { price: 2400 });
+  const drillModel = model(drill, 'D-1', 'battery-18v');
+  const lightModel = model(light, 'W-1', 'battery-aa');
+  assert.deepEqual(JSON.parse(sawModel.consumables), { 'REFILL:2': { price: 2400, battery: 'battery-18v' } });
+  assert.throws(() => act('deleteCatalog', { table: 'BatteryTypes', id: 'battery-18v' }), /已用於品項/);
+  // 系統：軍刀鋸、電鑽各需 2 顆 18V 電池，工作燈 2 顆 AA 電池；軍刀鋸另需鋸片 5 片。
+  const kit = act('saveKit', { name: '模擬破壞系統', active: true });
+  act('saveKitLayout', { kitId: kit.id, parts: [
+    { groupId: saw.id, scope: 'BASE', q1: 1, q2: 1, q3: 1 }, { groupId: saw.id, scope: 'REFILL', q1: 5, q2: 5, q3: 5 }, { groupId: saw.id, scope: 'REFILL:2', q1: 2, q2: 2, q3: 2 },
+    { groupId: drill.id, scope: 'REFILL', q1: 2, q2: 2, q3: 2 }, { groupId: light.id, scope: 'REFILL', q1: 2, q2: 2, q3: 2 }] });
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: drill.id, scope: 'REFILL:9', q1: 1, q2: 1, q3: 1 }] }), /沒有這項耗材/);
+  // 已用於系統的耗材不可移除。
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: saw.id, name: saw.name, measure: saw.measure, active: true, baseName: '鋸機', consumables: [{ scope: 'REFILL', name: '鋸片', measure: '片' }] }), /耗材「電池」已用於/);
+  let plan = act('savePlan', { year, name: '模擬電池採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('savePlanKits', { planId: plan.id, version: plan.version, kitId: kit.id, lines: [{ unitId, level: 1, quantity: 1 }, { unitId: 'unit-west', level: 1, quantity: 1 }] });
+  const pick = (equipmentId, scope, quantity, unitPrice = 300) => { plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, scope, quantity, unitPrice }); };
+  pick(sawModel.id, 'BASE', 2, 7000);
+  pick(sawModel.id, 'REFILL', 10);
+  // 18V 電池：兩個單位各需 max(2, 2) = 2 顆，共 4 顆（各自配發為 8 顆），可全部記在其中一項器材。
+  pick(sawModel.id, 'REFILL:2', 4, 2400);
+  pick(lightModel.id, 'REFILL', 3);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /工作燈|貼膜|電池」4/);
+  pick(lightModel.id, 'REFILL', 4);
+  assert.equal(act('confirmPlan', { planId: plan.id, version: plan.version }).status, 'CONFIRMED');
+  // 最新價格同步到品項的耗材設定。
+  assert.equal(JSON.parse(act('dashboard').equipment.find(entry => entry.id === sawModel.id).consumables)['REFILL:2'].price, 2400);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').batteryTypes.length, 4);
+  assert.equal(JSON.parse(target.act('dashboard').groups.find(entry => entry.id === saw.id).consumables).length, 2);
+});
+
 test('指定單位在基礎分級外加配固定組合，需求與採購保留組數快照', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);
