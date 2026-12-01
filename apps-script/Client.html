@@ -2324,34 +2324,61 @@
   // 領取清冊：依採購案列出每個單位應領取的器材、規格明細（長度、尺寸、顏色）、已配發數量與簽收欄，每個單位一頁，可列印或下載。
   // 自訂配發分配：不是依系統建議量採購的器材，由承辦人指定各單位應領數量；領取清冊依此列出，確認後可一次依分配登錄配發。
   const distributionOf = item => { try { const value = JSON.parse(item?.distribution || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } };
-  function distributionPanel(plan, items) {
-    if (!isStaff() || !items.length) return '';
-    const item = items.find(entry => entry.id === state.distributionItem) || null;
-    const chooser = select('distributionItem', '器材', items.map(entry => [entry.id, entry.itemLabel + '（' + amt(entry.quantity - (entry.spare || 0)) + ' ' + entry.measure +
-      (Object.keys(distributionOf(entry)).length ? '，已自訂分配' : '') + '）']), item?.id || '', '選擇要分配的器材');
-    if (!item) return panel('自訂配發分配', '<div id="distribution-box">' + chooser + help('不是依系統建議量採購的器材（例如另外加購的傷患保護毯），可在這裡指定配發給哪些單位、各多少；領取清冊會依此列出應領數量。') + '</div>');
-    const shares = distributionOf(item);
-    const regular = item.quantity - (item.spare || 0);
-    const issuedTo = unitId => state.data.history.filter(entry => entry.planItemId === item.id && entry.unitId === unitId && !(entry.kind || '')).reduce((sum, entry) => sum + entry.quantity, 0);
-    const confirmed = plan.status === 'CONFIRMED';
-    const cards = brigades(directoryUnits()).map((section, index) => {
-      const members = section.members.filter(({ unit }) => unit.active || shares[unit.id]);
+  // 各單位數量表：依大隊分區，每個單位一個數量欄；note 可在單位名稱下加註（例如「分配 4・已發 2」）。
+  function unitQtyGrid(values = {}, note = () => '') {
+    return '<div class="brigade-grid">' + brigades(directoryUnits()).map((section, index) => {
+      const members = section.members.filter(({ unit }) => unit.active || values[unit.id]);
       if (!members.length) return '';
       return '<fieldset class="brigade-card" style="--brigade:' + section.color + '"><legend><b>' + text(section.name) + '</b> <small data-dist-sum="' + index + '"></small></legend><div class="brigade-units">' +
         members.map(({ unit, depth }) => '<label class="dist-unit' + (section.head && !depth ? ' unit-head' : '') + '"' + (depth > 1 ? ' style="padding-left:' + (depth - 1) + 'rem"' : '') + '>' +
-          '<span class="unit-check-name">' + text(unit.name) + (confirmed && issuedTo(unit.id) ? '<small>已發 ' + amt(issuedTo(unit.id)) + '</small>' : '') + '</span>' +
-          '<input type="number" class="inline-num" min="0" max="100000" step="1" name="dist-' + text(unit.id) + '" data-dist-unit="' + text(unit.id) + '" data-dist-brigade="' + index + '" value="' + text(shares[unit.id] || '') + '" placeholder="0" aria-label="' + text(unit.name) + '分配數量"></label>').join('') +
-        '</div></fieldset>';
-    }).join('');
-    const allocated = Object.keys(shares).length && confirmed;
-    return panel('自訂配發分配', '<div id="distribution-box">' + chooser +
-      form('distribution-form', '<input type="hidden" name="planItemId" value="' + text(item.id) + '"><p class="dist-total" data-regular="' + regular + '">已分配 <b id="dist-total">0</b>／可配發 ' + amt(regular) + ' ' + text(item.measure) +
-        (item.spare ? '（備品 ' + amt(item.spare) + ' 另行配發）' : '') + ' <span id="dist-left"></span></p>' +
-        '<div class="brigade-grid">' + cards + '</div>' +
-        help('填各單位的應領數量，空白或 0 代表不配發。儲存後領取清冊以此為這項器材的應領數量（取代系統計算的需要量）。') +
-        '<div class="buttons">' + btn('儲存分配', 'primary') + '<button type="button" class="btn" data-dist-clear>全部清空</button></div>') +
-      (allocated ? form('distribution-issue', group(input('date', '配發日期', today, 'date', 'required')) +
-        help('依已儲存的分配，為每個單位補發「分配數量－已發」，已發足的單位略過。') + '<div>' + btn('依分配登錄配發', 'primary') + '</div>') : '') + '</div>');
+          '<span class="unit-check-name">' + text(unit.name) + note(unit.id) + '</span>' +
+          '<input type="number" class="inline-num" min="0" max="100000" step="1" data-dist-unit="' + text(unit.id) + '" data-dist-brigade="' + index + '" value="' + text(values[unit.id] || '') +
+          '" placeholder="0" aria-label="' + text(unit.name) + '數量"></label>').join('') + '</div></fieldset>';
+    }).join('') + '</div>';
+  }
+  // 數量表即時加總：回傳總數，並更新各大隊小計與「已填／上限」提示。
+  function tallyGrid(box, limit) {
+    const fields = [...box.querySelectorAll('[data-dist-unit]')];
+    const total = fields.reduce((sum, field) => sum + (Number(field.value) || 0), 0);
+    box.querySelectorAll('[data-dist-sum]').forEach(cell => {
+      const sum = fields.filter(field => field.dataset.distBrigade === cell.dataset.distSum).reduce((value, field) => value + (Number(field.value) || 0), 0);
+      cell.textContent = sum ? '共 ' + amt(sum) : '';
+    });
+    const totalCell = box.querySelector('[data-grid-total]');
+    if (totalCell) totalCell.textContent = amt(total);
+    const left = box.querySelector('[data-grid-left]');
+    if (left && limit !== undefined) {
+      left.textContent = total > limit ? '超出 ' + amt(total - limit) : '尚餘 ' + amt(limit - total);
+      left.className = total > limit ? 'over' : 'muted';
+    }
+    return total;
+  }
+  const gridValues = box => Object.fromEntries([...box.querySelectorAll('[data-dist-unit]')].filter(field => Number(field.value) > 0).map(field => [field.dataset.distUnit, Number(field.value)]));
+  const issuedTo = (item, unitId) => state.data.history.filter(entry => entry.planItemId === item.id && entry.unitId === unitId && !(entry.kind || '')).reduce((sum, entry) => sum + entry.quantity, 0);
+
+  // 已確認的採購案：依分配配發。數量帶入「分配－已發」，配發時可再修改；另可調整應領分配（領取清冊）。
+  function distributionPanel(plan, items) {
+    if (!isStaff() || plan.status !== 'CONFIRMED' || !items.length) return '';
+    const item = items.find(entry => entry.id === state.distributionItem) || null;
+    const chooser = select('distributionItem', '器材', items.map(entry => {
+      const left = entry.quantity - (entry.spare || 0) - allocTotals(entry.id).regular;
+      return [entry.id, entry.itemLabel + '（尚可配發 ' + amt(left) + ' ' + entry.measure + (Object.keys(distributionOf(entry)).length ? '，已分配單位' : '') + '）'];
+    }), item?.id || '', '選擇要配發的器材');
+    if (!item) return panel('多單位配發', '<div id="distribution-box">' + chooser + help('選擇器材後，一次填多個單位的配發數量；採購時有分配單位的器材，會自動帶入「分配－已發」，可再修改。') + '</div>');
+    const shares = distributionOf(item);
+    const regular = item.quantity - (item.spare || 0);
+    const left = regular - allocTotals(item.id).regular;
+    const prefill = Object.fromEntries(Object.entries(shares).map(([unitId, count]) => [unitId, Math.max(count - issuedTo(item, unitId), 0)]).filter(([, count]) => count > 0));
+    const note = unitId => (shares[unitId] || issuedTo(item, unitId)) ? '<small>分配 ' + amt(shares[unitId] || 0) + '・已發 ' + amt(issuedTo(item, unitId)) + '</small>' : '';
+    return panel('多單位配發', '<div id="distribution-box">' + chooser +
+      form('units-allocate', '<input type="hidden" name="planItemId" value="' + text(item.id) + '"><p class="dist-total">本次配發 <b data-grid-total>0</b>／尚可配發 ' + amt(left) + ' ' + text(item.measure) +
+        ' <span data-grid-left></span></p>' + unitQtyGrid(prefill, note) +
+        help(Object.keys(shares).length ? '數量已帶入採購時的分配（扣除已發），可直接修改後登錄。' : '這項器材採購時沒有分配單位，請直接填各單位數量。') +
+        group(input('date', '配發日期', today, 'date', 'required')) + '<div class="buttons">' + btn('登錄配發', 'primary') + '<button type="button" class="btn" data-dist-clear>全部清空</button></div>') +
+      '<details class="dist-adjust"><summary>調整應領分配（領取清冊）</summary>' +
+        form('distribution-form', '<input type="hidden" name="planItemId" value="' + text(item.id) + '"><p class="dist-total">已分配 <b data-grid-total>0</b>／可配發 ' + amt(regular) + ' ' + text(item.measure) + ' <span data-grid-left></span></p>' +
+          unitQtyGrid(shares) + help('應領分配決定領取清冊上各單位的應領數量；全部清空即改回依系統需要量。') +
+          '<div class="buttons">' + btn('儲存分配', 'primary') + '<button type="button" class="btn" data-dist-clear>全部清空</button></div>') + '</details></div>');
   }
   function receiptUnits(plan) {
     const items = state.data.items.filter(item => item.planId === plan.id);
@@ -2512,6 +2539,10 @@
       const selector = editable ? panel('選品與數量', form('item-form', group('<label>器材<select name="equipmentId" required>' + itemOptions() + '</select></label>' +
         '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000) +
         whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
+        // 採購時即可分配到各單位，確認後配發時自動帶入，仍可再修改。
+        '<details class="dist-picker" id="item-dist"><summary>分配到單位（選填）<span class="muted"> 已分配 <b data-grid-total>0</b></span></summary>' +
+        help('不是依系統建議量採購的器材，可在這裡填各單位數量；採購數量會自動補到不少於分配合計＋備品。領取清冊依此列出應領數量，配發時自動帶入並可再修改。') +
+        unitQtyGrid() + '</details>' +
         '<div id="clear-item-filter" hidden><button type="button" class="btn small">取消帶入，顯示全部器材</button></div>' +
         help('備品含在採購數量內，例如採購 10 條其中備品 2 條；系統需要量只計非備品，備品配發時另外記錄去向。') +
         help('同一功能群組限選一款；有耗材的功能群組可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') +
@@ -3083,6 +3114,20 @@
     box.hidden = !box.innerHTML;
     if (price) itemPrice();
   }
+  // 選品表單的分配到單位：帶入目前器材（同功能群組、同購買內容）已儲存的分配。
+  function fillItemDistribution(item) {
+    const box = $('#item-dist');
+    if (!box) return;
+    const plan = selectedPlan();
+    const [groupId] = String($('#item-form [name="equipmentId"]').value).split('|');
+    const scope = $('#item-form [name="scope"]')?.value || '';
+    const current = item || state.data.items.find(entry => entry.planId === plan?.id && entry.groupId === groupId && (entry.scope || '') === scope);
+    const shares = distributionOf(current);
+    box.querySelectorAll('[data-dist-unit]').forEach(field => { field.value = shares[field.dataset.distUnit] || ''; });
+    box.dataset.dirty = '';
+    if (Object.keys(shares).length) box.open = true;
+    tallyGrid(box);
+  }
   function itemPrice() {
     const [, equipmentId] = String($('#item-form [name="equipmentId"]').value).split('|');
     const item = state.data.equipment.find(entry => entry.id === equipmentId);
@@ -3402,11 +3447,23 @@
       const [groupId] = equipment.value.split('|');
       const previousScope = box.querySelector('[name="scope"]')?.value || '';
       itemScope(box.dataset.groupId === groupId ? previousScope : '');
+      fillItemDistribution();
+    });
+    // 選品的分配到單位：選到已選品的器材時帶入原分配；修改後送出，採購數量自動補到不少於分配合計＋備品。
+    const itemDist = $('#item-dist');
+    itemDist?.addEventListener('input', event => {
+      if (!event.target.matches('[data-dist-unit]')) return;
+      itemDist.dataset.dirty = '1';
+      const total = tallyGrid(itemDist);
+      const formElement = equipment.form;
+      const spare = Number(formElement.elements.spare.value) || 0;
+      if (total + spare > (Number(formElement.elements.quantity.value) || 0)) formElement.elements.quantity.value = total + spare;
     });
     $('#clear-item-filter button')?.addEventListener('click', () => {
       filterItemOptions();
       equipment.form.reset();
       itemScope('');
+      fillItemDistribution();
       equipment.focus();
     });
     $('#item-scope')?.addEventListener('change', event => {
@@ -3418,6 +3475,7 @@
       equipment.form.elements.quantity.value = picked?.quantity ?? needed ?? '';
       equipment.form.elements.spare.value = picked?.spare || 0;
       itemPrice();
+      fillItemDistribution();
     });
     // 選品明細直接修改數量或採購單價，離開欄位即儲存。
     document.querySelectorAll('[data-item-qty], [data-item-price]').forEach(field => field.addEventListener('change', () => {
@@ -3437,8 +3495,11 @@
     bind('item-form', f => {
       const plan = selectedPlan();
       const [groupId, equipmentId] = String(f.get('equipmentId')).split('|');
-      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId, groupId,
-        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '', spare: Number(f.get('spare')) || 0 }, '選品已儲存。');
+      const dist = $('#item-dist');
+      const distribution = dist?.dataset.dirty ? gridValues(dist) : undefined;
+      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId, groupId, distribution,
+        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '', spare: Number(f.get('spare')) || 0 },
+        distribution && Object.keys(distribution).length ? '選品已儲存，已分配 ' + Object.keys(distribution).length + ' 個單位。' : '選品已儲存。');
     });
     const planKitForm = $('#plan-kit-form');
     if (planKitForm) {
@@ -3515,33 +3576,32 @@
       render();
       document.getElementById('distribution-box')?.scrollIntoView({ block: 'start' });
     });
+    // 多單位配發與應領分配：數量表即時加總，「全部清空」清除該表。
+    const allocForm = $('#units-allocate');
     const distForm = $('#distribution-form');
-    if (distForm) {
-      const tally = () => {
-        const fields = [...distForm.querySelectorAll('[data-dist-unit]')];
-        const total = fields.reduce((sum, field) => sum + (Number(field.value) || 0), 0);
-        const regular = Number(distForm.querySelector('.dist-total').dataset.regular);
-        $('#dist-total').textContent = amt(total);
-        const left = $('#dist-left');
-        left.textContent = total > regular ? '超出 ' + amt(total - regular) : '尚餘 ' + amt(regular - total);
-        left.className = total > regular ? 'over' : 'muted';
-        distForm.querySelectorAll('[data-dist-sum]').forEach(cell => {
-          const sum = fields.filter(field => field.dataset.distBrigade === cell.dataset.distSum).reduce((value, field) => value + (Number(field.value) || 0), 0);
-          cell.textContent = sum ? '共 ' + amt(sum) : '';
-        });
-      };
-      distForm.addEventListener('input', tally);
-      distForm.querySelector('[data-dist-clear]').addEventListener('click', () => { distForm.querySelectorAll('[data-dist-unit]').forEach(field => { field.value = ''; }); tally(); });
-      tally();
-      bind('distribution-form', f => {
-        const distribution = Object.fromEntries([...distForm.querySelectorAll('[data-dist-unit]')].filter(field => Number(field.value) > 0).map(field => [field.dataset.distUnit, Number(field.value)]));
-        return save('savePlanDistribution', { planItemId: f.get('planItemId'), distribution }, Object.keys(distribution).length ? '配發分配已儲存，領取清冊已依此更新。' : '已清除自訂分配，改依系統需要量。');
+    const limitOf = formElement => {
+      const item = state.data.items.find(entry => entry.id === formElement.querySelector('[name="planItemId"]').value);
+      return formElement === allocForm ? item.quantity - (item.spare || 0) - allocTotals(item.id).regular : item.quantity - (item.spare || 0);
+    };
+    [allocForm, distForm].filter(Boolean).forEach(formElement => {
+      const limit = limitOf(formElement);
+      formElement.addEventListener('input', () => tallyGrid(formElement, limit));
+      formElement.querySelector('[data-dist-clear]').addEventListener('click', () => {
+        formElement.querySelectorAll('[data-dist-unit]').forEach(field => { field.value = ''; });
+        tallyGrid(formElement, limit);
       });
-      bind('distribution-issue', (f, element) => {
-        const payload = { planItemId: distForm.querySelector('[name="planItemId"]').value, date: f.get('date') };
-        return save('allocateDistribution', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '已依分配登錄配發。');
-      });
-    }
+      tallyGrid(formElement, limit);
+    });
+    bind('units-allocate', (f, element) => {
+      const units = Object.entries(gridValues(element)).map(([unitId, quantity]) => ({ unitId, quantity }));
+      if (!units.length) throw new Error('請至少為一個單位填配發數量。');
+      const payload = { planItemId: f.get('planItemId'), date: f.get('date'), units };
+      return save('allocateUnits', { ...payload, operationId: operation(element, JSON.stringify(payload)) }, '已登錄 ' + units.length + ' 個單位的配發。');
+    });
+    bind('distribution-form', (f, element) => {
+      const distribution = gridValues(element);
+      return save('savePlanDistribution', { planItemId: f.get('planItemId'), distribution }, Object.keys(distribution).length ? '應領分配已儲存，領取清冊已依此更新。' : '已清除分配，改依系統需要量。');
+    });
     bind('allocate-form', (f, element) => {
       const kind = f.get('kind') || '';
       const payload = { planItemId: f.get('planItemId'), kind, unitId: kind === 'STORE' ? '' : f.get('unitId'), quantity: Number(f.get('quantity')), date: f.get('date'),
@@ -3667,6 +3727,7 @@
       $('#item-form [name="quantity"]').value = item.quantity;
       $('#item-form [name="unitPrice"]').value = item.unitPrice;
       $('#item-form [name="spare"]').value = item.spare || 0;
+      fillItemDistribution(item);
       $('#item-form [name="quantity"]').focus();
     },
     removePlanKit: id => {
@@ -3720,6 +3781,7 @@
       $('#item-form [name="quantity"]').value = need + (picked?.spare || 0);
       $('#item-form [name="spare"]').value = picked?.spare || 0;
       $('#item-form [name="unitPrice"]').value = (picked?.equipmentId === chosen.id ? picked.unitPrice : purchasePrice(chosen, scope)) ?? '';
+      fillItemDistribution(picked);
       equipment.focus();
       notify('已帶入「' + purchaseName(groupId, scope) + '」需要的數量，請確認型號與單價後儲存選品。');
     },

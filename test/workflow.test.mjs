@@ -704,26 +704,32 @@ test('同一器材全系統只有一個最新價格：主清冊、採購選品�
   assert.equal(itemPrice(b.id), 9600);
 });
 
-test('不依系統建議量採購的器材可自訂各單位配發分配，並一次依分配登錄配發', () => {
+test('不依系統建議量採購的器材可在選品時分配各單位數量，配發時帶入並可再修改', () => {
   const { act } = fresh();
   let plan = act('savePlan', { year, name: '模擬保護毯採購', budget: 1000000 }, role.PROCUREMENT);
-  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-pulley', quantity: 26, unitPrice: 2500, spare: 2 });
+  const pick = { equipmentId: 'equipment-pulley', unitPrice: 2500, spare: 2 };
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, ...pick, quantity: 26, distribution: { 'unit-east': 20, 'unit-west': 5 } }), /超過可配發數量 24/);
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, ...pick, quantity: 26, distribution: { 'unit-none': 1 } }), /配發單位/);
+  // 選品時一併分配；之後調整數量但未送分配時保留原分配。
+  plan = act('selectItem', { planId: plan.id, version: plan.version, ...pick, quantity: 26, distribution: { 'unit-east': 20, 'unit-west': 4 } });
   const item = act('dashboard').items.find(entry => entry.planId === plan.id);
-  assert.throws(() => act('savePlanDistribution', { planItemId: item.id, distribution: { 'unit-east': 20, 'unit-west': 5 } }), /超過可配發數量 24/);
-  assert.throws(() => act('savePlanDistribution', { planItemId: item.id, distribution: { 'unit-none': 1 } }), /配發單位/);
+  assert.deepEqual(JSON.parse(item.distribution), { 'unit-east': 20, 'unit-west': 4 });
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, ...pick, quantity: 20 }), /不可少於分配總數/);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, ...pick, quantity: 22, distribution: { 'unit-east': 16, 'unit-west': 4 } });
+  plan = act('selectItem', { planId: plan.id, version: plan.version, ...pick, quantity: 26 });
+  assert.deepEqual(JSON.parse(act('dashboard').items.find(entry => entry.id === item.id).distribution), { 'unit-east': 16, 'unit-west': 4 });
   act('savePlanDistribution', { planItemId: item.id, distribution: { 'unit-east': 20, 'unit-west': 4 } });
   plan = act('dashboard').plans.find(entry => entry.id === plan.id);
-  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-pulley', quantity: 20, unitPrice: 2500, spare: 2 }), /不可少於分配總數/);
-  assert.throws(() => act('allocateDistribution', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000001' }), /須已確認/);
+  const units = [{ unitId: 'unit-east', quantity: 18 }, { unitId: 'unit-west', quantity: 4 }];
+  assert.throws(() => act('allocateUnits', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000001', units }), /須已確認/);
   plan = act('confirmPlan', { planId: plan.id, version: plan.version });
-  act('allocate', { operationId: 'dist-manual-0001', planItemId: item.id, unitId: 'unit-east', quantity: 5, date: '2026-12-01' });
-  assert.equal(act('allocateDistribution', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000001' }).quantity, 19);
-  // 重送同一交易不重複配發；全部發足後再按會提示。
-  assert.equal(act('allocateDistribution', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000001' }).quantity, 19);
-  assert.equal(act('dashboard').history.filter(entry => entry.planItemId === item.id).reduce((sum, entry) => sum + entry.quantity, 0), 24);
-  assert.throws(() => act('allocateDistribution', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000002' }), /配發完畢/);
-  // 確認後仍可調整分配（例如改為清空）；備份保留分配。
-  act('savePlanDistribution', { planItemId: item.id, distribution: { 'unit-east': 20, 'unit-west': 4 } });
+  // 配發時可修改帶入的數量（東區先發 18）；重送同一交易不重複配發。
+  assert.equal(act('allocateUnits', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000001', units }).quantity, 22);
+  assert.equal(act('allocateUnits', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000001', units }).quantity, 22);
+  assert.equal(act('dashboard').history.filter(entry => entry.planItemId === item.id).reduce((sum, entry) => sum + entry.quantity, 0), 22);
+  assert.throws(() => act('allocateUnits', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000002', units: [{ unitId: 'unit-east', quantity: 3 }] }), /超過尚可配發/);
+  assert.throws(() => act('allocateUnits', { planItemId: item.id, date: '2026-12-01', operationId: 'dist-op-000003', units: [{ unitId: 'unit-east', quantity: 0 }] }), /至少為一個單位/);
+  // 備份保留分配；清空分配即改回依系統需要量。
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.deepEqual(JSON.parse(target.act('dashboard').items.find(entry => entry.id === item.id).distribution), { 'unit-east': 20, 'unit-west': 4 });
