@@ -1234,6 +1234,8 @@ test('套組內容可指定只算主件或耗材，需要量分開計算', () =>
     { groupId: film.id, scope: 'BASE', quantity: 1 }, { groupId: film.id, scope: 'REFILL', quantity: 2 }, { groupId: 'group-carabiner', quantity: 3 }] }] });
   const items = act('dashboard').kitOptionItems;
   same(items.map(item => [item.scope, item.quantity]).sort(), [['', 3], ['BASE', 1], ['REFILL', 2]].sort());
+  // 內容順序依大清冊送出的順序保存（套組內可調整順序）。
+  same(items.map(item => item.scope || item.groupId), ['BASE', 'REFILL', 'group-carabiner']);
   // 採購需要量：主件與耗材分開計算（第三級 2 組 → 底座 2、貼膜捲 4）。
   let plan = act('savePlan', { year, name: '模擬貼膜採購', budget: 1000000 }, role.PROCUREMENT);
   plan = act('savePlanKits', { planId: plan.id, version: plan.version, kitId: kit.id, lines: [{ unitId, level: 3, quantity: 1 }] });

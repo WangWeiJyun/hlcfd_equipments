@@ -261,6 +261,13 @@ try {
   assert.equal(await hookRow2.count(), 0);
   const mergedHook = liftRow.locator('.set-list .part-row').filter({ has: page.locator('select', { has: page.locator('option[value="group-carabiner"]:checked') }) });
   assert.equal(await mergedHook.locator('input').inputValue(), '2');
+  // 套組內容可調整順序：↑ ↓ 按鈕或在 ⠿ 上按上下鍵。
+  const setOrder = () => liftRow.locator('.set-list select').evaluateAll(fields => fields.map(field => field.value));
+  assert.deepEqual(await setOrder(), ['group-pulley', 'group-carabiner']);
+  await mergedHook.getByRole('button', { name: '上移' }).click();
+  assert.deepEqual(await setOrder(), ['group-carabiner', 'group-pulley']);
+  await mergedHook.locator('[data-item-drag]').press('ArrowDown');
+  assert.deepEqual(await setOrder(), ['group-pulley', 'group-carabiner']);
   await mergedHook.getByRole('button', { name: '移除' }).click();
   // 等級定義：說明各級代表的能力，隨大清冊一起儲存。
   await kitGrid.getByLabel('第三級定義').fill('模擬：可執行長距離橫渡');

@@ -531,8 +531,51 @@
       option(kitPartName(group.id, item), purchaseKey(group.id, item), value))).join('') + '</optgroup>' : '';
     return '<div class="part-row">' + '<label>功能群組<select name="' + prefix + 'Group" required>' + option('選擇功能群組', '', value) +
       (prefix === 'set' ? option('＋ 新增功能群組…', '__new_group__', '') : '') + groupOptgroups(state.data.groups.filter(group => group.active || group.id === groupId), value) + scoped + '</select></label>' +
+      // 排序：按住 ⠿ 拖曳（鍵盤在 ⠿ 上按上下鍵），或按 ↑ ↓。
+      '<span class="item-order"><button type="button" class="handle item-handle" data-item-drag aria-label="拖曳或用上下鍵調整內容順序" title="按住拖曳調整順序">⠿</button>' +
+      '<button type="button" class="btn small" data-item-move="-1" aria-label="上移">↑</button><button type="button" class="btn small" data-item-move="1" aria-label="下移">↓</button></span>' +
       input(prefix + 'Qty', '數量', quantity, 'number', 'required step="1" min="1" max="10000"') +
       '<button type="button" class="btn small danger" data-part-remove>移除</button></div>';
+  }
+  // 套組或選項內容排序（拖曳、鍵盤上下鍵、↑ ↓ 按鈕），排完呼叫 changed 更新該列明細；順序隨儲存保留。
+  function bindItemOrder(container, changed = () => {}) {
+    if (!container) return;
+    const step = (row, direction) => {
+      const rows = [...row.parentElement.querySelectorAll(':scope > .part-row')];
+      const index = rows.indexOf(row) + direction;
+      if (index < 0 || index >= rows.length) return false;
+      if (direction < 0) row.parentElement.insertBefore(row, rows[index]);
+      else row.parentElement.insertBefore(row, rows[index].nextElementSibling);
+      changed(row);
+      return true;
+    };
+    container.addEventListener('click', event => {
+      const button = event.target.closest('[data-item-move]');
+      if (!button) return;
+      const row = button.closest('.part-row');
+      if (step(row, Number(button.dataset.itemMove))) button.focus();
+    });
+    container.addEventListener('keydown', event => {
+      const handle = event.target.closest('[data-item-drag]');
+      if (!handle || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      if (step(handle.closest('.part-row'), event.key === 'ArrowUp' ? -1 : 1)) handle.focus();
+    });
+    container.addEventListener('pointerdown', event => {
+      const handle = event.target.closest('[data-item-drag]');
+      if (!handle || event.button > 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const row = handle.closest('.part-row');
+      const list = row.parentElement;
+      row.classList.add('row-dragging');
+      startDrag(event, point => {
+        const others = [...list.querySelectorAll(':scope > .part-row')].filter(node => node !== row);
+        const target = others.find(node => { const box = node.getBoundingClientRect(); return point.clientY < box.top + box.height / 2; });
+        if (target) { if (row.nextElementSibling !== target) list.insertBefore(row, target); }
+        else if (list.lastElementChild !== row) list.appendChild(row);
+      }, () => { row.classList.remove('row-dragging'); changed(row); }, row.closest('.kit-grid-scroll'));
+    });
   }
 
   // 系統分級大清冊：每套系統一張表，三個等級並排填寫，一次儲存，方便比較各級配發差異。
@@ -1282,6 +1325,7 @@
         if (name && title && name.value.trim()) title.textContent = name.value.trim();
       };
       grid.addEventListener('invalid', event => setOpen(event.target.closest('tr'), true), true);
+      bindItemOrder(grid, item => refreshRow(item.closest('tr')));
       // 套組內容的功能群組選單也可直接新增功能群組。
       grid.addEventListener('change', async event => {
         const select = event.target.closest('select[name="setGroup"]');
@@ -3443,6 +3487,7 @@
       if (toggle.checked) area.querySelector('input').focus();
     }));
     $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
+    bindItemOrder($('#option-items'));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
       if ($('#option-items').children.length > 1) event.target.closest('.part-row').remove();
