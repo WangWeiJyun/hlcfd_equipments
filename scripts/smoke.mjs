@@ -758,6 +758,15 @@ try {
     assert.ok(Math.max(...edits) - Math.min(...edits) <= 1, '各列編輯按鈕須對齊：' + edits);
   }
   await checkSettingsAlignment(page);
+  // 自行申請帳號預設需經管理員核准；管理員可關閉或開啟，並在待審核名單核准或拒絕。
+  const approvalToggle = page.getByLabel('自行申請的帳號需經管理員核准');
+  assert.equal(await approvalToggle.isChecked(), true);
+  await page.getByText('目前沒有待審核的申請。').waitFor();
+  await approvalToggle.uncheck();
+  await status('已關閉核准：自行申請的帳號驗證後立即啟用。');
+  assert.equal(await page.getByLabel('自行申請的帳號需經管理員核准').isChecked(), false);
+  await page.getByLabel('自行申請的帳號需經管理員核准').check();
+  await status('已開啟：自行申請的帳號需經管理員核准。');
   const backup = page.waitForEvent('download');
   await page.getByRole('button', { name: '下載備份 JSON' }).click();
   const backupFile = await (await backup).path();
@@ -1041,6 +1050,7 @@ try {
     if (name === 'signupSend') { sent.push('signup:' + input.email + ':' + (input.unitId || input.unitName)); return {ok: true, value: {email: input.email, unitName: input.unitName || '模擬東區分隊'}}; }
     if (name === 'signupVerify') {
       if (input.code !== '654321') return {ok: false, error: '驗證碼錯誤，請再確認。'};
+      if (input.email.startsWith('wait')) return {ok: true, value: {pending: true, unitName: '模擬東區分隊'}};
       signedIn = true;
       return {ok: true, value: session};
     }
@@ -1078,6 +1088,16 @@ try {
   // 自行申請帳號：分隊收到含 ?signup 的連結，選擇身分別（清冊沒有時自行輸入單位）並以信箱驗證碼建立帳號。
   await pilotPage.getByRole('button', {name: '申請帳號'}).click();
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
+  await pilotPage.getByRole('button', {name: '返回登入'}).click();
+  // 需經核准時：驗證後顯示「申請已送出」，等管理員核准後再登入。
+  await pilotPage.goto(url + '?signup');
+  await pilotPage.getByLabel('身分別（所屬單位）').selectOption('unit-east');
+  await pilotPage.getByLabel('電子信箱').fill('wait@example.invalid');
+  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
+  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  await pilotPage.getByRole('heading', {name: '申請已送出'}).waitFor();
+  await pilotPage.getByText('已收到 wait@example.invalid 申請「模擬東區分隊」的帳號，正在等待管理員核准。').waitFor();
   await pilotPage.getByRole('button', {name: '返回登入'}).click();
   await pilotPage.goto(url + '?signup');
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();

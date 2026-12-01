@@ -1,7 +1,8 @@
 const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId', 'lat', 'lng'],
-    Users: ['email', 'role', 'unitId', 'active'],
+    // pending：自行申請、等待管理員核准的帳號（此時 active 為 false，不能登入）。
+    Users: ['email', 'role', 'unitId', 'active', 'pending'],
     // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery），第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'],
     // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一器材的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
@@ -29,10 +30,12 @@ const FEM = (() => {
     SurveyReplies: ['surveyId', 'unitId', 'answeredAt', 'answeredBy'],
     Audit: ['id', 'action', 'entityId', 'by', 'at'],
     // 電池種類：統一清單（例如 3 號電池、Makita 18V），品項以下拉選單指定，避免人工輸入格式不一致；同種電池可互相支援。
-    BatteryTypes: ['id', 'name', 'active']
+    BatteryTypes: ['id', 'name', 'active'],
+    // 系統設定（key／value），例如 signupApproval：自行申請的帳號是否需經管理員核准（預設需要）。
+    Settings: ['key', 'value']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
+  const addedColumns = { Users: ['pending'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -59,7 +62,7 @@ const FEM = (() => {
     ensure(list.every(item => variantKinds.includes(item)), '分類設定有誤。');
     return variantKinds.filter(item => list.includes(item)).join('、');
   }
-  const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes'];
+  const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes', 'Settings'];
   // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
   // 最新數量的來源：調查回報、需求填報、配發，以及系統管理員直接修正（ADMIN）。
   const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION', 'ADMIN'];
@@ -695,7 +698,8 @@ const FEM = (() => {
     const enabled = active(input.active);
     const unitId = input.role === 'UNIT' ? row(data.Units, input.unitId, '填報單位').id : '';
     ensure(address !== context.user.email || (enabled && input.role === 'ADMIN'), '目前登入的管理員必須保持啟用。');
-    const entry = { email: address, role: input.role, unitId, active: enabled };
+    // 管理員儲存帳號即視為已處理申請，清除待審核。
+    const entry = { email: address, role: input.role, unitId, active: enabled, pending: false };
     const index = data.Users.findIndex(user => user.email === address);
     if (index < 0) data.Users.push(entry);
     else data.Users[index] = entry;
@@ -1320,8 +1324,30 @@ const FEM = (() => {
     ensure(!unit || unit.active, '這個單位已停用，請聯絡管理員。');
     return { unit: unit || null, name: unit ? unit.name : name };
   }
+  // 自行申請是否需經管理員核准：未設定時預設需要。
+  const settingOf = (data, key, fallback) => data.Settings.find(entry => entry.key === key)?.value ?? fallback;
+  const signupApproval = data => settingOf(data, 'signupApproval', 'true') !== 'false';
+  function saveSettings(data, context, input) {
+    ensure(context.user.role === 'ADMIN', '只有系統管理員可以修改系統設定。');
+    ensure(typeof input.signupApproval === 'boolean', '設定格式有誤。');
+    data.Settings = data.Settings.filter(entry => entry.key !== 'signupApproval').concat({ key: 'signupApproval', value: String(input.signupApproval) });
+    audit(data, context, 'SAVE_SETTINGS', 'signupApproval');
+    return { signupApproval: input.signupApproval };
+  }
+  // 核准自行申請的帳號：啟用並清除待審核；拒絕則用刪除帳號。
+  function approveUser(data, context, input) {
+    const address = email(input.email);
+    const user = data.Users.find(entry => entry.email === address);
+    ensure(user, '查無此帳號。');
+    ensure(user.pending === true, '這個帳號不在待審核名單中。');
+    user.active = true;
+    user.pending = false;
+    audit(data, context, 'APPROVE_USER', address);
+    return user;
+  }
   function signupCheck(data, input) {
     const address = email(input.email);
+    ensure(!data.Users.some(user => user.email === address && user.pending === true), '此信箱的申請正在等待管理員核准，核准後即可登入。');
     ensure(!data.Users.some(user => user.email === address), '此信箱已有帳號，請直接登入；帳號停用時請聯絡管理員。');
     return { email: address, unitName: signupUnit(data, input).name };
   }
@@ -1334,10 +1360,12 @@ const FEM = (() => {
       data.Units.push(unit);
       audit(data, context, 'SIGNUP_UNIT', unit.id);
     }
-    const user = { email: address, role: 'UNIT', unitId: unit.id, active: true };
+    // 需經核准時先建立待審核（停用）帳號，管理員核准後才能登入。
+    const pending = signupApproval(data);
+    const user = { email: address, role: 'UNIT', unitId: unit.id, active: !pending, pending };
     data.Users.push(user);
     audit(data, context, 'SIGNUP', address);
-    return { email: address, unitId: unit.id, unitName: unit.name, newUnit: created };
+    return { email: address, unitId: unit.id, unitName: unit.name, newUnit: created, pending };
   }
 
   function setStockTotal(data, context, unitId, groupId, length, quantity, source, size = '') {
@@ -1701,5 +1729,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();
