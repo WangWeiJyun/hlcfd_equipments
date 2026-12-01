@@ -1343,6 +1343,53 @@ try {
   assert.deepEqual(await Promise.all([tapeBase.inputValue(), tapeRefill.inputValue(), cornerSet.inputValue(),
     cornerBase.inputValue(), cornerRoll.inputValue(), cornerSheet.inputValue()]), ['2', '0', '', '3', '7', '']);
   await issuePage.getByRole('button', { name: '取消', exact: true }).click();
+  // 缺額清冊依分項扣庫存、比價及帶入，採購主件和耗材可分開儲存。
+  const shortageKit = await fixture('saveKit', { name: '模擬車禍救援採購', active: true });
+  await fixture('saveKitLayout', { kitId: shortageKit.id, parts: [
+    { groupId: tapeGroup.id, scope: 'BASE', q1: 5, q2: 0, q3: 0 },
+    { groupId: tapeGroup.id, scope: 'REFILL', q1: 6, q2: 0, q3: 0 },
+    { groupId: cornerGuard.id, scope: 'BASE', q1: 5, q2: 0, q3: 0 },
+    { groupId: cornerGuard.id, scope: 'REFILL', q1: 12, q2: 0, q3: 0 },
+    { groupId: cornerGuard.id, scope: 'REFILL:2', q1: 4, q2: 0, q3: 0 }
+  ] });
+  await fixture('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: shortageKit.id, level: 1 }] });
+  await fixture('saveCatalog', { table: 'Equipment', groupIds: [tapeGroup.id], name: '模擬膠帶品項', price: 600, basePrice: 400, refillPrice: 200, active: true });
+  const filmBaseModel = await fixture('saveCatalog', { table: 'Equipment', groupIds: [cornerGuard.id], name: '模擬貼膜甲款', price: 600, basePrice: 200, refillPrice: 90, active: true,
+    consumables: { 'REFILL:2': { price: 70 } } });
+  const filmRollModel = await fixture('saveCatalog', { table: 'Equipment', groupIds: [cornerGuard.id], name: '模擬貼膜乙款', price: 700, basePrice: 350, refillPrice: 40, active: true,
+    consumables: { 'REFILL:2': { price: 50 } } });
+  const shortagePlan = await fixture('savePlan', { year: 2026, name: '模擬分項缺額採購案', budget: 10000 });
+  await issuePage.reload();
+  await issueNav.getByRole('button', { name: '採購選品' }).click();
+  await issuePage.locator('[name="planChooser"]').selectOption(shortagePlan.id);
+  const componentShortages = issuePage.locator('section.panel', { has: issuePage.getByRole('heading', { name: '缺額清冊' }) });
+  await componentShortages.locator('[name="stockKit"]').selectOption(shortageKit.id);
+  await componentShortages.locator('[name="stockUnit"]').selectOption('unit-east');
+  const componentRow = name => componentShortages.getByRole('row').filter({ hasText: name });
+  const shortageAmount = async row => (await row.locator('td').nth(1).textContent()).replace(/^缺額/, '');
+  assert.equal(await shortageAmount(componentRow('主件：模擬膠帶台')), '3 台');
+  assert.equal(await shortageAmount(componentRow('耗材：模擬膠帶')), '6 捲');
+  const componentForm = issuePage.locator('#item-form');
+  for (const [name, scope, count, unit, price, model] of [
+    ['主件：模擬貼膜主體', 'BASE', '2', '組', '200', filmBaseModel],
+    ['耗材：模擬貼膜捲', 'REFILL', '5', '捲', '40', filmRollModel],
+    ['耗材：模擬貼膜片', 'REFILL:2', '4', '張', '50', filmRollModel]
+  ]) {
+    const row = componentRow(name);
+    assert.equal(await shortageAmount(row), count + ' ' + unit);
+    await row.getByRole('button', { name: '帶入選品' }).click();
+    assert.equal(await componentForm.locator('[name="equipmentId"]').inputValue(), cornerGuard.id + '|' + model.id);
+    assert.equal(await componentForm.locator('[name="scope"]').inputValue(), scope);
+    assert.equal(await componentForm.locator('[name="quantity"]').inputValue(), count);
+    assert.equal(await componentForm.locator('[name="unitPrice"]').inputValue(), price);
+    await componentForm.getByRole('button', { name: '儲存選品' }).click();
+    await issuePage.getByRole('status').getByText('選品已儲存。').waitFor();
+  }
+  const savedComponents = issuePage.locator('section.panel', { has: issuePage.getByRole('heading', { name: '選品明細' }) });
+  for (const component of ['模擬貼膜主體', '模擬貼膜捲', '模擬貼膜片']) {
+    await savedComponents.getByRole('row').filter({ hasText: component }).waitFor();
+  }
+  await issuePage.locator('[name="planChooser"]').selectOption('');
   await issueNav.getByRole('button', { name: '系統分級' }).click();
   const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>
     headers.map(row => Array.from(row.cells, cell => cell.getBoundingClientRect().width)));
