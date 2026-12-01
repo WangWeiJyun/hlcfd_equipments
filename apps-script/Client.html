@@ -2611,7 +2611,8 @@
     const kitKeys = new Set(kitItems.map(stockItemKey));
     const unqualified = new Set(kitItems.filter(entry => !entry.length && !entry.size).map(entry => purchaseKey(entry.groupId, entry.scope)));
     const inKit = entry => !kitId || (includeKitItems
-      ? kitKeys.has(stockItemKey(entry)) || unqualified.has(purchaseKey(entry.groupId, entry.scope))
+      ? kitKeys.has(stockItemKey(entry)) || unqualified.has(purchaseKey(entry.groupId, entry.scope)) ||
+        (Boolean(entry.scope) && kitGroups.has(entry.groupId))
       : kitGroups.has(entry.groupId));
     const matches = entry => {
       const group = groupOf(entry.groupId);
@@ -2673,6 +2674,22 @@
       select(prefix + 'Kit', '系統', [['', '全部器材'], ...state.data.kits.filter(kit => kit.active).map(kit => [kit.id, kit.name])], values.kitId) +
       (withCategory ? select(prefix + 'Category', '種類', [['', '全部種類'], ...Object.entries(categoryNames)], values.category) : '') + '</div>';
   }
+  function stockColumns(ranking, kitId) {
+    const byKey = new Map(ranking.map(entry => [stockItemKey(entry), entry]));
+    const paired = new Set();
+    // 以第一個進入明細的欄決定位置，同一器材的主件和耗材整組顯示。
+    return (kitId ? ranking : ranking.slice(0, 30)).flatMap(entry => {
+      if (!hasRefill(entry.groupId)) return [entry];
+      const columns = entry.scope ? [] : [entry];
+      if (paired.has(entry.groupId)) return columns;
+      paired.add(entry.groupId);
+      for (const scope of partScopes(entry.groupId)) {
+        const component = { groupId: entry.groupId, length: '', size: '', scope };
+        columns.push(byKey.get(stockItemKey(component)) || component);
+      }
+      return columns;
+    });
+  }
   function stock() {
     const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
     const rows = stockRows(filters, true);
@@ -2690,8 +2707,7 @@
       entry.short ? '<b class="short">' + amt(entry.short) + '</b>' : '0', amt(entry.shortUnits),
       entry.spare ? '<b class="spare">' + amt(entry.spare) + '</b><small class="item-spec">' + text(spareText(entry.spares)) + '</small>' : '—', entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—', text(costText(entry))]),
       '目前沒有符合篩選的器材標準或最新數量。');
-    // 單位明細：選定系統時列出該系統完整器材，其餘只列缺額最多的前 30 項。
-    const columns = filters.kitId ? ranking : ranking.slice(0, 30);
+    const columns = stockColumns(ranking, filters.kitId);
     const byUnit = new Map(rows.filter(entry => entry.unitId).map(entry => [entry.unitId + '/' + stockItemKey(entry), entry]));
     const matrix = columns.length ? '<div class="table-wrap rec-board-wrap"><table class="rec-board stock-board" style="--kits:' + columns.length + '"><colgroup><col class="unit-col">' +
       columns.map(() => '<col class="kit-col">').join('') + '</colgroup><thead><tr><th scope="col">消防單位</th>' + columns.map(entry => '<th scope="col"><span class="kit-head">' +
@@ -2707,13 +2723,13 @@
             '" data-scope="' + text(column.scope) + '" aria-label="' + text(unit.name + '－' + stockItemName(column)) + '最新數量" placeholder="未回報">' +
             '<small class="stock-standard">標準 ' + (entry?.standard ? amt(entry.standard) : '—') + '</small></td>';
         }
-        if (!entry) return filters.kitId ? '<td class="stock-cell" data-state="unknown">未回報</td>' : '<td class="stock-cell" data-state="none">—</td>';
+        if (!entry) return (filters.kitId || column.scope) ? '<td class="stock-cell" data-state="unknown">未回報</td>' : '<td class="stock-cell" data-state="none">—</td>';
         const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : spareOf(entry) > 0 ? 'spare' : 'ok';
         return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + stockItemName(entry) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
           (entry.current === null ? '未回報' : amt(entry.current)) + (entry.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') +
           (spareOf(entry) > 0 ? '<small class="spare-note">備品 ' + amt(spareOf(entry)) + '</small>' : '') + '</td>';
       }).join('') + '</tr>').join('')).join('') + '</tbody></table></div>' +
-      (ranking.length > columns.length ? help('只列缺額最多的前 30 項，請用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
+      (!filters.kitId && ranking.length > 30 ? help('依缺額選列前 30 項，同一器材的主件與耗材一起顯示。可用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
     const adminTools = state.data.user.role === 'ADMIN' && state.stockView === 'matrix' && columns.length ? '<div class="buttons stock-edit-tools">' + (editing
       ? '<button type="button" class="btn small primary" data-stock-save>儲存最新數量</button><button type="button" class="btn small" data-stock-edit="off">取消</button>'
       : '<button type="button" class="btn small" data-stock-edit="on">編輯最新數量</button>') + '</div>' : '';

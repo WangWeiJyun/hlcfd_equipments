@@ -1268,7 +1268,8 @@ try {
     parts: Array.from({ length: 22 }, (_, index) => ({ groupId: 'group-rope', length: index + 1, q1: 1, q2: 2, q3: 3 }))
   });
   const stockKit = await fixture('saveKit', { name: '模擬車禍救援現況', active: true });
-  const cornerGuard = await fixture('saveCatalog', { table: 'Groups', name: '模擬銳角保護膠膜', measure: '張', active: true });
+  const cornerGuard = await fixture('saveCatalog', { table: 'Groups', name: '模擬銳角保護貼膜', measure: '組', active: true,
+    baseName: '模擬貼膜主體', consumables: [{ name: '模擬貼膜捲', measure: '捲' }, { name: '模擬貼膜片', measure: '張' }] });
   await fixture('saveKitLayout', { kitId: stockKit.id, parts: [
     ...Array.from({ length: 30 }, (_, index) => ({ groupId: 'group-rope', length: index + 1, q1: 1, q2: 0, q3: 0 })),
     { groupId: tapeGroup.id, scope: 'BASE', q1: 2, q2: 0, q3: 0 },
@@ -1284,11 +1285,19 @@ try {
   await issueNav.getByRole('button', { name: '器材現況' }).click();
   await issuePage.locator('[name="stockKit"]').selectOption(stockKit.id);
   await issuePage.locator('[name="stockUnit"]').selectOption('unit-east');
-  const cornerRank = issuePage.getByRole('row').filter({ hasText: '模擬銳角保護膠膜' });
+  const cornerRank = issuePage.getByRole('row').filter({ hasText: '模擬銳角保護貼膜' });
   assert.match(await cornerRank.locator('td').nth(2).textContent(), /未回報$/);
   await issuePage.getByRole('button', { name: '單位明細', exact: true }).click();
   const stockBoard = issuePage.locator('.stock-board');
-  assert.equal(await stockBoard.getByRole('columnheader').count(), 34);
+  assert.equal(await stockBoard.getByRole('columnheader').count(), 37);
+  const stockHeaders = await stockBoard.getByRole('columnheader').allTextContents();
+  const tapeHeader = stockHeaders.findIndex(name => name.includes('主件：模擬膠帶台'));
+  assert.ok(tapeHeader > 0);
+  assert.match(stockHeaders[tapeHeader + 1], /耗材：模擬膠帶\s*（捲）/);
+  const cornerHeader = stockHeaders.findIndex(name => name.includes('主件：模擬貼膜主體'));
+  assert.ok(cornerHeader > 0);
+  assert.match(stockHeaders[cornerHeader + 1], /耗材：模擬貼膜捲\s*（捲）/);
+  assert.match(stockHeaders[cornerHeader + 2], /耗材：模擬貼膜片\s*（張）/);
   const stockUnit = issuePage.locator('[name="stockUnit"]');
   await stockUnit.selectOption('');
   await issuePage.getByRole('button', { name: '編輯最新數量' }).click();
@@ -1319,15 +1328,20 @@ try {
   await stockUnit.selectOption('unit-east');
   const tapeBase = stockBoard.getByLabel(/模擬膠帶台最新數量/);
   const tapeRefill = stockBoard.getByLabel(/耗材：模擬膠帶最新數量/);
-  const cornerQuantity = stockBoard.getByLabel(/模擬銳角保護膠膜最新數量/);
-  assert.equal(await cornerQuantity.inputValue(), '');
+  const cornerSet = stockBoard.getByLabel(/模擬銳角保護貼膜最新數量/);
+  const cornerBase = stockBoard.getByLabel(/主件：模擬貼膜主體最新數量/);
+  const cornerRoll = stockBoard.getByLabel(/耗材：模擬貼膜捲最新數量/);
+  const cornerSheet = stockBoard.getByLabel(/耗材：模擬貼膜片最新數量/);
+  assert.deepEqual(await Promise.all([cornerBase.inputValue(), cornerRoll.inputValue(), cornerSheet.inputValue()]), ['', '', '']);
   await tapeBase.fill('2');
   await tapeRefill.fill('0');
-  await cornerQuantity.fill('3');
+  await cornerBase.fill('3');
+  await cornerRoll.fill('7');
   await issuePage.getByRole('button', { name: '儲存最新數量' }).click();
-  await issuePage.getByRole('status').getByText('已更新 3 筆最新數量。').waitFor();
+  await issuePage.getByRole('status').getByText('已更新 4 筆最新數量。').waitFor();
   await issuePage.getByRole('button', { name: '編輯最新數量' }).click();
-  assert.deepEqual(await Promise.all([tapeBase.inputValue(), tapeRefill.inputValue(), cornerQuantity.inputValue()]), ['2', '0', '3']);
+  assert.deepEqual(await Promise.all([tapeBase.inputValue(), tapeRefill.inputValue(), cornerSet.inputValue(),
+    cornerBase.inputValue(), cornerRoll.inputValue(), cornerSheet.inputValue()]), ['2', '0', '', '3', '7', '']);
   await issuePage.getByRole('button', { name: '取消', exact: true }).click();
   await issueNav.getByRole('button', { name: '系統分級' }).click();
   const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>
