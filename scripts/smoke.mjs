@@ -121,14 +121,17 @@ try {
   await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 在拖拉區點器材名稱直接開啟編輯；按 Esc 取消後回到拖拉區原本的位置。
   const boardChip = page.locator('.zone[data-group="group-carabiner"] .chip', { hasText: '模擬拖曳器材' });
-  await boardChip.locator('[data-action="editFromBoard"]').scrollIntoViewIfNeeded();
+  // 先把按鈕捲到畫面中間再以 DOM 點擊，避免測試工具點擊前自動捲動（捲動量依瀏覽器字型與版面而異，Chromium 與 Google Chrome 不同）。
+  const boardEdit = boardChip.locator('[data-action="editFromBoard"]');
+  await boardEdit.evaluate(button => button.scrollIntoView({ block: 'center' }));
   const boardY = await page.evaluate(() => window.scrollY);
-  await boardChip.locator('[data-action="editFromBoard"]').click();
+  await boardEdit.evaluate(button => button.click());
   assert.equal(await page.locator('[form="row-edit"][name="brand"]').inputValue(), '模擬己牌');
   assert.equal(await page.locator('[form="row-edit"][name="brand"]').evaluate(field => field === document.activeElement), true);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('tr.edit-row').count(), 0);
-  assert.ok(Math.abs(await page.evaluate(() => window.scrollY) - boardY) < 5, '取消編輯後應回到拖拉區');
+  const restoredY = await page.evaluate(() => window.scrollY);
+  assert.ok(Math.abs(restoredY - boardY) < 5, '取消編輯後應回到拖拉區（點擊前 ' + boardY + '，取消後 ' + restoredY + '）');
   const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
   await dragModel.getByRole('button', { name: '編輯' }).click();
   const picker = page.locator('.row-editor [data-group-picker]');
