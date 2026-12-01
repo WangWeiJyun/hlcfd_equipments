@@ -686,9 +686,20 @@ try {
     assert.match(saved.suggestedFilename(), pattern);
     return (await import('node:fs/promises')).readFile(await saved.path(), 'utf8');
   };
-  const signoff = await readDownload(receipt.getByRole('button', { name: '下載簽收總表' }), /簽收總表\.html$/);
-  assert.equal((signoff.match(/<table>/g) || []).length, 1);
-  assert.match(signoff, /A4 landscape[\s\S]*領取單位[\s\S]*模擬乙牌 R-200（救援繩）[\s\S]*領取人簽章[\s\S]*模擬東區分隊[\s\S]*合計[\s\S]*發放人（簽章）/);
+  const signoffFile = page.waitForEvent('download');
+  await receipt.getByRole('button', { name: '下載簽收總表 XLS' }).click();
+  const workbook = await signoffFile;
+  assert.match(workbook.suggestedFilename(), /簽收總表\.xls$/);
+  const xls = await (await import('node:fs/promises')).readFile(await workbook.path());
+  assert.equal(xls.subarray(0, 8).toString('hex'), 'd0cf11e0a1b11ae1');
+  for (const label of ['簽收總表', '模擬東區分隊', '領取人簽章', '合計']) assert.ok(xls.includes(Buffer.from(label, 'utf16le')));
+  const signoffPopup = page.waitForEvent('popup');
+  await receipt.getByRole('button', { name: '匯出簽收總表 PDF' }).click();
+  const signoffPrint = await signoffPopup;
+  await signoffPrint.getByRole('heading', { name: /器材簽收總表/ }).waitFor();
+  assert.match(await signoffPrint.locator('body').innerText(), /領取單位[\s\S]*模擬乙牌 R-200（救援繩）[\s\S]*領取人簽章[\s\S]*模擬東區分隊[\s\S]*合計[\s\S]*發放人（簽章）/);
+  assert.equal((await signoffPrint.pdf({ preferCSSPageSize: true })).subarray(0, 5).toString(), '%PDF-');
+  await signoffPrint.close();
   const unitSheet = await readDownload(eastReceipt.getByRole('button', { name: '下載本單位明細' }), /模擬東區分隊領取明細\.html$/);
   assert.match(unitSheet, /領取單位：<b>模擬東區分隊<\/b>[\s\S]*實領數量[\s\S]*點收/);
   assert.equal((unitSheet.match(/class="sheet"/g) || []).length, 1);
@@ -1414,7 +1425,26 @@ try {
   const purchaseTable = issuePage.locator('.purchase-detail');
   const purchaseOrder = () => purchaseTable.locator('[data-purchase-drag]').evaluateAll(handles => handles.map(handle => handle.dataset.purchaseDrag));
   const originalPurchaseOrder = await purchaseOrder();
-  await purchaseTable.getByRole('button', { name: /^下移 / }).first().click();
+  assert.equal(await purchaseTable.getByRole('button', { name: /^(上移|下移) / }).count(), 0);
+  for (const width of [1366, 390]) {
+    await issuePage.setViewportSize({ width, height: 844 });
+    const scroll = await purchaseTable.evaluate(async table => {
+      const box = table.parentElement;
+      const th = table.tHead.rows[0].cells[0];
+      box.style.maxHeight = '90px';
+      box.scrollTop = 60;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const result = { top: box.scrollTop, offset: th.getBoundingClientRect().top - box.getBoundingClientRect().top };
+      box.style.removeProperty('max-height');
+      box.scrollTop = 0;
+      return result;
+    });
+    assert.ok(scroll.top > 0 && Math.abs(scroll.offset) <= 1, `寬度 ${width}px 的表頭應保持固定`);
+  }
+  await purchaseTable.locator('[data-purchase-drag]').first().click();
+  const moveDialog = issuePage.getByRole('dialog');
+  await moveDialog.getByLabel('移到第幾列').fill('2');
+  await moveDialog.getByRole('button', { name: '移動', exact: true }).click();
   await issuePage.getByRole('status').getByText('選品順序已儲存。').waitFor();
   const reordered = [originalPurchaseOrder[1], originalPurchaseOrder[0], originalPurchaseOrder[2]];
   assert.deepEqual(await purchaseOrder(), reordered);
@@ -1452,7 +1482,15 @@ try {
   await issueNav.getByRole('button', { name: '採購選品' }).click();
   await issuePage.locator('[name="planChooser"]').selectOption(shortagePlan.id);
   const completionMatrix = issuePage.getByRole('region', { name: '採購分配矩陣' });
-  await completionMatrix.getByRole('row').filter({ hasText: '模擬補齊後成套' }).getByText('第一級 · 採購後成套').waitFor();
+  assert.equal(await purchaseTable.evaluate(element =>
+    Boolean(element.compareDocumentPosition(document.querySelector('.procurement-matrix')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  const completedSet = completionMatrix.getByRole('row').filter({ hasText: '模擬補齊後成套' }).locator('.matrix-set');
+  const setDetails = completedSet.getByText('標準 3 組・已有 1・需補 2');
+  assert.equal(await setDetails.isVisible(), false);
+  await completedSet.getByText('第一級 · 採購後成套').click();
+  await setDetails.waitFor();
+  await completedSet.locator('summary').click();
+  assert.equal(await setDetails.isVisible(), false);
   await issuePage.locator('[name="planChooser"]').selectOption('');
   await issueNav.getByRole('button', { name: '系統分級' }).click();
   const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>
