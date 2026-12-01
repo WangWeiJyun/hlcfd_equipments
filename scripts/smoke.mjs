@@ -1275,7 +1275,10 @@ try {
     { groupId: tapeGroup.id, scope: 'REFILL', q1: 6, q2: 0, q3: 0 },
     { groupId: cornerGuard.id, q1: 0, q2: 2, q3: 0 }
   ] });
-  await fixture('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: stockKit.id, level: 1 }] });
+  await fixture('saveKitRecommendations', { changes: [
+    { unitId: 'unit-east', kitId: stockKit.id, level: 1 },
+    { unitId: 'unit-west', kitId: stockKit.id, level: 1, sets: 5 }
+  ] });
   await issuePage.reload();
   const issueNav = issuePage.getByRole('navigation');
   await issueNav.getByRole('button', { name: '器材現況' }).click();
@@ -1286,7 +1289,34 @@ try {
   await issuePage.getByRole('button', { name: '單位明細', exact: true }).click();
   const stockBoard = issuePage.locator('.stock-board');
   assert.equal(await stockBoard.getByRole('columnheader').count(), 34);
+  const stockUnit = issuePage.locator('[name="stockUnit"]');
+  await stockUnit.selectOption('');
   await issuePage.getByRole('button', { name: '編輯最新數量' }).click();
+  for (const width of [1366, 390]) {
+    await issuePage.setViewportSize({ width, height: 844 });
+    const alignment = await stockBoard.evaluate(table => {
+      const scroller = table.parentElement;
+      scroller.scrollLeft = 80;
+      const headers = [...table.tHead.rows[0].cells];
+      const center = element => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.left + bounds.width / 2;
+      };
+      const inputs = [...table.querySelectorAll('.stock-input')];
+      return {
+        standards: [...new Set([...table.querySelectorAll('.stock-standard')].map(node => node.textContent))],
+        maximumOffset: Math.max(...inputs.map(input => Math.abs(center(input) - center(headers[input.closest('td').cellIndex])))),
+        minimumWidth: Math.min(...inputs.map(input => input.getBoundingClientRect().width)),
+        scrollsInsideTable: scroller.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth,
+        frozenUnitColumn: Math.abs(headers[0].getBoundingClientRect().left - scroller.getBoundingClientRect().left) <= 2
+      };
+    });
+    for (const standard of ['標準 —', '標準 2', '標準 10']) assert.ok(alignment.standards.includes(standard));
+    assert.ok(alignment.maximumOffset <= 1, `寬度 ${width}px 的數量輸入框偏移 ${alignment.maximumOffset}px`);
+    assert.ok(alignment.minimumWidth >= 80, `寬度 ${width}px 的數量輸入框被壓縮`);
+    assert.ok(alignment.scrollsInsideTable && alignment.frozenUnitColumn);
+  }
+  await stockUnit.selectOption('unit-east');
   const tapeBase = stockBoard.getByLabel(/模擬膠帶台最新數量/);
   const tapeRefill = stockBoard.getByLabel(/耗材：模擬膠帶最新數量/);
   const cornerQuantity = stockBoard.getByLabel(/模擬銳角保護膠膜最新數量/);
