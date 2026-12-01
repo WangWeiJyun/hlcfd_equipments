@@ -523,23 +523,89 @@
   const readOwned = scope => Object.fromEntries([...scope.querySelectorAll('[name="owned"]')].map(field => [field.dataset.part, Number(field.value) || 0]));
   const readChoices = scope => Object.fromEntries([...scope.querySelectorAll('[name="choice"]')].map(field => [field.dataset.part, field.value]));
 
-  // 組合或選項的內容列：有耗材的器材可選全套、只算主件或只算耗材（選項值為「群組｜購買內容」）。
-  function itemRow(groupId = '', quantity = 1, prefix = 'part', scope = '') {
-    const value = purchaseKey(groupId, scope);
-    const refills = state.data.groups.filter(group => (group.active || group.id === groupId) && group.baseName);
-    const scoped = refills.length ? '<optgroup label="主件或耗材（分開計算）">' + refills.flatMap(group => ['BASE', 'REFILL'].map(item =>
-      option(kitPartName(group.id, item), purchaseKey(group.id, item), value))).join('') + '</optgroup>' : '';
-    return '<div class="part-row">' + '<label>器材<select name="' + prefix + 'Group" required>' + option('選擇器材', '', value) +
-      (prefix === 'set' ? option('＋ 新增器材…', '__new_group__', '') : '') + groupOptgroups(state.data.groups.filter(group => group.active || group.id === groupId), value) + scoped + '</select></label>' +
+  // 組合或選項的內容列：一列一項器材。有耗材的器材可「全套」一個數量，或「主件、耗材」分開兩個數量（存成主件、耗材兩筆）；
+  // 還沒設定耗材的器材可在列上「＋ 設定耗材」。entry 為 { full } 或 { base, refill }。
+  function itemRowFor(groupId = '', entry = { full: 1 }, prefix = 'part') {
+    const group = groupOf(groupId);
+    const split = Boolean(group?.baseName) && entry.full === undefined;
+    const qty = (name, caption, value, title) => '<label class="qty-pair"><span>' + text(caption) + '</span><input name="' + prefix + name + '" type="number" step="1" min="0" max="10000" value="' +
+      text(value ?? 0) + '" aria-label="' + text(title) + '"></label>';
+    const quantities = split
+      ? qty('Base', '主件：' + group.baseName, entry.base, kitPartName(groupId, 'BASE') + '每組數量') + qty('Refill', '耗材：' + group.refillName, entry.refill, kitPartName(groupId, 'REFILL') + '每組數量')
+      : input(prefix + 'Qty', '數量', entry.full ?? 1, 'number', 'required step="1" min="1" max="10000"');
+    const tools = !groupId ? '' : !group?.baseName
+      ? '<button type="button" class="link-button" data-item-set-refill>＋ 設定耗材（主件、耗材分開數量）</button>'
+      : split ? '<button type="button" class="link-button" data-item-full>改為全套（同一數量）</button>'
+        : '<button type="button" class="link-button" data-item-split>分開設定主件、耗材數量</button>';
+    return '<div class="part-row' + (split ? ' split' : '') + '">' + '<label>器材<select name="' + prefix + 'Group" required>' + option('選擇器材', '', groupId) +
+      (prefix === 'set' ? option('＋ 新增器材…', '__new_group__', '') : '') + groupOptgroups(state.data.groups.filter(entry => entry.active || entry.id === groupId), groupId) + '</select></label>' +
       // 排序：按住 ⠿ 拖曳（鍵盤在 ⠿ 上按上下鍵），或按 ↑ ↓。
       '<span class="item-order"><button type="button" class="handle item-handle" data-item-drag aria-label="拖曳或用上下鍵調整內容順序" title="按住拖曳調整順序">⠿</button>' +
       '<button type="button" class="btn small" data-item-move="-1" aria-label="上移">↑</button><button type="button" class="btn small" data-item-move="1" aria-label="下移">↓</button></span>' +
-      input(prefix + 'Qty', '數量', quantity, 'number', 'required step="1" min="1" max="10000"') +
-      '<button type="button" class="btn small danger" data-part-remove>移除</button></div>';
+      '<span class="item-qty">' + quantities + '</span>' +
+      '<button type="button" class="btn small danger" data-part-remove>移除</button>' + (tools ? '<div class="item-tools">' + tools + '</div>' : '') + '</div>';
+  }
+  // 舊呼叫：單一數量與購買內容（主件或耗材時以分開模式呈現，另一邊為 0）。
+  function itemRow(groupId = '', quantity = 1, prefix = 'part', scope = '') {
+    return itemRowFor(groupId, scope === 'BASE' ? { base: quantity, refill: 0 } : scope === 'REFILL' ? { base: 0, refill: quantity } : { full: quantity }, prefix);
+  }
+  // 已存的內容依器材合併成列：同一器材的主件與耗材在同一列。
+  function itemRows(items, prefix) {
+    const rows = [];
+    for (const item of items) {
+      if (!item.scope) { rows.push([item.groupId, { full: item.quantity }]); continue; }
+      let row = rows.find(([groupId, entry]) => groupId === item.groupId && entry.full === undefined);
+      if (!row) { row = [item.groupId, { base: 0, refill: 0 }]; rows.push(row); }
+      row[1][item.scope === 'BASE' ? 'base' : 'refill'] = item.quantity;
+    }
+    return rows.map(([groupId, entry]) => itemRowFor(groupId, entry, prefix)).join('');
+  }
+  // 由畫面讀出內容：分開模式的列產生主件、耗材兩筆（0 的略過）。
+  function readItemRows(container) {
+    return [...container.querySelectorAll('.part-row')].flatMap(row => {
+      const groupId = row.querySelector('select').value;
+      const value = selector => Number(row.querySelector(selector)?.value) || 0;
+      if (!row.classList.contains('split')) return [{ groupId, scope: '', quantity: value('[name$="Qty"]') }];
+      return [['BASE', value('[name$="Base"]')], ['REFILL', value('[name$="Refill"]')]].filter(([, quantity]) => quantity > 0).map(([scope, quantity]) => ({ groupId, scope, quantity }));
+    });
   }
   // 組合或選項內容排序（拖曳、鍵盤上下鍵、↑ ↓ 按鈕），排完呼叫 changed 更新該列明細；順序隨儲存保留。
   function bindItemOrder(container, changed = () => {}) {
     if (!container) return;
+    const prefixOf = row => row.querySelector('select').name.replace(/Group$/, '');
+    const redraw = (row, groupId, entry) => {
+      row.insertAdjacentHTML('afterend', itemRowFor(groupId, entry, prefixOf(row)));
+      const next = row.nextElementSibling;
+      row.remove();
+      changed(next);
+      return next;
+    };
+    // 換器材時重畫該列：有耗材的器材預設主件、耗材分開，沿用原數量。
+    container.addEventListener('change', event => {
+      const select = event.target.closest('.part-row > label > select');
+      if (!select || select.value === '__new_group__') return;
+      const row = select.closest('.part-row');
+      const full = Number(row.querySelector('[name$="Qty"]')?.value) || 1;
+      redraw(row, select.value, groupOf(select.value)?.baseName ? { base: full, refill: full } : { full }).querySelector('select').focus();
+    });
+    container.addEventListener('click', async event => {
+      const row = event.target.closest('.part-row');
+      if (!row) return;
+      const groupId = row.querySelector('select').value;
+      if (event.target.closest('[data-item-split]')) {
+        const full = Number(row.querySelector('[name$="Qty"]').value) || 1;
+        redraw(row, groupId, { base: full, refill: full }).querySelector('[name$="Base"]').focus();
+      } else if (event.target.closest('[data-item-full]')) {
+        const base = Number(row.querySelector('[name$="Base"]').value) || 0;
+        const refill = Number(row.querySelector('[name$="Refill"]').value) || 0;
+        redraw(row, groupId, { full: Math.max(base, refill, 1) }).querySelector('[name$="Qty"]').focus();
+      } else if (event.target.closest('[data-item-set-refill]')) {
+        const saved = await openQuick('refill', { groupId });
+        if (!saved) return;
+        const full = Number(row.querySelector('[name$="Qty"]')?.value) || 1;
+        redraw(row, groupId, { base: full, refill: full }).querySelector('[name$="Base"]').focus();
+      }
+    });
     const step = (row, direction) => {
       const rows = [...row.parentElement.querySelectorAll(':scope > .part-row')];
       const index = rows.indexOf(row) + direction;
@@ -847,7 +913,7 @@
       rowHead(rowName(part?.name || '新組合') + ' ' + kind, setSummary, !part?.id) + rowMore(part?.name || '新組合') + '<div class="row-body">' +
       '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如個人行進組合" aria-label="組合名稱">' +
       '<fieldset class="set-items-edit"><legend>每組內容</legend><div class="set-list">' +
-      (items.length ? items.map(item => itemRow(item.groupId, item.quantity, 'set', item.scope || '')).join('') : itemRow('', 1, 'set')) + '</div>' +
+      (items.length ? itemRows(items, 'set') : itemRow('', 1, 'set')) + '</div>' +
       '<button type="button" class="btn small" data-set-add>＋ 器材</button></fieldset>' + spec +
       '<span class="row-tools">' + drop + alternative + '</span></div></th>' + cells + '</tr>';
   }
@@ -858,7 +924,7 @@
     return '<div class="option-editor"><h3>' + text((current ? '編輯' : '新增') + '「' + part.name + '」的選項') + '</h3>' + form('option-form',
       input('name', '選項名稱（例如電動上升器組）', current?.name, 'text', 'required maxlength="120"') +
       '<fieldset><legend>每組包含的器材</legend><div class="parts" id="option-items">' +
-      (items.length ? items.map(item => itemRow(item.groupId, item.quantity, 'part', item.scope || '')).join('') : itemRow()) + '</div>' +
+      (items.length ? itemRows(items, 'part') : itemRow()) + '</div>' +
       '<button type="button" class="btn small" id="add-part">新增器材</button></fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
       enabled(current?.active ?? true) + '<div class="buttons">' + btn('儲存選項', 'primary') + action('取消', 'cancelOption', '') + '</div>') + '</div>';
   }
@@ -1122,10 +1188,13 @@
             if (!ratios.every(value => value === quantity)) warning = '各級數量與組合組數的比例不同，已以每組 ' + amt(quantity) + ' 個加入，請確認各級數量。';
           }
           const list = target.querySelector('.set-list');
-          const same = [...list.querySelectorAll('.part-row')].find(item => item.querySelector('select').value === purchaseKey(groupId, scope));
-          const empty = [...list.querySelectorAll('.part-row')].find(item => !item.querySelector('select').value);
-          if (same) same.querySelector('input').value = (Number(same.querySelector('input').value) || 0) + quantity;
-          else if (empty) { empty.querySelector('select').value = purchaseKey(groupId, scope); empty.querySelector('input').value = quantity; }
+          // 同一器材已在組合中時加到同一列（主件、耗材加到對應欄位），否則填入空白列或新增一列。
+          const rows = [...list.querySelectorAll('.part-row')];
+          const same = rows.find(item => item.querySelector('select').value === groupId && item.classList.contains('split') === Boolean(scope));
+          const field = same?.querySelector(scope === 'BASE' ? '[name$="Base"]' : scope === 'REFILL' ? '[name$="Refill"]' : '[name$="Qty"]');
+          const empty = rows.find(item => !item.querySelector('select').value);
+          if (field) field.value = (Number(field.value) || 0) + quantity;
+          else if (empty) { empty.insertAdjacentHTML('afterend', itemRow(groupId, quantity, 'set', scope)); empty.remove(); }
           else list.insertAdjacentHTML('beforeend', itemRow(groupId, quantity, 'set', scope));
         }
         if (row.dataset.part) removed.add(row.dataset.part);
@@ -1412,10 +1481,7 @@
             (row.dataset.set !== undefined ? '<small class="set-detail">' + text(part.basis ? '' : itemsAtLevel(setItemsOf(row), part['q' + level])) + '</small>' : '');
         });
       };
-      const setItemsOf = row => [...row.querySelectorAll('.set-list .part-row')].map(item => {
-        const [groupId, scope = ''] = item.querySelector('select').value.split('|');
-        return { groupId, scope, quantity: Number(item.querySelector('input').value) || 0 };
-      });
+      const setItemsOf = row => readItemRows(row.querySelector('.set-list'));
       grid.addEventListener('change', event => { if (event.target.matches('[name="colorCoded"], [name="basis"], [name="setGroup"]')) refreshRow(event.target.closest('tr')); });
       grid.addEventListener('input', event => {
         if (event.target.closest('tr[data-row]')) refreshRow(event.target.closest('tr'));
@@ -3493,8 +3559,7 @@
       if ($('#option-items').children.length > 1) event.target.closest('.part-row').remove();
     });
     bind('option-form', f => {
-      const quantities = f.getAll('partQty');
-      const items = f.getAll('partGroup').map((value, index) => { const [groupId, scope = ''] = String(value).split('|'); return { groupId, scope, quantity: Number(quantities[index]) }; });
+      const items = readItemRows($('#option-items'));
       const editor = state.optionEditor;
       return save('saveKitOption', { id: editor.id, partId: editor.id ? '' : editor.partId, name: f.get('name'), note: f.get('note'), active: f.has('active'), items },
         '組合選項已儲存。', () => { state.optionEditor = null; });

@@ -250,6 +250,15 @@ try {
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
   assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
+  // 組合內容選有耗材的器材時，主件、耗材分開兩個數量；可改為全套。
+  await liftRow.getByRole('button', { name: '＋ 器材' }).click();
+  const stretcherItem = liftRow.locator('.set-list .part-row').last();
+  await stretcherItem.locator('select').selectOption({ label: '模擬軟式擔架' });
+  await liftRow.getByLabel('模擬軟式擔架｜耗材：模擬固定帶每組數量').fill('3');
+  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架｜主件：模擬擔架本體 2、模擬軟式擔架｜耗材：模擬固定帶 6');
+  await liftRow.getByRole('button', { name: '改為全套（同一數量）' }).click();
+  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架 6');
+  await liftRow.locator('.set-list .part-row').last().getByRole('button', { name: '移除' }).click();
   // 器材列可用右鍵（手機長按、或「⋯」按鈕）選單併入組合；每組數量依各級數量÷組合組數換算。
   await pickGroups(kitGrid, 'group-carabiner');
   const hookRow2 = kitGrid.locator('tr[data-group="group-carabiner"]');
