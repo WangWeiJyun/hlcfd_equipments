@@ -183,7 +183,8 @@
       input('code', '6 位數驗證碼', '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') +
       '<div class="buttons">' + btn('登入', 'primary') + action('重新寄送', 'loginResend', '') + action('更換信箱', 'loginChange', '') + '</div>');
     $('#screen').innerHTML = panel('登入消防器材需求管理系統', stack(help('請輸入管理員已加入名單的信箱，系統會寄送驗證碼。') +
-      (step === 'code' ? codeForm : emailForm)));
+      (step === 'code' ? codeForm : emailForm) +
+      '<p class="signup-link">還沒有帳號？' + action('申請帳號', 'openSignup', '') + '</p>'));
     bind('login-email', async f => {
       loginEmail = String(f.get('email')).trim().toLowerCase();
       keep('fem-login-email', loginEmail);
@@ -197,6 +198,61 @@
       await load();
     });
     $('#screen [name="' + (step === 'code' ? 'code' : 'email') + '"]')?.focus();
+  }
+
+  // 自行申請帳號：選擇身分別（清冊中的單位，或自行輸入新單位），填信箱後寄送驗證碼，輸入驗證碼即建立單位填報人帳號並登入。
+  // 網址加上 ?signup 會直接開啟申請畫面，方便傳連結給各分隊。
+  let signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
+  async function showSignup(step = 'unit') {
+    Object.assign(state, initialState(), { busy: state.busy });
+    signedIn = false;
+    loginShown = true;
+    $('#navigation').replaceChildren();
+    $('#identity').replaceChildren();
+    $('#account').replaceChildren();
+    if (!signup.units) signup.units = await call('signupUnits');
+    const units = unitTree(signup.units.map(unit => ({ ...unit, active: true })));
+    const unitSelect = '<label>身分別（所屬單位）<select name="unitId" required>' + option('請選擇單位', '', signup.unitId) +
+      units.map(({ unit, depth }) => option('\u3000'.repeat(depth) + unit.name, unit.id, signup.unitId)).join('') +
+      option('＋ 清單中沒有，自行輸入單位名稱…', '__new__', signup.unitId || (signup.unitName ? '__new__' : '')) + '</select></label>';
+    const first = form('signup-form', unitSelect +
+      '<div id="signup-new"' + (signup.unitName ? '' : ' hidden') + '>' + input('unitName', '單位名稱（例如○○分隊）', signup.unitName, 'text', 'maxlength="120"') +
+        help('新單位會加入消防單位清冊，管理員之後可調整隸屬的大隊。') + '</div>' +
+      input('email', '電子信箱', signup.email, 'email', 'required maxlength="254" autocomplete="email" inputmode="email"') +
+      help('系統會寄送 6 位數驗證碼到這個信箱，確認是您本人後建立帳號。自行申請的帳號為單位填報人，可填報需求、回報調查與查看器材現況；其他角色請聯絡管理員。') +
+      '<div class="buttons">' + btn('寄送驗證碼', 'primary') + action('返回登入', 'loginChange', '') + '</div>');
+    const second = form('signup-code', help('驗證碼已寄到 ' + signup.email + '（申請「' + signup.label + '」），10 分鐘內有效。找不到信時請查看垃圾郵件。') +
+      input('code', '6 位數驗證碼', '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') +
+      '<div class="buttons">' + btn('建立帳號並登入', 'primary') + action('修改資料', 'openSignup', '') + '</div>');
+    $('#screen').innerHTML = panel('申請帳號', stack(step === 'code' ? second : first));
+    const select = $('#signup-form [name="unitId"]');
+    select?.addEventListener('change', () => {
+      const custom = select.value === '__new__';
+      $('#signup-new').hidden = !custom;
+      $('#signup-form [name="unitName"]').required = custom;
+      if (custom) $('#signup-form [name="unitName"]').focus();
+    });
+    if (select && signup.unitName) $('#signup-form [name="unitName"]').required = true;
+    bind('signup-form', async f => {
+      const custom = f.get('unitId') === '__new__';
+      signup = { ...signup, email: String(f.get('email')).trim().toLowerCase(), unitId: custom ? '' : String(f.get('unitId')), unitName: custom ? String(f.get('unitName') || '').trim() : '' };
+      if (custom && !signup.unitName) throw new Error('請輸入單位名稱。');
+      const sent = await call('signupSend', { email: signup.email, unitId: signup.unitId, unitName: signup.unitName });
+      signup.label = sent.unitName;
+      await showSignup('code');
+      notify('驗證碼已寄出，請到信箱查看。');
+    });
+    bind('signup-code', async f => {
+      setSession(await call('signupVerify', { email: signup.email, code: String(f.get('code')).trim() }));
+      loginEmail = signup.email;
+      keep('fem-login-email', loginEmail);
+      loginShown = false;
+      signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
+      try { window.history.replaceState(null, '', location.pathname); } catch { /* 網址無法修改時不影響使用。 */ }
+      await load();
+      notify('帳號已建立，歡迎使用。');
+    });
+    $('#screen ' + (step === 'code' ? '[name="code"]' : '[name="unitId"]'))?.focus();
   }
 
   // 與伺服器往返時在畫面頂端顯示進度條，讓使用者知道系統正在處理。
@@ -235,7 +291,9 @@
     if (!response.ok) {
       if (response.login) {
         setSession('');
-        showLogin();
+        // 分隊收到的申請連結（網址含 ?signup）直接開啟申請帳號畫面。
+        if (new URL(location.href).searchParams.has('signup') && !loginShown) showSignup().catch(error => notify(error.message, true));
+        else showLogin();
       }
       throw new Error(response.error);
     }
@@ -2348,7 +2406,7 @@
       '<div class="table-wrap"><table class="survey-table"><thead><tr><th scope="col">器材</th><th scope="col">標準</th><th scope="col">現有數量</th><th scope="col">缺額</th><th scope="col">目前紀錄</th></tr></thead><tbody>' +
       rows + '</tbody></table></div><div class="buttons">' + btn('送出回報', 'primary') + action('取消', 'cancelSurveyAnswer', '') + '</div>') + '</section>';
   }
-  const stockSourceNames = { SURVEY: '調查', DEMAND: '需求填報', ALLOCATION: '配發' };
+  const stockSourceNames = { SURVEY: '調查', DEMAND: '需求填報', ALLOCATION: '配發', ADMIN: '管理員修正' };
   function surveys() {
     const pending = pendingSurveys();
     const list = surveyList();
@@ -2549,13 +2607,17 @@
     return 'NT$ ' + (low === high ? unit(low) : unit(low) + '～' + unit(high)) + suffix;
   };
   const shortOf = entry => entry.standard > 0 ? Math.max(0, entry.standard - (entry.current ?? 0)) : 0;
+  // 備品：最新數量超出標準的部分（例如標準 2、填 3，備品 1），公開給所有人查詢，缺額時可先找有備品的單位調度。
+  const spareOf = entry => entry.current === null || entry.current === undefined ? 0 : Math.max(0, entry.current - entry.standard);
+  const spareText = list => list.map(({ unitId, spare }) => unitName(unitId) + ' ' + amt(spare)).join('、');
   // 缺額排行：同一器材（含每條長度）跨單位加總，依缺額由多到少排序；估算金額以參考單價區間計（長度列以總長度計）。
   function shortageRanking(rows, category = '') {
     const totals = new Map();
     for (const entry of rows) {
       const key = stockKey(entry.groupId, entry.length, entry.size);
-      if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, size: entry.size || '', standard: 0, current: 0, short: 0, shortUnits: 0, unknown: 0 });
+      if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, size: entry.size || '', standard: 0, current: 0, short: 0, shortUnits: 0, unknown: 0, spare: 0, spares: [] });
       const total = totals.get(key);
+      if (spareOf(entry) > 0) { total.spare += spareOf(entry); total.spares.push({ unitId: entry.unitId, spare: spareOf(entry) }); }
       total.standard += entry.standard;
       total.current += entry.current ?? 0;
       total.short += shortOf(entry);
@@ -2579,19 +2641,21 @@
       (withCategory ? select(prefix + 'Category', '種類', [['', '全部種類'], ...Object.entries(categoryNames)], values.category) : '') + '</div>';
   }
   function stock() {
-    const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit };
+    const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
     const rows = stockRows(filters);
-    const ranking = shortageRanking(rows);
+    const ranking = shortageRanking(rows, filters.category);
+    const editing = state.stockEdit && state.data.user.role === 'ADMIN' && state.stockView === 'matrix';
     const units = stockUnits(filters.brigadeId, filters.unitId);
     const reported = units.filter(unit => rows.some(entry => entry.unitId === unit.id && entry.current !== null)).length;
     const low = ranking.reduce((sum, entry) => sum + entry.low, 0), high = ranking.reduce((sum, entry) => sum + entry.high, 0);
-    const metrics = '<div class="metrics">' + [['單位', amt(units.length) + ' 個'], ['已有回報', amt(reported) + ' 個'], ['缺額品項', amt(ranking.filter(entry => entry.short > 0).length) + ' 項'],
+    const metrics = '<div class="metrics">' + [['單位', amt(units.length) + ' 個'], ['已有回報', amt(reported) + ' 個'], ['缺額品項', amt(ranking.filter(entry => entry.short > 0).length) + ' 項'], ['有備品可調度', amt(ranking.filter(entry => entry.spare > 0).length) + ' 項'],
       ['補足估算', high ? wan(low, high) : '—']].map(([name, value]) => '<div class="metric"><span>' + text(name) + '</span><b>' + text(value) + '</b></div>').join('') + '</div>';
     const toggle = '<div class="segmented" role="group" aria-label="檢視方式">' + [['rank', '缺額排行'], ['matrix', '單位明細']].map(([value, name]) =>
       '<button type="button" class="btn small" data-stock-view="' + value + '" aria-pressed="' + (state.stockView === value) + '">' + name + '</button>').join('') + '</div>';
-    const rankTable = table(['器材', '標準合計', '最新數量合計', '缺額', '缺額單位', '未回報', '估算補足金額'], ranking.map(entry => [
+    const rankTable = table(['器材', '標準合計', '最新數量合計', '缺額', '缺額單位', '可調度備品', '未回報', '估算補足金額'], ranking.map(entry => [
       text(itemName(entry.groupId, entry.length, entry.size)), amt(entry.standard) + ' ' + text(itemMeasure(entry.groupId, entry.length)), amt(entry.current),
-      entry.short ? '<b class="short">' + amt(entry.short) + '</b>' : '0', amt(entry.shortUnits), entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—', text(costText(entry))]),
+      entry.short ? '<b class="short">' + amt(entry.short) + '</b>' : '0', amt(entry.shortUnits),
+      entry.spare ? '<b class="spare">' + amt(entry.spare) + '</b><small class="item-spec">' + text(spareText(entry.spares)) + '</small>' : '—', entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—', text(costText(entry))]),
       '目前沒有符合篩選的器材標準或最新數量。');
     // 單位明細：列為單位（依大隊分區），欄為缺額最多的前 30 項器材，格內為「最新／標準」，缺額以紅色標示。
     const columns = ranking.slice(0, 30);
@@ -2601,15 +2665,27 @@
       '<tr class="' + (section.head && !depth ? 'brigade-row' : 'unit-row') + '" style="--brigade:' + section.color + '"><th scope="row"><span class="unit-label" style="padding-left:' + Math.max(0, depth - 1) * .9 + 'rem">' + text(unit.name) + '</span></th>' +
       columns.map(column => {
         const entry = rows.find(item => item.unitId === unit.id && item.groupId === column.groupId && item.length === column.length && (item.size || '') === (column.size || ''));
+        // 系統管理員編輯模式：每格為最新數量輸入欄（各顏色合計），儲存時只送出有改動的格子。
+        if (editing) {
+          const current = entry?.current ?? '';
+          return '<td class="stock-cell" data-state="edit"><input type="number" class="stock-input" min="0" max="100000" step="1" value="' + text(current) + '" data-original="' + text(current) +
+            '" data-unit="' + text(unit.id) + '" data-group="' + text(column.groupId) + '" data-length="' + text(column.length || '') + '" data-size="' + text(column.size || '') +
+            '" aria-label="' + text(unit.name + '－' + itemName(column.groupId, column.length, column.size)) + '最新數量" placeholder="未回報">' + (entry?.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') + '</td>';
+        }
         if (!entry) return '<td class="stock-cell" data-state="none">—</td>';
-        const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : 'ok';
+        const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : spareOf(entry) > 0 ? 'spare' : 'ok';
         return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + itemName(entry.groupId, entry.length, entry.size) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
-          (entry.current === null ? '未回報' : amt(entry.current)) + (entry.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') + '</td>';
+          (entry.current === null ? '未回報' : amt(entry.current)) + (entry.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') +
+          (spareOf(entry) > 0 ? '<small class="spare-note">備品 ' + amt(spareOf(entry)) + '</small>' : '') + '</td>';
       }).join('') + '</tr>').join('')).join('') + '</tbody></table></div>' +
       (ranking.length > 30 ? help('只列缺額最多的前 30 項，請用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
+    const adminTools = state.data.user.role === 'ADMIN' && state.stockView === 'matrix' && columns.length ? '<div class="buttons stock-edit-tools">' + (editing
+      ? '<button type="button" class="btn small primary" data-stock-save>儲存最新數量</button><button type="button" class="btn small" data-stock-edit="off">取消</button>'
+      : '<button type="button" class="btn small" data-stock-edit="on">編輯最新數量</button>') + '</div>' : '';
     return stack('<div class="toolbar">' + tagFilterBar() + '</div>' + '<section class="panel"><div class="panel-head"><h2>器材現況</h2>' + toggle + '</div>' +
-      stockFilters('stock', filters, false) + metrics + (state.stockView === 'matrix' ? matrix : rankTable) +
-      help('最新數量來自調查回報、需求填報的已有或現有數量，以及配發紀錄；標準依建議配發等級×套數、器材建議量與個人裝備每人配發量計算。未回報的單位以 0 計入缺額。') + '</section>');
+      stockFilters('stock', filters, true) + metrics + adminTools + (editing ? help('直接修改各單位目前實際的數量（各顏色合計），按「儲存最新數量」只送出有改動的格子。數量高於標準時，超出部分會列為該單位的備品。') : '') +
+      (state.stockView === 'matrix' ? matrix : rankTable) +
+      help('最新數量來自調查回報、需求填報的已有或現有數量、配發紀錄與管理員修正；標準依建議配發等級×套數、器材建議量與個人裝備每人配發量計算。未回報的單位以 0 計入缺額。最新數量超出標準的部分列為「備品」，所有人都看得到，缺額時可先向有備品的單位調度。') + '</section>');
   }
   function bindStock() {
     // 篩選列與檢視切換每次重畫都是新元素，直接綁在元素上，不會重複累積。
@@ -2625,8 +2701,20 @@
     }
     document.querySelectorAll('[data-stock-view]').forEach(button => button.addEventListener('click', () => {
       state.stockView = button.dataset.stockView;
+      state.stockEdit = false;
       render();
     }));
+    document.querySelectorAll('[data-stock-edit]').forEach(button => button.addEventListener('click', () => {
+      state.stockEdit = button.dataset.stockEdit === 'on';
+      render();
+      document.querySelector('.stock-input')?.focus();
+    }));
+    document.querySelector('[data-stock-save]')?.addEventListener('click', event => run(() => {
+      const entries = [...document.querySelectorAll('.stock-input')].filter(field => field.value !== '' && field.value !== field.dataset.original).map(field => ({
+        unitId: field.dataset.unit, groupId: field.dataset.group, length: field.dataset.length ? Number(field.dataset.length) : '', size: field.dataset.size, quantity: Number(field.value) }));
+      if (!entries.length) { state.stockEdit = false; render(); notify('沒有修改任何數量。'); return; }
+      return save('saveStocks', { entries }, '已更新 ' + entries.length + ' 筆最新數量。', () => { state.stockEdit = false; });
+    }, event.currentTarget));
   }
 
   // 採購：缺額清冊（可依種類篩選）與依單位補足系統。
@@ -2634,7 +2722,10 @@
     const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
     const ranking = shortageRanking(stockRows(filters), filters.category).filter(entry => entry.short > 0);
     const models = groupId => state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId) && (!filters.category || categoryOf(item) === filters.category));
-    const rows = ranking.map(entry => [text(itemName(entry.groupId, entry.length, entry.size)) + '<small class="item-spec">' + text(models(entry.groupId).map(equipmentLabel).join('、') || '尚無型號') + '</small>',
+    // 可調度備品：全部單位中該器材超出標準的數量，採購前可先調度。
+    const spares = new Map(shortageRanking(stockRows({ category: filters.category })).map(entry => [stockKey(entry.groupId, entry.length, entry.size), entry.spares]));
+    const rows = ranking.map(entry => [text(itemName(entry.groupId, entry.length, entry.size)) + '<small class="item-spec">' + text(models(entry.groupId).map(equipmentLabel).join('、') || '尚無型號') + '</small>' +
+      ((spares.get(stockKey(entry.groupId, entry.length, entry.size)) || []).length ? '<small class="item-spec spare-note">可先調度：' + text(spareText(spares.get(stockKey(entry.groupId, entry.length, entry.size)))) + '</small>' : ''),
       amt(entry.short) + ' ' + text(itemMeasure(entry.groupId, entry.length)) + (entry.length ? '<small class="item-spec">＝' + amt(entry.short * entry.length) + ' ' + text(state.data.groups.find(group => group.id === entry.groupId)?.measure || '') + '</small>' : ''),
       amt(entry.shortUnits) + ' 個單位', entry.price ? (entry.price[0] === entry.price[1] ? money(entry.price[0]) : money(entry.price[0]) + '～' + amt(entry.price[1])) : '—', text(costText(entry)),
       ...(editable ? [models(entry.groupId).length ? action('帶入選品', 'fillShortage', stockKey(entry.groupId, entry.length, entry.size)) : ''] : [])]);
@@ -2986,7 +3077,9 @@
           : money(item.unitPrice)),
         money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
         ...(editable ? ['<div class="buttons">' + action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
-      const selector = editable ? panel('選品與數量', form('item-form', group('<label>品項<select name="equipmentId" required>' + itemOptions() + '</select></label>' +
+      const selector = editable ? panel('選品與數量', form('item-form', group('<label>種類（篩選品項）<select name="itemCategory" data-item-category>' + option('全部種類', '', '') +
+        Object.entries(categoryNames).map(([value, name]) => option(name, value, '')).join('') + '</select></label>' +
+        '<label>品項<select name="equipmentId" required>' + itemOptions() + '</select></label>' +
         '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000) +
         whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
         // 採購時即可分配到各單位，確認後配發時自動帶入，仍可再修改。
@@ -3560,8 +3653,10 @@
     }).join('');
   }
 
-  function filterItemOptions(groupId = '', category = '') {
+  function filterItemOptions(groupId = '', category = $('#item-form [name="itemCategory"]')?.value || '') {
     const equipment = $('#item-form [name="equipmentId"]');
+    const picker = $('#item-form [name="itemCategory"]');
+    if (picker && picker.value !== category) picker.value = category;
     equipment.innerHTML = itemOptions(groupId, category);
     $('#clear-item-filter').hidden = !groupId;
     return equipment;
@@ -3911,6 +4006,12 @@
         '採購案已儲存。', entry => { state.planId = entry.id; });
     });
     const equipment = $('#item-form [name="equipmentId"]');
+    // 依種類（財產、物品－消耗品、物品－非消耗品）篩選品項選單。
+    $('#item-form [name="itemCategory"]')?.addEventListener('change', event => {
+      const [groupId] = String(equipment.value).split('|');
+      filterItemOptions($('#clear-item-filter').hidden ? '' : groupId, event.target.value);
+      itemScope('');
+    });
     equipment?.addEventListener('change', () => {
       const box = $('#item-scope');
       const [groupId] = equipment.value.split('|');
@@ -3929,8 +4030,8 @@
       if (total + spare > (Number(formElement.elements.quantity.value) || 0)) formElement.elements.quantity.value = total + spare;
     });
     $('#clear-item-filter button')?.addEventListener('click', () => {
-      filterItemOptions();
       equipment.form.reset();
+      filterItemOptions('', '');
       itemScope('');
       fillItemDistribution();
       equipment.focus();
@@ -4311,6 +4412,7 @@
       notify('若此信箱在名單上，驗證碼已重新寄出。');
     },
     loginChange: () => { showLogin(); },
+    openSignup: () => showSignup(),
     deleteUser: id => {
       if (!confirm('確定刪除帳號 ' + id + '？該帳號將無法登入，既有紀錄保留原帳號名稱。')) return;
       return save('deleteUser', { email: id }, '帳號已刪除。', () => { if (state.user?.email === id) state.user = null; });

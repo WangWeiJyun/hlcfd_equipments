@@ -16,6 +16,9 @@ function api(action, input, sessionToken) {
       const config = config_(true);
       if (action === 'loginSend') return { ok: true, value: mailLoginSend_(config, input) };
       if (action === 'loginVerify') return { ok: true, value: mailLoginVerify_(config, input) };
+      if (action === 'signupUnits') return { ok: true, value: mailSignupUnits_(config) };
+      if (action === 'signupSend') return { ok: true, value: mailSignupSend_(config, input) };
+      if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(config, input) };
       identity = mailSession_(sessionToken);
       if (!identity) return { ok: false, login: true, error: '請以名單上的信箱登入。' };
       if (action === 'logout') {

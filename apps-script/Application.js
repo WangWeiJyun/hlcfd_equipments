@@ -25,6 +25,7 @@ function createFEMApp_() {
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
+    saveStocks: admin,
     deleteUser: admin,
     saveDemand: [...FEM.staff, 'UNIT'],
     savePlan: FEM.staff,
@@ -51,7 +52,7 @@ function createFEMApp_() {
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
-    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits };
+    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks };
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {
@@ -496,5 +497,22 @@ function createFEMApp_() {
     return { id: quote.id };
   }
 
-  return { dispatch };
+  // 自行申請帳號（信箱驗證碼確認後呼叫）：不需登入，只能建立單位填報人帳號；單位名稱不在清冊時新增該單位。
+  function signupUnits(runtime) {
+    const data = runtime.read();
+    return data.Units.filter(unit => unit.active).map(({ id, name, parentId }) => ({ id, name, parentId }));
+  }
+  function signupCheck(runtime, input) {
+    return FEM.signupCheck(runtime.read(), input || {});
+  }
+  function register(runtime, input) {
+    return runtime.lock(() => {
+      const before = runtime.read();
+      const data = structuredCopy(before);
+      const result = FEM.signup(data, { user: { email: FEM.email(input?.email), role: 'SIGNUP' }, now: runtime.now(), id: runtime.id }, input || {});
+      runtime.write(before, data);
+      return result;
+    });
+  }
+  return { dispatch, signupUnits, signupCheck, register };
 }

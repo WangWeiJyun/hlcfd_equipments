@@ -89,6 +89,60 @@ test('網頁允許匿名開啟，名單成員以信箱驗證碼登入，逐次�
   assert.equal(api('dashboard', {}, viewer).login, true);
 });
 
+test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗證碼確認後建立單位填報人帳號並登入', () => {
+  const files = pilotSource();
+  const cache = new Map();
+  const properties = new Map();
+  const mails = [];
+  const data = FEM.empty();
+  FEM.seed(data, new Date().toISOString(), randomUUID);
+  const context = email => ({ user: { email, role: 'SIGNUP' }, now: new Date().toISOString(), id: randomUUID });
+  const api = runInNewContext(files['Session.js'] + files['Code.js'] + `
+    config_ = () => ({ environment: 'DEV' });
+    lock_ = fn => fn();
+    read_ = () => data;
+    runtime_ = config => ({environment: config.environment, read: read_, lock: lock_});
+    api
+  `, { data, FEM, console,
+    CacheService: { getScriptCache: () => ({ put: (k, v) => cache.set(k, v), get: k => cache.get(k) ?? null, remove: k => cache.delete(k) }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperties: () => Object.fromEntries(properties), getProperty: k => properties.get(k) ?? null,
+      setProperty: (k, v) => properties.set(k, v), deleteProperty: k => properties.delete(k) }) },
+    MailApp: { getRemainingDailyQuota: () => 10, sendEmail: message => mails.push(message) },
+    Utilities: { getUuid: randomUUID, DigestAlgorithm: { SHA_256: 'sha256' },
+      computeDigest: (_algorithm, value) => [...createHash('sha256').update(value).digest()].map(byte => byte > 127 ? byte - 256 : byte) },
+    Session: { getActiveUser: () => ({ getEmail: () => '' }) },
+    createFEMApp_: () => ({
+      dispatch: (_rt, identity) => FEM.authorize(data, identity, FEM.roles),
+      signupUnits: () => data.Units.filter(unit => unit.active).map(({ id, name, parentId }) => ({ id, name, parentId })),
+      signupCheck: (_rt, input) => FEM.signupCheck(data, input),
+      register: (_rt, input) => FEM.signup(data, context(input.email), input) }) });
+  const lastCode = () => /(\d{6})$/.exec(mails.at(-1).subject)[1];
+  // 不需登入即可取得單位清單（下拉選單）。
+  assert.equal(api('signupUnits').value.map(unit => unit.id).join(','), 'unit-east,unit-west');
+  assert.match(api('signupSend', { email: 'unit@example.invalid', unitId: 'unit-east' }).error, /已有帳號/);
+  assert.match(api('signupSend', { email: 'new@example.invalid', unitId: 'unit-none' }).error, /單位/);
+  assert.equal(api('signupSend', { email: 'New@example.invalid', unitId: 'unit-west' }).value.unitName, '模擬西區分隊');
+  assert.match(mails.at(-1).body, /模擬西區分隊/);
+  assert.match(api('signupSend', { email: 'new@example.invalid', unitId: 'unit-west' }).error, /稍候/);
+  assert.match(api('signupVerify', { email: 'new@example.invalid', code: '000000' === lastCode() ? '111111' : '000000' }).error, /錯誤/);
+  const token = api('signupVerify', { email: 'new@example.invalid', code: lastCode() }).value;
+  assert.match(token, /^[0-9a-f]{64}$/);
+  const session = api('dashboard', {}, token).value;
+  assert.equal(session.role, 'UNIT');
+  assert.equal(session.unitId, 'unit-west');
+  // 自行輸入清冊沒有的單位名稱時新增該單位；名稱與現有單位相同（忽略空白）時沿用現有單位。
+  api('signupSend', { email: 'brand-new@example.invalid', unitName: '模擬北區分隊' });
+  api('signupVerify', { email: 'brand-new@example.invalid', code: lastCode() });
+  const north = data.Units.find(unit => unit.name === '模擬北區分隊');
+  assert.ok(north?.active);
+  assert.equal(data.Users.find(user => user.email === 'brand-new@example.invalid').unitId, north.id);
+  api('signupSend', { email: 'same@example.invalid', unitName: '模擬 東區 分隊' });
+  api('signupVerify', { email: 'same@example.invalid', code: lastCode() });
+  assert.equal(data.Users.find(user => user.email === 'same@example.invalid').unitId, 'unit-east');
+  assert.equal(data.Units.length, 3);
+});
+
 test('發布固定部署可重跑、保留私人原始碼，並從更新後回應中斷復原', t => {
   const staging = mkdtempSync(join(tmpdir(), 'fem-pilot-test-'));
   t.after(() => rmSync(staging, {recursive:true,force:true}));

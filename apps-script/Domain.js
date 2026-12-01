@@ -61,7 +61,8 @@ const FEM = (() => {
   }
   const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes'];
   // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
-  const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION'];
+  // 最新數量的來源：調查回報、需求填報、配發，以及系統管理員直接修正（ADMIN）。
+  const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION', 'ADMIN'];
   const levels = [1, 2, 3];
   const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
   const staff = ['ADMIN', 'PROCUREMENT'];
@@ -1290,6 +1291,55 @@ const FEM = (() => {
     else data.Stocks.push(entry);
   }
   // 填報的「已有／現有數量」是合計：覆寫同一器材（同長度；未分尺寸時含各尺寸）各顏色的明細，改存一筆合計。
+  // 系統管理員直接修正各單位的最新數量（各顏色合計為一筆）；數量可高於標準，超出部分即為該單位的備品，所有人都看得到以便調度。
+  function saveStocks(data, context, input) {
+    ensure(context.user.role === 'ADMIN', '只有系統管理員可以直接修正最新數量。');
+    ensure(Array.isArray(input.entries) && input.entries.length >= 1 && input.entries.length <= 2000, '請至少修改一項數量。');
+    for (const entry of input.entries) {
+      const unit = row(data.Units, entry?.unitId, '單位');
+      const group = row(data.Groups, entry?.groupId, '器材');
+      const length = entry.length === '' || entry.length === undefined || entry.length === null ? '' : integer(entry.length, '每條長度', 1, 100000);
+      const size = optionalText(entry.size ?? '', '尺寸', 40);
+      setStockTotal(data, context, unit.id, group.id, length, integer(entry.quantity, '「' + unit.name + '－' + group.name + '」最新數量', 0, 100000), 'ADMIN', size);
+    }
+    audit(data, context, 'SAVE_STOCKS', String(input.entries.length));
+    return { count: input.entries.length };
+  }
+
+  // ── 自行申請帳號：選擇身分別（現有單位，或自行輸入新單位名稱），以信箱驗證碼確認後建立分隊填報帳號 ──
+  // 自行申請只能取得「單位填報人」角色；其他角色仍由管理員設定。
+  const unitKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, '');
+  function signupUnit(data, input) {
+    if (input.unitId) {
+      const unit = row(data.Units, input.unitId, '單位');
+      ensure(unit.active, '這個單位已停用，請選擇其他單位。');
+      return { unit, name: unit.name };
+    }
+    const name = label(input.unitName, '單位名稱', 120);
+    const unit = data.Units.find(entry => unitKey(entry.name) === unitKey(name));
+    ensure(!unit || unit.active, '這個單位已停用，請聯絡管理員。');
+    return { unit: unit || null, name: unit ? unit.name : name };
+  }
+  function signupCheck(data, input) {
+    const address = email(input.email);
+    ensure(!data.Users.some(user => user.email === address), '此信箱已有帳號，請直接登入；帳號停用時請聯絡管理員。');
+    return { email: address, unitName: signupUnit(data, input).name };
+  }
+  function signup(data, context, input) {
+    const { email: address } = signupCheck(data, input);
+    let { unit, name } = signupUnit(data, input);
+    const created = !unit;
+    if (!unit) {
+      unit = { id: context.id(), name, active: true, staffQuota: '', staffActual: '', parentId: '', lat: '', lng: '' };
+      data.Units.push(unit);
+      audit(data, context, 'SIGNUP_UNIT', unit.id);
+    }
+    const user = { email: address, role: 'UNIT', unitId: unit.id, active: true };
+    data.Users.push(user);
+    audit(data, context, 'SIGNUP', address);
+    return { email: address, unitId: unit.id, unitName: unit.name, newUnit: created };
+  }
+
   function setStockTotal(data, context, unitId, groupId, length, quantity, source, size = '') {
     data.Stocks = data.Stocks.filter(entry => !(entry.unitId === unitId && entry.groupId === groupId && (entry.length || '') === (length || '') &&
       (size ? (entry.size || '') === size : true) && ((entry.size || '') !== (size || '') || (entry.color || '') !== '')));
@@ -1651,5 +1701,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();
