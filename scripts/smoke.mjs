@@ -662,6 +662,22 @@ try {
   await ropeModel.getByText('靜力繩', { exact: true }).waitFor();
   // 型號標籤與功能群組標籤相同時只顯示一次。
   assert.equal(await ropeModel.locator('.tag', { hasText: '繩索救援' }).count(), 1);
+  // 型號可設自己的尺寸（同群組其他型號可為單一尺寸）；取消勾選即改回單一尺寸。
+  const lightModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材型號', exact: true }) }).getByRole('row').filter({ hasText: 'L-100' });
+  await lightModel.getByRole('button', { name: '編輯' }).click();
+  const lightEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
+  assert.equal(await lightEdit.locator('.size-area').isHidden(), true);
+  await lightEdit.getByLabel('這個型號有分尺寸').check();
+  await lightEdit.getByLabel('尺寸清單（以「、」分隔）').fill('S、M');
+  await lightEdit.getByRole('button', { name: '儲存' }).click();
+  await status('清冊已儲存。');
+  assert.equal(await lightModel.locator('.size-chip').textContent(), '尺寸 S／M');
+  await lightModel.getByRole('button', { name: '編輯' }).click();
+  assert.equal(await lightEdit.getByLabel('尺寸清單（以「、」分隔）').inputValue(), 'S、M');
+  await lightEdit.getByLabel('這個型號有分尺寸').uncheck();
+  await lightEdit.getByRole('button', { name: '儲存' }).click();
+  await status('清冊已儲存。');
+  assert.equal(await lightModel.locator('.size-chip').count(), 0);
   await nav('帳號與備份');
   async function checkSettingsAlignment(view) {
     const edges = await view.locator('.settings-page .settings-actions > button:last-child').evaluateAll(buttons =>

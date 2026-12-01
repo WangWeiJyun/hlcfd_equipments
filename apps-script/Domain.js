@@ -3,7 +3,8 @@ const FEM = (() => {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId', 'lat', 'lng'],
     Users: ['email', 'role', 'unitId', 'active'],
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'],
-    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
+    // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一功能群組的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
+    Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes'],
     Kits: ['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
@@ -26,7 +27,7 @@ const FEM = (() => {
     Audit: ['id', 'action', 'entityId', 'by', 'at']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec'],
+  const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -157,6 +158,13 @@ const FEM = (() => {
     return colors.join('、');
   }
 
+  function sizeValue(input) {
+    const sizes = [...new Set((Array.isArray(input) ? input : tagList(input)).map(item => label(item, '尺寸', 40)))];
+    ensure(sizes.every(item => !item.includes('、')), '尺寸名稱不可包含「、」。');
+    ensure(sizes.length <= 30, '每個型號最多 30 種尺寸。');
+    return sizes.join('、');
+  }
+
   const optionalText = (value, field, max) => value === undefined || value === null || String(value).trim() === '' ? '' : label(String(value), field, max);
   // 器材識別：有品牌與型號時以「品牌＋型號」為準，否則以名稱為準。
   const equipmentKey = item => item.brand && item.model ? 'B:' + item.brand + '\u0000' + item.model : item.name ? 'N:' + item.name : '';
@@ -279,7 +287,7 @@ const FEM = (() => {
     if (table === 'Equipment') {
       Object.assign(entry, { groupId: old ? old.groupId : '', brand: optionalText(input.brand, '品牌', 120), model: optionalText(input.model, '型號', 120),
         spec: optionalText(input.spec ?? old?.spec, '規格', 200), price: integer(input.price, '參考單價', 0, maxAmount),
-        note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? ''),
+        note: noteOf(input, old), tag: tagValue(input.tags ?? input.tag ?? old?.tag ?? ''), colors: colorValue(input.colors ?? old?.colors ?? ''), sizes: sizeValue(input.sizes ?? old?.sizes ?? ''),
         basePrice: optionalPrice(input.basePrice ?? old?.basePrice ?? '', '主件參考單價'), refillPrice: optionalPrice(input.refillPrice ?? old?.refillPrice ?? '', '耗材參考單價') });
       ensure(equipmentKey(entry), '請填寫品牌與型號；副廠或沒有正式品牌型號時，請填寫名稱。');
       const category = input.category ?? old?.category ?? '';
@@ -1097,8 +1105,12 @@ const FEM = (() => {
     const specs = groupSpecs(data, group);
     const size = item.scope ? '' : optionalText(input.size, '尺寸', 40);
     const color = item.scope ? '' : optionalText(input.color, '顏色', 40);
-    ensure(!size || specs.sizes.includes(size), '「' + group.name + '」沒有「' + size + '」這個尺寸。');
-    ensure(!color || specs.colors.includes(color), '「' + group.name + '」沒有「' + color + '」這個顏色。');
+    // 型號有自己的尺寸或顏色清單時，只能選該型號的規格；沒有尺寸清單時只能選系統分級設定的尺寸（單一尺寸的型號不分尺寸）。
+    const model = data.Equipment.find(entry => entry.id === item.equipmentId);
+    const ownSizes = tagList(model?.sizes);
+    const ownColors = tagList(model?.colors);
+    ensure(!size || (ownSizes.length ? ownSizes : specs.partSizes).includes(size), '「' + (model ? equipmentText(model) : group.name) + '」沒有「' + size + '」這個尺寸。');
+    ensure(!color || (ownColors.length && groupVariants(group).includes('COLOR') ? ownColors : specs.colors).includes(color), '「' + group.name + '」沒有「' + color + '」這個顏色。');
     const previous = data.Allocations.find(entry => entry.id === id);
     if (previous) {
       ensure(previous.planItemId === item.id && previous.unitId === (unit ? unit.id : '') && previous.quantity === quantity && previous.date === issueDate &&
@@ -1156,10 +1168,15 @@ const FEM = (() => {
     const variants = groupVariants(group);
     const parts = data.KitParts.filter(part => part.groupId === group.id && !part.scope);
     const lengths = variants.includes('LENGTH') ? [...new Set(parts.map(part => part.length).filter(Boolean))].sort((a, b) => a - b) : [];
-    const sizes = variants.includes('SIZE') ? [...new Set(parts.map(part => part.size).filter(Boolean))] : [];
-    const colors = variants.includes('COLOR') ? [...new Set(data.Equipment.filter(item => item.active && groupsOf(item).includes(group.id))
-      .flatMap(item => String(item.colors || '').split('、').filter(Boolean)))] : [];
-    return { lengths: lengths.length ? lengths : [''], sizes: sizes.length ? sizes : [''], colors: colors.length ? colors : [''] };
+    // 尺寸：系統分級中該群組各列的尺寸（啟用尺寸分類時），加上各啟用型號自己的尺寸清單；
+    // 有型號分尺寸、也有型號單一尺寸時，另列「不分尺寸」。
+    const models = data.Equipment.filter(item => item.active && groupsOf(item).includes(group.id));
+    const modelSizes = models.flatMap(item => tagList(item.sizes));
+    const partSizes = [...new Set(variants.includes('SIZE') ? parts.map(part => part.size).filter(Boolean) : [])];
+    const sizes = [...new Set([...partSizes, ...modelSizes])];
+    if (modelSizes.length && models.some(item => !tagList(item.sizes).length) && !sizes.includes('')) sizes.push('');
+    const colors = variants.includes('COLOR') ? [...new Set(models.flatMap(item => String(item.colors || '').split('、').filter(Boolean)))] : [];
+    return { lengths: lengths.length ? lengths : [''], sizes: sizes.length ? sizes : [''], colors: colors.length ? colors : [''], partSizes };
   }
   // 系統「已有」換算為各功能群組的數量：功能群組列為條數或個數，組合列依所選選項換算（組數×每組數量）。
   function kitStock(data, kitId, level, choices, owned, unit, addons = {}) {

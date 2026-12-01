@@ -1318,6 +1318,38 @@ test('調查依功能群組的分類分規格回報，規格只限教官團開�
   assert.equal(target.act('dashboard').stocks.filter(entry => entry.groupId === vest.id && entry.color === '橘').length, 2);
 });
 
+test('型號可設自己的尺寸：同一功能群組 A 廠牌分尺寸、B 廠牌單一尺寸，調查與配發依型號規格', () => {
+  const { act } = fresh();
+  const film = act('saveCatalog', { table: 'Groups', name: '模擬銳角保護貼膜', measure: '捲', active: true }, role.INSTRUCTOR);
+  const sized = act('saveCatalog', { table: 'Equipment', groupIds: [film.id], brand: '模擬甲牌', model: 'F-1', price: 500, category: 'CONSUMABLE', active: true, sizes: ['S', 'M', 'L'] }, role.INSTRUCTOR);
+  const single = act('saveCatalog', { table: 'Equipment', groupIds: [film.id], brand: '模擬乙牌', model: 'F-2', price: 450, category: 'CONSUMABLE', active: true }, role.INSTRUCTOR);
+  assert.equal(sized.sizes, 'S、M、L');
+  assert.equal(single.sizes, '');
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', id: single.id, groupIds: [film.id], brand: '模擬乙牌', model: 'F-2', price: 450, category: 'CONSUMABLE', active: true, sizes: ['甲、乙'] }, role.INSTRUCTOR), /尺寸名稱/);
+  // 修改其他欄位未送尺寸時保留原尺寸。
+  assert.equal(act('saveCatalog', { table: 'Equipment', id: sized.id, groupIds: [film.id], brand: '模擬甲牌', model: 'F-1', price: 520, category: 'CONSUMABLE', active: true }, role.INSTRUCTOR).sizes, 'S、M、L');
+  // 調查依各型號的尺寸分列，另有單一尺寸型號時列「不分尺寸」。
+  const survey = act('saveSurvey', { title: '模擬貼膜盤點', groupIds: [film.id], unitIds: ['unit-east'] }, role.INSTRUCTOR);
+  same(act('dashboard').surveyItems[survey.id].map(item => item.size), ['S', 'M', 'L', '']);
+  // 配發依型號的尺寸：分尺寸的型號只能選自己的尺寸，單一尺寸的型號不可選尺寸。
+  let plan = act('savePlan', { year, name: '模擬貼膜採購', budget: 100000 }, role.PROCUREMENT);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: sized.id, quantity: 10, unitPrice: 520 });
+  plan = act('confirmPlan', { planId: plan.id, version: plan.version });
+  const item = act('dashboard').items.find(entry => entry.planId === plan.id);
+  assert.throws(() => act('allocate', { operationId: 'film-alloc-0001', planItemId: item.id, unitId, quantity: 1, date: '2026-12-01', size: 'XL' }), /F-1.*沒有「XL」/);
+  act('allocate', { operationId: 'film-alloc-0002', planItemId: item.id, unitId, quantity: 2, date: '2026-12-01', size: 'M' });
+  assert.ok(act('dashboard').stocks.some(entry => entry.unitId === unitId && entry.groupId === film.id && entry.size === 'M' && entry.quantity === 2));
+  let other = act('savePlan', { year, name: '模擬貼膜採購二', budget: 100000 });
+  other = act('selectItem', { planId: other.id, version: other.version, equipmentId: single.id, quantity: 5, unitPrice: 450 });
+  other = act('confirmPlan', { planId: other.id, version: other.version });
+  const plain = act('dashboard').items.find(entry => entry.planId === other.id);
+  assert.throws(() => act('allocate', { operationId: 'film-alloc-0003', planItemId: plain.id, unitId, quantity: 1, date: '2026-12-01', size: 'M' }), /沒有「M」/);
+  // 備份保留型號尺寸。
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').equipment.find(entry => entry.id === sized.id).sizes, 'S、M、L');
+});
+
 test('配發可依尺寸與顏色記錄，規格只限教官團開出的規格，並同步該規格的最新數量', () => {
   const { act } = fresh();
   const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
