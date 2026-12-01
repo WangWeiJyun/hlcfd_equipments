@@ -582,10 +582,16 @@ b.short { color: var(--danger); }
 .procurement-matrix small { display: block; color: var(--muted); }
 .procurement-matrix td { white-space: normal; }
 .procurement-matrix .matrix-set + .matrix-set { border-top: 1px solid var(--line); margin-top: .3rem; padding-top: .3rem; }
+.procurement-matrix .matrix-set summary { cursor: pointer; text-align: left; }
+.procurement-matrix .matrix-set ul { display: grid; gap: .5rem; list-style: none; margin: .4rem 0 0; padding: 0; text-align: left; }
+.procurement-matrix .matrix-set li { overflow-wrap: anywhere; }
+.table-wrap.table-scroll { max-height: 60vh; overflow: auto; }
+.purchase-detail { min-width: 41rem; border-collapse: separate; border-spacing: 0; }
+.purchase-detail thead th { position: sticky; top: 0; z-index: 2; }
 .purchase-detail .purchase-handle { touch-action: none; cursor: grab; }
 .purchase-detail .row-dragging td { background: var(--accent-soft); }
 @media (pointer: coarse) {
-  .purchase-detail .purchase-handle, .purchase-detail [data-purchase-move] { min-width: 44px; min-height: 44px; }
+  .purchase-detail .purchase-handle { min-width: 44px; min-height: 44px; }
 }
 .stock-board { --kit-column-width: 7.5rem; }
 .stock-board thead th { vertical-align: middle; }
@@ -694,23 +700,23 @@ b.spare { color: var(--label); }
   .metric { padding: .6rem .7rem; }
   .metric b { font-size: 1.15rem; }
   /* 表格改卡片：名稱為標題，其餘欄位以「小字欄名＋值」並排，操作按鈕靠右，卡片高度約為原本一半。 */
-  .data-table, .data-table tbody { display: block; width: 100%; }
-  .data-table thead { display: none; }
-  .data-table tbody tr:not(.section-row):not(.edit-row) { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .9rem; border: 1px solid var(--border); border-radius: 12px;
+  .data-table:not(:where(.purchase-detail)), .data-table:not(:where(.purchase-detail)) tbody { display: block; width: 100%; }
+  .data-table:not(:where(.purchase-detail)) thead { display: none; }
+  .data-table:not(:where(.purchase-detail)) tbody tr:not(.section-row):not(.edit-row) { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .9rem; border: 1px solid var(--border); border-radius: 12px;
     padding: .55rem .75rem; margin-bottom: .5rem; background: #fff; box-shadow: var(--shadow); }
-  .data-table tbody tr:hover td { background: transparent; }
-  .data-table td { display: inline-flex; align-items: baseline; gap: .35rem; padding: .1rem 0; border: 0; white-space: normal; min-width: 0; max-width: 100%; }
-  .data-table td > .cell-label { display: inline; color: var(--muted); font-size: .72rem; font-weight: 600; white-space: nowrap; }
-  .data-table td:first-child { flex: 1 1 100%; display: block; font-size: .98rem; font-weight: 650; padding-bottom: .15rem; }
-  .data-table td:first-child > .cell-label, .data-table td.actions > .cell-label { display: none; }
-  .data-table td.blank { display: none; }
-  .data-table td.actions { flex: 1 1 auto; justify-content: flex-end; width: auto; margin-left: auto; }
-  .data-table td.actions .buttons { flex-wrap: wrap; justify-content: flex-end; }
-  .data-table td:has(.inline-edit) { flex-wrap: wrap; align-items: center; }
+  .data-table:not(:where(.purchase-detail)) tbody tr:hover td { background: transparent; }
+  .data-table:not(:where(.purchase-detail)) td { display: inline-flex; align-items: baseline; gap: .35rem; padding: .1rem 0; border: 0; white-space: normal; min-width: 0; max-width: 100%; }
+  .data-table:not(:where(.purchase-detail)) td > .cell-label { display: inline; color: var(--muted); font-size: .72rem; font-weight: 600; white-space: nowrap; }
+  .data-table:not(:where(.purchase-detail)) td:first-child { flex: 1 1 100%; display: block; font-size: .98rem; font-weight: 650; padding-bottom: .15rem; }
+  .data-table:not(:where(.purchase-detail)) td:first-child > .cell-label, .data-table:not(:where(.purchase-detail)) td.actions > .cell-label { display: none; }
+  .data-table:not(:where(.purchase-detail)) td.blank { display: none; }
+  .data-table:not(:where(.purchase-detail)) td.actions { flex: 1 1 auto; justify-content: flex-end; width: auto; margin-left: auto; }
+  .data-table:not(:where(.purchase-detail)) td.actions .buttons { flex-wrap: wrap; justify-content: flex-end; }
+  .data-table:not(:where(.purchase-detail)) td:has(.inline-edit) { flex-wrap: wrap; align-items: center; }
   .inline-num.price { width: 6.5rem; }
-  .data-table tr.section-row, .data-table tr.edit-row, .data-table tr.edit-row > td { display: block; width: 100%; }
-  .data-table tr.section-row th { display: block; border-radius: 8px; margin: .6rem 0 .4rem; }
-  .data-table tr.edit-row > td { padding: 0 0 .55rem; border: 0; }
+  .data-table:not(:where(.purchase-detail)) tr.section-row, .data-table:not(:where(.purchase-detail)) tr.edit-row, .data-table:not(:where(.purchase-detail)) tr.edit-row > td { display: block; width: 100%; }
+  .data-table:not(:where(.purchase-detail)) tr.section-row th { display: block; border-radius: 8px; margin: .6rem 0 .4rem; }
+  .data-table:not(:where(.purchase-detail)) tr.edit-row > td { padding: 0 0 .55rem; border: 0; }
   .item-cell { min-width: 0; max-width: none; }
   .note-line { max-width: 100%; }
   .unit-table tr[data-depth="1"] { margin-left: 1.1rem; width: calc(100% - 1.1rem); }

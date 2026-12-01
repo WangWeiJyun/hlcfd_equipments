@@ -60,7 +60,9 @@
   const cellHtml = (header, content) => '<td' + (header === '操作' ? ' class="actions"' : content === '—' || content === '' ? ' class="blank"' : '') + '>' + (header ? '<span class="cell-label" aria-hidden="true">' + text(header) + '</span>' : '') + content + '</td>';
   const rowHtml = (headers, row, extra = '') => row.full !== undefined ? '<tr class="edit-row"><td colspan="' + headers.length + '">' + row.full + '</td></tr>' :
     '<tr' + extra + '>' + row.map((cell, index) => cellHtml(headers[index], cell)).join('') + '</tr>';
-  const table = (headers, rows, empty = '目前沒有資料。', className = '') => rows.length ? '<div class="table-wrap"><table class="data-table' + (className ? ' ' + className : '') + '"><thead><tr>' +
+  const table = (headers, rows, empty = '目前沒有資料。', className = '', scrollLabel = '') => rows.length ?
+    '<div class="table-wrap' + (scrollLabel ? ' table-scroll" role="region" tabindex="0" aria-label="' + text(scrollLabel) : '') +
+    '"><table class="data-table' + (className ? ' ' + className : '') + '"><thead><tr>' +
     headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') + '</tr></thead><tbody>' +
     rows.map(row => rowHtml(headers, row)).join('') + '</tbody></table></div>' :
     '<p class="empty">' + text(empty) + '</p>';
@@ -3019,7 +3021,7 @@
           ...(!scope && sizes[groupId] ? ['尺寸 ' + Object.entries(sizes[groupId]).map(([size, count]) => size + ' ' + amt(count)).join('、')] : [])].join('；');
         const given = unitIssued.filter(entry => entry.planItemId === item?.id);
         const issuedSpec = given.filter(specText).map(entry => specText(entry) + ' ' + amt(entry.quantity)).join('、');
-        rows.push({ name: item ? item.itemLabel : purchaseName(groupId, scope), need: needs[key] || 0, measure, spec,
+        rows.push({ key, name: item ? item.itemLabel : purchaseName(groupId, scope), need: needs[key] || 0, measure, spec,
           issued: given.reduce((sum, entry) => sum + entry.quantity, 0), issuedSpec });
       }
       return { unitId, rows };
@@ -3046,31 +3048,165 @@
       '</tbody></table><p class="meta">簽收請於「' + text(plan.name) + '」器材簽收總表簽章。</p></section>').join('');
     return printShell(plan.name + (unitId ? '－' + unitName(unitId) : '') + ' 領取明細', false, body || '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
   }
-  // 簽收總表（核銷用）：所有單位在同一張表，列為單位、欄為器材，每列一個簽收欄，核銷只需附這一張。
+  function signoffData(plan) {
+    const units = receiptUnits(plan).map(unit => ({ unitId: unit.unitId, items: new Map(unit.rows.map(row => [row.key, row])) }));
+    const columns = new Map(units.flatMap(unit => [...unit.items.values()].map(({ key, name, measure }) => [key, { name, measure }])));
+    const keys = [...columns.keys()];
+    const quantity = (unit, key) => {
+      const row = unit.items.get(key);
+      return row ? row.need || row.issued : '';
+    };
+    const totals = new Map(keys.map(key => [key, units.reduce((sum, unit) => sum + (quantity(unit, key) || 0), 0)]));
+    return { units, keys, columns, quantity, totals };
+  }
+
+  // 簽收總表（核銷用）：列為單位、欄為器材，每列一個簽收欄。
   function signoffDocument(plan) {
-    const units = receiptUnits(plan);
-    const names = [...new Set(units.flatMap(entry => entry.rows.map(row => row.name)))];
-    const measureOf = name => units.flatMap(entry => entry.rows).find(row => row.name === name)?.measure || '';
+    const { units, keys, columns, quantity, totals } = signoffData(plan);
     const printed = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
-    const cell = (entry, name) => {
-      const row = entry.rows.find(item => item.name === name);
+    const cell = (entry, key) => {
+      const row = entry.items.get(key);
       if (!row) return '<td class="c">—</td>';
-      const quantity = row.need || row.issued;
-      return '<td class="c">' + amt(quantity) + (row.spec ? '<small>' + text(row.spec) + '</small>' : row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') +
+      return '<td class="c">' + amt(quantity(entry, key)) + (row.spec ? '<small>' + text(row.spec) + '</small>' : row.issuedSpec ? '<small>' + text(row.issuedSpec) + '</small>' : '') +
         (row.need && row.issued && row.issued !== row.need ? '<small>已配發 ' + amt(row.issued) + '</small>' : '') + '</td>';
     };
-    const totals = names.map(name => units.reduce((sum, entry) => { const row = entry.rows.find(item => item.name === name); return sum + (row ? row.need || row.issued : 0); }, 0));
     const body = '<section class="sheet"><h1>' + text(plan.year + ' 年度「' + plan.name + '」器材簽收總表') + '</h1>' +
       '<p class="meta"><span>單位數：' + amt(units.length) + '</span><span>列印日期：' + text(printed) + '</span><span>採購案狀態：' + (plan.status === 'CONFIRMED' ? '已確認' : '草稿') + '</span></p>' +
       // 單位多時（例如全局 30 個分隊）縮小行距與字級，盡量容納在同一張紙。
-      '<table' + (units.length > 14 ? ' class="dense"' : '') + '><thead><tr><th>項次</th><th>領取單位</th>' + names.map(name => '<th>' + text(name) + '<small>（' + text(measureOf(name)) + '）</small></th>').join('') +
+      '<table' + (units.length > 14 ? ' class="dense"' : '') + '><thead><tr><th>項次</th><th>領取單位</th>' + keys.map(key => '<th>' + text(columns.get(key).name) + '<small>（' + text(columns.get(key).measure) + '）</small></th>').join('') +
       '<th>領取人簽章</th><th>日期</th></tr></thead><tbody>' +
-      units.map((entry, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(unitName(entry.unitId)) + '</td>' + names.map(name => cell(entry, name)).join('') +
+      units.map((entry, index) => '<tr><td class="c">' + (index + 1) + '</td><td>' + text(unitName(entry.unitId)) + '</td>' + keys.map(key => cell(entry, key)).join('') +
         '<td class="signature"></td><td></td></tr>').join('') +
-      '</tbody><tfoot><tr><td></td><td>合計</td>' + totals.map(total => '<td class="c">' + amt(total) + '</td>').join('') + '<td></td><td></td></tr></tfoot></table>' +
+      '</tbody><tfoot><tr><td></td><td>合計</td>' + keys.map(key => '<td class="c">' + amt(totals.get(key)) + '</td>').join('') + '<td></td><td></td></tr></tfoot></table>' +
       '<div class="sign"><span>發放人（簽章）：</span><span>承辦人（簽章）：</span><span>單位主管（簽章）：</span><span>發放日期：　　年　　月　　日</span></div></section>';
     return printShell(plan.name + ' 簽收總表', true, units.length ? body : '<p>這個採購案目前沒有指定單位的需要量或配發紀錄。</p>');
   }
+  function signoffWorkbook(plan) {
+    const { units, keys, columns, quantity, totals } = signoffData(plan);
+    const title = plan.year + ' 年度「' + plan.name + '」器材簽收總表';
+    const date = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+    const meta = [plan.status === 'CONFIRMED' ? '已確認' : '草稿', '製表日期：' + date];
+    const sheets = [];
+    // XLS 每張工作表最多 256 欄，保留項次、單位及兩個簽收欄。
+    for (let start = 0; start < Math.max(keys.length, 1); start += 252) {
+      const pageKeys = keys.slice(start, start + 252);
+      const rows = [[title], meta, ['項次', '領取單位', ...pageKeys.map(key => columns.get(key).name + '（' + columns.get(key).measure + '）'), '領取人簽章', '日期'],
+        ...units.map((unit, index) => [index + 1, unitName(unit.unitId), ...pageKeys.map(key => quantity(unit, key)), '', '']),
+        ['', '合計', ...pageKeys.map(key => totals.get(key)), '', ''],
+        ['發放人（簽章）：', '承辦人（簽章）：', '單位主管（簽章）：', '發放日期：']];
+      sheets.push({ name: '簽收總表' + (start ? ' ' + (sheets.length + 1) : ''), rows,
+        widths: [8, 24, ...pageKeys.map(() => 32), 18, 14] });
+    }
+    const specs = units.flatMap(unit => [...unit.items.values()].filter(row => row.spec || row.issuedSpec || row.issued).map(row =>
+      [unitName(unit.unitId), row.name, row.spec || row.issuedSpec || '', row.need, row.issued, row.measure]));
+    if (specs.length) sheets.push({ name: '規格及配發明細', rows: [['領取單位', '器材', '規格', '應領', '已配發', '計量單位'], ...specs], widths: [24, 34, 48, 10, 10, 12] });
+    return legacyXls(sheets);
+  }
+
+  // Excel 97–2003 使用 BIFF8 工作簿及 OLE 容器。文字以 UTF-16 儲存，數量用數值儲存。
+  function legacyXls(sheets) {
+    const join = chunks => {
+      const buffer = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
+      let offset = 0;
+      for (const chunk of chunks) { buffer.set(chunk, offset); offset += chunk.length; }
+      return buffer;
+    };
+    const bytes = (length, write) => {
+      const buffer = new Uint8Array(length);
+      if (write) write(new DataView(buffer.buffer), buffer);
+      return buffer;
+    };
+    const u16 = (view, offset, value) => view.setUint16(offset, value, true);
+    const u32 = (view, offset, value) => view.setUint32(offset, value, true);
+    const unicode = value => bytes(value.length * 2, view => {
+      for (let i = 0; i < value.length; i++) u16(view, i * 2, value.charCodeAt(i));
+    });
+    const record = (type, body = new Uint8Array()) => join([bytes(4, view => {
+      u16(view, 0, type); u16(view, 2, body.length);
+    }), body]);
+    const bof = type => record(0x0809, bytes(16, view => {
+      u16(view, 0, 0x0600); u16(view, 2, type); u16(view, 4, 0x0DBB); u16(view, 6, 0x07CC);
+      u32(view, 8, 0x41); u32(view, 12, 0x06);
+    }));
+    const eof = record(0x000A);
+    const sheetBytes = ({ rows, widths = [] }) => {
+      const columns = rows.reduce((count, row) => Math.max(count, row.length), 1);
+      if (rows.length > 65536 || columns > 256) throw new Error('簽收總表超出 XLS 工作表容量。');
+      const dimensions = record(0x0200, bytes(14, view => {
+        u32(view, 4, rows.length); u16(view, 10, columns);
+      }));
+      const columnWidths = widths.map((width, col) => record(0x007D, bytes(12, view => {
+        u16(view, 0, col); u16(view, 2, col); u16(view, 4, width * 256);
+      })));
+      const cells = [];
+      for (const [row, values] of rows.entries()) for (const [col, value] of values.entries()) {
+        if (value === '') continue;
+        const coords = (view) => { u16(view, 0, row); u16(view, 2, col); };
+        if (typeof value === 'number') {
+          cells.push(record(0x0203, bytes(14, view => { coords(view); view.setFloat64(6, value, true); })));
+        } else {
+          const label = String(value);
+          if (label.length > 4000) throw new Error('簽收總表有過長的規格文字，無法輸出 XLS。');
+          cells.push(record(0x0204, join([bytes(9, (view, raw) => {
+            coords(view); u16(view, 6, label.length); raw[8] = 1;
+          }), unicode(label)])));
+        }
+      }
+      const window = record(0x023E, bytes(18, view => u16(view, 0, 0x06B6)));
+      return join([bof(0x0010), dimensions, ...columnWidths, ...cells, window, eof]);
+    };
+    const bound = (name, offset) => record(0x0085, join([bytes(8, (view, raw) => {
+      u32(view, 0, offset); raw[6] = name.length; raw[7] = 1;
+    }), unicode(name)]));
+    const content = sheets.map(sheetBytes);
+    const globals = [bof(0x0005), record(0x0042, bytes(2, view => u16(view, 0, 1200))),
+      record(0x003D, bytes(18, view => { u16(view, 8, 0x0038); u16(view, 14, 1); u16(view, 16, 600); })),
+      record(0x0031, join([bytes(16, (view, raw) => {
+        u16(view, 0, 220); u16(view, 4, 0x7FFF); u16(view, 6, 400); raw[14] = 5; raw[15] = 1;
+      }), unicode('Arial')])), record(0x00E0, bytes(20))];
+    let offset = globals.reduce((sum, record) => sum + record.length, eof.length) +
+      sheets.reduce((sum, sheet) => sum + bound(sheet.name, 0).length, 0);
+    const index = sheets.map((sheet, i) => {
+      const entry = bound(sheet.name, offset);
+      offset += content[i].length;
+      return entry;
+    });
+    const workbook = join([...globals, ...index, eof, ...content]);
+
+    // 低於 4096 位元組時補到一般磁區的門檻，讓所有工作簿以同一種磁區鏈儲存。
+    const sectorSize = 512;
+    const streamSize = Math.max(workbook.length, 4096);
+    const streamSectors = Math.ceil(streamSize / sectorSize);
+    const firstFat = streamSectors + 1;
+    const fatCount = Math.ceil(firstFat / 127);
+    if (fatCount > 109) throw new Error('簽收總表太大，超出單一 XLS 檔案容量。');
+    const FREE = 0xFFFFFFFF, END = 0xFFFFFFFE, FAT = 0xFFFFFFFD;
+    return bytes((1 + firstFat + fatCount) * sectorSize, (view, raw) => {
+      raw.set([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+      u16(view, 24, 0x003E); u16(view, 26, 3); u16(view, 28, 0xFFFE);
+      u16(view, 30, 9); u16(view, 32, 6);
+      u32(view, 44, fatCount); u32(view, 48, streamSectors); u32(view, 56, 4096);
+      u32(view, 60, END); u32(view, 68, END);
+      for (let i = 0; i < 109; i++) u32(view, 76 + 4 * i, i < fatCount ? firstFat + i : FREE);
+      raw.set(workbook, sectorSize);
+      const directory = (streamSectors + 1) * sectorSize;
+      const entry = (start, name, type, child, firstSector, size) => {
+        raw.set(unicode(name + '\0'), start);
+        u16(view, start + 64, (name.length + 1) * 2);
+        raw[start + 66] = type; raw[start + 67] = 1;
+        u32(view, start + 68, FREE); u32(view, start + 72, FREE); u32(view, start + 76, child);
+        u32(view, start + 116, firstSector); u32(view, start + 120, size);
+      };
+      entry(directory, 'Root Entry', 5, 1, END, 0);
+      entry(directory + 128, 'Workbook', 2, FREE, 0, streamSize);
+      const fatOffset = (firstFat + 1) * sectorSize;
+      for (let i = 0; i < fatCount * 128; i++) {
+        const next = i < streamSectors - 1 ? i + 1 : i <= streamSectors ? END : i < firstFat + fatCount ? FAT : FREE;
+        u32(view, fatOffset + i * 4, next);
+      }
+    });
+  }
+
   // 應領項數只算有應領數量的器材；已發為已配發達應領數量的項數，例如「應領 7 項・已發 0／7」。
   const receiptCount = rows => {
     const needed = rows.filter(row => row.need);
@@ -3090,9 +3226,10 @@
     download(name, html, 'text/html;charset=utf-8');
     notify('已下載「' + name + '」，開啟後可列印或另存為 PDF。');
   }
-  function printDocument(html, name) {
+  function printDocument(html, name = '') {
     const view = window.open('', '_blank');
     if (!view) {
+      if (!name) { notify('請允許彈出視窗後，再匯出簽收總表 PDF。', true); return; }
       download(name, html, 'text/html;charset=utf-8');
       notify('瀏覽器擋下列印視窗，已改為下載，開啟後即可列印或另存為 PDF。');
       return;
@@ -3147,6 +3284,7 @@
     const rowHtml = (name, contents, total = '') => '<tr><th scope="row"><span class="kit-head">' + text(name) +
       '</span>' + (total ? '<small>' + text(total) + '</small>' : '') + '</th>' +
       contents.map(content => '<td>' + content + '</td>').join('') + '</tr>';
+    const openSets = openFolds();
     const systemRows = systemIds.map(id => rowHtml(kitOf(id)?.name || '系統', units.map(unit => {
       const entries = unit.entries.filter(line => line.kitId === id);
       return entries.map(line => {
@@ -3154,13 +3292,24 @@
         const addons = choiceMap(line.addons);
         const required = partsOf(id).filter(part => partTotal(part, line.level, unit.id, line.quantity, addons) > 0);
         const partial = scope.length && required.some(part => !scope.includes(part.id));
-        const complete = Object.keys(planLineNeeds(line)).every(key => unit.coveredBatteryKeys?.has(key) ||
+        const needed = planLineNeeds(line);
+        const complete = Object.keys(needed).every(key => unit.coveredBatteryKeys?.has(key) ||
           (!poolKeys.has(key) && scopeQuantity(unit, key) >= (unit.needs[key] || 0)));
         const sets = amt(line.quantity) + ' 套';
         const quantity = partial ? '部分品項' : [sets, addonLabel(addons)].filter(Boolean).join(' ');
         const hasOwned = Object.values(choiceMap(line.owned)).some(count => Number(count) > 0);
         const label = partial ? '目標 ' + sets : !complete ? '選品待補齊' : hasOwned ? '採購後成套' : '成套採購';
-        return '<div class="matrix-set">' + text(quantity) + '<small>' + text(levelNames[line.level] + ' · ' + label) + '</small></div>';
+        const summary = text(quantity) + '<small>' + text(levelNames[line.level] + ' · ' + label) + '</small>';
+        const standard = kitNeeds(id, line.level, line.choices, unit.id, {}, line.quantity, scope, addons);
+        const details = Object.entries(standard).map(([key, count]) => {
+          const [groupId, purchaseScope = ''] = key.split('|');
+          const open = needed[key] || 0;
+          return '<li><b>' + text(kitPartName(groupId, purchaseScope)) + '</b><small>' +
+            text('標準 ' + amt(count) + ' ' + purchaseMeasure(groupId, purchaseScope) + '・已有 ' + amt(count - open) + '・需補 ' + amt(open)) + '</small></li>';
+        }).join('');
+        const foldId = 'procurement-set-' + line.id;
+        return details ? '<details class="matrix-set" data-fold="' + text(foldId) + '"' + (openSets[foldId] ? ' open' : '') +
+          '><summary>' + summary + '</summary><ul>' + details + '</ul></details>' : '<div class="matrix-set">' + summary + '</div>';
       }).join('') || '—';
     })));
     const itemRows = items.map(item => {
@@ -3225,8 +3374,8 @@
         const spare = item.spare || 0;
         return { regular: item.quantity - spare - totals.regular, spare: spare - totals.spare, store: totals.store - totals.transfer };
       };
-      const rows = items.map((item, index) => [
-        ...(editable ? ['<button type="button" class="handle purchase-handle" data-purchase-drag="' + text(item.id) + '" aria-label="拖曳排序 ' + text(item.itemLabel) + '">⠿</button>'] : []),text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice) +
+      const rows = items.map(item => [
+        ...(editable ? ['<button type="button" class="handle purchase-handle" data-purchase-drag="' + text(item.id) + '" aria-label="調整排序 ' + text(item.itemLabel) + '" title="拖曳排序，或點選指定位置">⠿</button>'] : []), text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice) +
         (Object.keys(distributionOf(item)).length ? '<small class="item-spec">已自訂分配 ' + amt(Object.keys(distributionOf(item)).length) + ' 個單位</small>' : ''),
         (editable ? '<span class="inline-edit"><input type="number" class="inline-num" min="0" max="100000" step="1" value="' + item.quantity + '" data-item-qty="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '數量">' + text(item.measure) + '</span>'
           : amt(item.quantity) + ' ' + text(item.measure)) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''),
@@ -3234,8 +3383,6 @@
           : money(item.unitPrice)),
         money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
         ...(editable ? ['<div class="buttons">' +
-          '<button type="button" class="btn small" data-purchase-move="-1" data-purchase-id="' + text(item.id) + '" aria-label="上移 ' + text(item.itemLabel) + '"' + (index ? '' : ' disabled') + '>↑</button>' +
-          '<button type="button" class="btn small" data-purchase-move="1" data-purchase-id="' + text(item.id) + '" aria-label="下移 ' + text(item.itemLabel) + '"' + (index === items.length - 1 ? ' disabled' : '') + '>↓</button>' +
           action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
       const selector = editable ? panel('選品與數量', form('item-form', group(
         '<label>系統（篩選品項）<select name="itemKit">' + option('全部系統', '', state.itemKit) +
@@ -3338,15 +3485,15 @@
         return [text(item.itemLabel), amt(item.spare) + ' ' + text(item.measure), spread ? text(spread) : '—', amt(totals.store - totals.transfer), amt(item.spare - totals.spare)];
       });
       const sparePanel = spareRows.length ? panel('備品去向', table(['品項', '備品數', '已發分隊', '局倉庫現存', '尚未分配'], spareRows)) : '';
-      detail = metrics + procurementMatrix(plan, items, lines) + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
+      detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
         (editable && stale.length ? action('全部帶入最新價格（' + stale.length + '）', 'refreshPrices', plan.id) : '') + action('匯出 CSV', 'exportPlan', plan.id) + (items.length ? action('匯出 PDF', 'exportPlanPdf', plan.id) : '') + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
-        table([...(editable ? ['排序'] : []), '品項／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。', 'purchase-detail') +
-        (editable && items.length ? help('可拖曳或用上下移動按鈕排序。直接修改數量與單價，離開欄位即儲存；也可從 Excel 貼上數量與單價。數量改為 0 即移除。PDF 請在列印視窗選「另存為 PDF」。') : '') +
-        '</section>' + setPanel + refillPanel + selector + distributionPanel(plan, items) + allocation + sparePanel +
+        table([...(editable ? ['排序'] : []), '品項／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。', 'purchase-detail', '選品明細表格') +
+        (editable && items.length ? help('拖曳排序把手，或點一下指定位置。直接修改數量與單價，離開欄位即儲存；也可從 Excel 貼上數量與單價。數量改為 0 即移除。PDF 請在列印視窗選「另存為 PDF」。') : '') +
+        '</section>' + procurementMatrix(plan, items, lines) + setPanel + refillPanel + selector + distributionPanel(plan, items) + allocation + sparePanel +
         (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
-          '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。</p>' +
-          '<div class="buttons">' + action('列印簽收總表', 'printSignoff', plan.id, 'small primary') + action('下載簽收總表', 'downloadSignoff', plan.id) + '</div></div>' +
+          '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。匯出 PDF 時，在列印視窗選「另存為 PDF」。</p>' +
+          '<div class="buttons">' + action('匯出簽收總表 PDF', 'printSignoff', plan.id, 'small primary') + action('下載簽收總表 XLS', 'downloadSignoff', plan.id) + '</div></div>' +
           '<div><b>各單位領取明細</b><p class="help">每個單位一份，列出器材、規格明細、應領與已配發數量，領用人看著自己單位的表格領取。列印時選「另存為 PDF」即可存成 PDF。</p>' +
           '<div class="buttons">' + action('列印全部單位明細', 'printReceipt', plan.id) + action('下載全部單位明細', 'downloadReceipt', plan.id) + '</div></div></div>' +
           help('應領數量依採購案中該單位的系統、套數與已有數量計算；各單位也可在下方展開後個別列印或下載。') + receiptPreview(plan) + '</section>' : '');
@@ -3895,22 +4042,27 @@
     const idOf = row => row.querySelector('[data-purchase-drag]').dataset.purchaseDrag;
     const fields = row => [...row.querySelectorAll('[data-item-qty], [data-item-price]')];
     const fieldKey = field => field.hasAttribute('data-item-qty') ? 'quantity' : 'unitPrice';
-    const applyOrder = () => run(async () => {
+    const applyOrder = id => run(async () => {
       const plan = selectedPlan();
       try {
         await save('reorderPlanItems', { planId: plan.id, version: plan.version, ids: rows().map(idOf) }, '選品順序已儲存。');
       } finally {
         if (table.isConnected) render();
+        $('.purchase-detail [data-purchase-drag="' + CSS.escape(id) + '"]')?.focus({ preventScroll: true });
       }
     });
+    let ignorePointerClick = false;
     table.addEventListener('pointerdown', event => {
       const handle = event.target.closest('[data-purchase-drag]');
       if (!handle || event.button !== 0 || state.busy) return;
       event.preventDefault();
+      ignorePointerClick = false;
       const dragged = handle.closest('tr');
       const original = rows();
-      dragged.classList.add('row-dragging');
       startDrag(event, point => {
+        if (!ignorePointerClick && Math.hypot(point.clientX - event.clientX, point.clientY - event.clientY) < 5) return;
+        ignorePointerClick = true;
+        dragged.classList.add('row-dragging');
         const target = rows().find(row => {
           const box = row.getBoundingClientRect();
           return row !== dragged && point.clientY < box.top + box.height / 2;
@@ -3919,20 +4071,39 @@
       }, end => {
         dragged.classList.remove('row-dragging');
         if (!end) original.forEach(row => body.appendChild(row));
-        else if (rows().some((row, index) => row !== original[index])) applyOrder();
+        else if (rows().some((row, index) => row !== original[index])) applyOrder(idOf(dragged));
       }, table.parentElement);
     });
     table.addEventListener('click', event => {
-      const button = event.target.closest('[data-purchase-move]');
-      if (!button || state.busy) return;
-      const row = button.closest('tr');
+      const handle = event.target.closest('[data-purchase-drag]');
+      if (!handle || state.busy || (event.detail && ignorePointerClick)) return;
+      const row = handle.closest('tr');
       const list = rows();
-      const index = list.indexOf(row);
-      const offset = Number(button.dataset.purchaseMove);
-      const target = list[index + offset];
-      if (!target) return;
-      body.insertBefore(row, offset < 0 ? target : target.nextElementSibling);
-      applyOrder();
+      const old = list.indexOf(row);
+      if (list.length < 2) return;
+      const dialog = quickDialog();
+      dialog.innerHTML = '<form method="dialog"><h2>調整選品順序</h2>' + whole('position', '移到第幾列', old + 1, 1, list.length) +
+        '<div class="buttons">' + btn('移動', 'primary') + '<button type="button" class="btn" data-sort-cancel>取消</button></div></form>';
+      dialog.setAttribute('aria-label', '調整選品順序');
+      const position = dialog.querySelector('[name="position"]');
+      const form = position.form;
+      dialog.querySelector('[data-sort-cancel]').onclick = () => dialog.close();
+      dialog.onclose = () => {
+        handle.focus({ preventScroll: true });
+        dialog.removeAttribute('aria-label');
+        dialog.onclose = null;
+      };
+      form.onsubmit = event => {
+        event.preventDefault();
+        const next = Number(position.value) - 1;
+        dialog.close();
+        if (next === old) return;
+        body.insertBefore(row, next < old ? list[next] : list[next].nextElementSibling);
+        applyOrder(idOf(row));
+      };
+      dialog.showModal();
+      position.focus();
+      position.select();
     });
     let nextFocus;
     table.addEventListener('change', event => {
@@ -4648,8 +4819,8 @@
     downloadReceipt: id => saveDocument(receiptDocument(planById(id)), planById(id).name + '－各單位領取明細.html'),
     printUnitReceipt: key => { const [id, unitId] = key.split('|'); printDocument(receiptDocument(planById(id), unitId), planById(id).name + '－' + unitName(unitId) + '領取明細.html'); },
     downloadUnitReceipt: key => { const [id, unitId] = key.split('|'); saveDocument(receiptDocument(planById(id), unitId), planById(id).name + '－' + unitName(unitId) + '領取明細.html'); },
-    printSignoff: id => printDocument(signoffDocument(planById(id)), planById(id).name + '－簽收總表.html'),
-    downloadSignoff: id => saveDocument(signoffDocument(planById(id)), planById(id).name + '－簽收總表.html'),
+    printSignoff: id => printDocument(signoffDocument(planById(id))),
+    downloadSignoff: id => download(planById(id).name + '－簽收總表.xls', signoffWorkbook(planById(id)), 'application/vnd.ms-excel'),
     fillShortage: key => {
       const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
       const entry = purchaseShortages(filters).find(item => stockItemKey(item) === key);
