@@ -842,6 +842,19 @@ try {
   await page.getByRole('button', { name: '單位明細', exact: true }).click();
   await page.locator('.stock-board').getByRole('row').filter({ hasText: '模擬東區分隊' }).locator('td.stock-cell', { hasText: '5' }).first().waitFor();
   await page.getByLabel('預覽角色').selectOption('ADMIN');
+  // 器材現況可依種類篩選；系統管理員可在單位明細直接修正最新數量，超出標準的部分列為備品（所有人都看得到）。
+  await nav('器材現況');
+  await page.locator('[name="stockCategory"]').waitFor();
+  if (!await page.locator('.stock-board').count()) await page.getByRole('button', { name: '單位明細', exact: true }).click();
+  await page.getByRole('button', { name: '編輯最新數量' }).click();
+  const lightInput = page.getByLabel('模擬東區分隊－個人照明最新數量');
+  const lightStandard = Number((await lightInput.locator('xpath=..').locator('small').textContent().catch(() => '／0')).replace(/[^\d]/g, '')) || 0;
+  await lightInput.fill(String(lightStandard + 2));
+  await page.getByRole('button', { name: '儲存最新數量' }).click();
+  await status('已更新 1 筆最新數量。');
+  await page.locator('.stock-board').getByRole('row').filter({ hasText: '模擬東區分隊' }).getByText('備品 2').first().waitFor();
+  await page.getByRole('button', { name: '缺額排行', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: '個人照明' }).getByText('模擬東區分隊 2').waitFor();
   await nav('帳號與備份');
   const accounts = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '所屬單位' }) });
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'admin@example.invalid' }).getByRole('button', { name: '刪除' }).count(), 0);
@@ -1024,6 +1037,13 @@ try {
   const sent = [];
   await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
     if (name === 'loginSend') { sent.push(input.email); return {ok: true, value: {email: input.email}}; }
+    if (name === 'signupUnits') return {ok: true, value: [{id: 'unit-east', name: '模擬東區分隊', parentId: ''}, {id: 'unit-west', name: '模擬西區分隊', parentId: ''}]};
+    if (name === 'signupSend') { sent.push('signup:' + input.email + ':' + (input.unitId || input.unitName)); return {ok: true, value: {email: input.email, unitName: input.unitName || '模擬東區分隊'}}; }
+    if (name === 'signupVerify') {
+      if (input.code !== '654321') return {ok: false, error: '驗證碼錯誤，請再確認。'};
+      signedIn = true;
+      return {ok: true, value: session};
+    }
     if (name === 'loginVerify') {
       if (input.code !== '123456') return {ok: false, error: '驗證碼錯誤，請再確認。'};
       signedIn = true;
@@ -1055,6 +1075,25 @@ try {
   await pilotPage.getByRole('button', {name: '寄送驗證碼'}).waitFor();
   assert.equal(await pilotPage.getByLabel('電子信箱').inputValue(), 'instructor@example.invalid');
   assert.equal(await pilotPage.getByRole('button', {name: '器材主清冊'}).count(), 0);
+  // 自行申請帳號：分隊收到含 ?signup 的連結，選擇身分別（清冊沒有時自行輸入單位）並以信箱驗證碼建立帳號。
+  await pilotPage.getByRole('button', {name: '申請帳號'}).click();
+  await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
+  await pilotPage.getByRole('button', {name: '返回登入'}).click();
+  await pilotPage.goto(url + '?signup');
+  await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
+  const unitPick = pilotPage.getByLabel('身分別（所屬單位）');
+  assert.deepEqual(await unitPick.locator('option').allTextContents(), ['請選擇單位', '模擬東區分隊', '模擬西區分隊', '＋ 清單中沒有，自行輸入單位名稱…']);
+  await unitPick.selectOption('__new__');
+  await pilotPage.getByLabel('單位名稱（例如○○分隊）').fill('模擬北區分隊');
+  await pilotPage.getByLabel('電子信箱').fill('North@Example.invalid');
+  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+  await pilotPage.getByRole('status').getByText('驗證碼已寄出，請到信箱查看。').waitFor();
+  assert.equal(sent.at(-1), 'signup:north@example.invalid:模擬北區分隊');
+  await pilotPage.getByText('申請「模擬北區分隊」').waitFor();
+  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
+  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
+  assert.equal(new URL(pilotPage.url()).search, '');
 
   // 外部網頁入口（GitHub Pages）：網頁不在 Google 網域，呼叫部署網址時不帶 Google 帳號 Cookie。
   // 桌機 Chrome、iPhone Safari 與 Android Chrome 各跑一次；瀏覽器先放入 Google 帳號 Cookie，確認不會送出。

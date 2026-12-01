@@ -1432,6 +1432,25 @@ test('型號可設自己的尺寸：同一器材 A 廠牌分尺寸、B 廠牌單
   assert.equal(target.act('dashboard').equipment.find(entry => entry.id === sized.id).sizes, 'S、M、L');
 });
 
+test('系統管理員可直接修正各單位最新數量；超出標準的數量即為備品，所有角色都看得到', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬備品系統', active: true }, role.INSTRUCTOR);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-carabiner', q1: 2, q2: 2, q3: 2 }] });
+  act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: kit.id, level: 1 }, { unitId: 'unit-west', kitId: kit.id, level: 1 }] });
+  const entries = [{ unitId: 'unit-east', groupId: 'group-carabiner', length: '', size: '', quantity: 8 }, { unitId: 'unit-west', groupId: 'group-carabiner', length: '', size: '', quantity: 1 }];
+  assert.throws(() => act('saveStocks', { entries }, role.INSTRUCTOR), /無權/);
+  assert.throws(() => act('saveStocks', { entries: [{ ...entries[0], quantity: -1 }] }, role.ADMIN), /最新數量/);
+  act('saveStocks', { entries }, role.ADMIN);
+  // 單位填報人也看得到其他單位的最新數量與標準（東區標準 6 個、有 8 個，備品 2 個；西區缺 1 個）。
+  const board = act('dashboard', {}, role.UNIT);
+  const row = unit => board.inventory.find(entry => entry.unitId === unit && entry.groupId === 'group-carabiner');
+  same([row('unit-east').standard, row('unit-east').current, row('unit-west').standard, row('unit-west').current], [6, 8, 2, 1]);
+  assert.equal(board.stocks.find(entry => entry.unitId === 'unit-east' && entry.groupId === 'group-carabiner').source, 'ADMIN');
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').stocks.find(entry => entry.unitId === 'unit-east').quantity, 8);
+});
+
 test('配發可依尺寸與顏色記錄，規格只限教官團開出的規格，並同步該規格的最新數量', () => {
   const { act } = fresh();
   const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
