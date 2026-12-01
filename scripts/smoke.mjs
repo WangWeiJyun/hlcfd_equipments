@@ -631,6 +631,14 @@ try {
   await item.getByRole('button', { name: '儲存選品' }).click();
   await status('選品已儲存，已分配 2 個單位。');
   await page.locator('.data-table').getByText('模擬戊牌 T-1（模擬膠帶組）（只買耗材：膠帶）').waitFor();
+  const purchaseMatrix = page.getByRole('region', { name: '採購分配矩陣' });
+  assert.deepEqual(await purchaseMatrix.getByRole('columnheader').allTextContents(), ['採購項目', '模擬東區分隊', '模擬西區分隊']);
+  const tapeDistribution = purchaseMatrix.getByRole('row').filter({ hasText: '只買耗材：膠帶' });
+  assert.deepEqual(await tapeDistribution.getByRole('cell').allTextContents(), ['6 捲', '4 捲']);
+  const matrixSummary = page.locator('details[data-fold="procurement-matrix"] > summary');
+  await matrixSummary.click();
+  assert.equal(await purchaseMatrix.isVisible(), false);
+  await matrixSummary.click();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: '匯出 CSV' }).click();
   assert.match((await csv).suggestedFilename(), /\.csv$/);
@@ -1403,6 +1411,48 @@ try {
   for (const component of ['模擬貼膜主體', '模擬貼膜捲', '模擬貼膜片']) {
     await savedComponents.getByRole('row').filter({ hasText: component }).waitFor();
   }
+  const purchaseTable = issuePage.locator('.purchase-detail');
+  const purchaseOrder = () => purchaseTable.locator('[data-purchase-drag]').evaluateAll(handles => handles.map(handle => handle.dataset.purchaseDrag));
+  const originalPurchaseOrder = await purchaseOrder();
+  await purchaseTable.getByRole('button', { name: /^下移 / }).first().click();
+  await issuePage.getByRole('status').getByText('選品順序已儲存。').waitFor();
+  const reordered = [originalPurchaseOrder[1], originalPurchaseOrder[0], originalPurchaseOrder[2]];
+  assert.deepEqual(await purchaseOrder(), reordered);
+  const lastHandle = purchaseTable.locator('[data-purchase-drag]').last();
+  await lastHandle.scrollIntoViewIfNeeded();
+  const origin = await lastHandle.boundingBox();
+  const targetRow = await purchaseTable.locator('tbody tr').nth(1).boundingBox();
+  await issuePage.mouse.move(origin.x + origin.width / 2, origin.y + origin.height / 2);
+  await issuePage.mouse.down();
+  await issuePage.mouse.move(origin.x + origin.width / 2, targetRow.y + 8, { steps: 5 });
+  await issuePage.mouse.up();
+  await issuePage.getByRole('status').getByText('選品順序已儲存。').waitFor();
+  assert.deepEqual(await purchaseOrder(), [reordered[0], reordered[2], reordered[1]]);
+  const firstQty = purchaseTable.locator('[data-item-qty]').first();
+  await firstQty.evaluate(field => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '7\t40\n4\t50');
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await issuePage.getByRole('status').getByText('已儲存 2 列選品。').waitFor();
+  assert.equal(await firstQty.inputValue(), '7');
+  const printable = issuePage.waitForEvent('popup');
+  await issuePage.getByRole('button', { name: '匯出 PDF', exact: true }).click();
+  const printPage = await printable;
+  await printPage.getByRole('heading', { name: '模擬分項缺額採購案－選品明細' }).waitFor();
+  assert.equal(await printPage.getByRole('columnheader', { name: '備品' }).count(), 1);
+  await printPage.close();
+  const completionKit = await fixture('saveKit', { name: '模擬補齊後成套', active: true });
+  await fixture('saveKitLayout', { kitId: completionKit.id, parts: [{ groupId: cornerGuard.id, scope: 'BASE', q1: 3, q2: 3, q3: 3 }] });
+  const completionBoard = await fixture('dashboard');
+  const completionPart = completionBoard.kitParts.find(part => part.kitId === completionKit.id);
+  const completionPlan = completionBoard.plans.find(plan => plan.id === shortagePlan.id);
+  await fixture('savePlanKit', { planId: completionPlan.id, version: completionPlan.version, kitId: completionKit.id, level: 1, quantity: 1, unitId: 'unit-east', owned: { [completionPart.id]: 1 } });
+  await issuePage.reload();
+  await issueNav.getByRole('button', { name: '採購選品' }).click();
+  await issuePage.locator('[name="planChooser"]').selectOption(shortagePlan.id);
+  const completionMatrix = issuePage.getByRole('region', { name: '採購分配矩陣' });
+  await completionMatrix.getByRole('row').filter({ hasText: '模擬補齊後成套' }).getByText('第一級 · 採購後成套').waitFor();
   await issuePage.locator('[name="planChooser"]').selectOption('');
   await issueNav.getByRole('button', { name: '系統分級' }).click();
   const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>

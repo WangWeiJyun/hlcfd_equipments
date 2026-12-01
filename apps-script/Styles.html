@@ -577,6 +577,16 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .segmented .btn { border: 0; border-radius: 0; min-height: 32px; }
 .segmented .btn[aria-pressed="true"] { background: var(--module); color: #fff; }
 b.short { color: var(--danger); }
+.procurement-matrix { max-height: 46vh; margin-top: .65rem; }
+.procurement-matrix .kit-head { overflow-wrap: anywhere; }
+.procurement-matrix small { display: block; color: var(--muted); }
+.procurement-matrix td { white-space: normal; }
+.procurement-matrix .matrix-set + .matrix-set { border-top: 1px solid var(--line); margin-top: .3rem; padding-top: .3rem; }
+.purchase-detail .purchase-handle { touch-action: none; cursor: grab; }
+.purchase-detail .row-dragging td { background: var(--accent-soft); }
+@media (pointer: coarse) {
+  .purchase-detail .purchase-handle, .purchase-detail [data-purchase-move] { min-width: 44px; min-height: 44px; }
+}
 .stock-board { --kit-column-width: 7.5rem; }
 .stock-board thead th { vertical-align: middle; }
 .stock-board .kit-head { overflow-wrap: anywhere; }

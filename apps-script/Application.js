@@ -36,6 +36,8 @@ function createFEMApp_() {
     savePlanKits: FEM.staff,
     importPlanKits: FEM.staff,
     selectItem: FEM.staff,
+    reorderPlanItems: FEM.staff,
+    editPlanItems: FEM.staff,
     refreshPlanPrices: FEM.staff,
     confirmPlan: FEM.staff,
     reopenPlan: FEM.staff,
@@ -53,7 +55,7 @@ function createFEMApp_() {
   };
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
-    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
+    savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser };
   const backupVersion = 1;
 
@@ -71,6 +73,10 @@ function createFEMApp_() {
     // 調查：單位只看到以自己為對象或自己（大隊）發起的調查。
     const surveys = scoped ? data.Surveys.filter(entry => String(entry.unitIds).split('、').includes(user.unitId) || entry.creatorUnitId === user.unitId) : data.Surveys;
     const surveyIds = new Set(surveys.map(entry => entry.id));
+    const planItems = canReport ? data.PlanItems.map(item => ({ ...item })) : [];
+    if (canReport) for (const plan of data.Plans.filter(plan => plan.status === 'DRAFT')) {
+      FEM.syncPlanSpares({ ...data, PlanItems: planItems }, plan.id);
+    }
     return { environment, user, history, demands, surveys, surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
       // 最新數量與缺額所有角色都可查閱；單位名錄供依大隊篩選。
       inventory: FEM.inventory(data), stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
@@ -88,7 +94,7 @@ function createFEMApp_() {
       settings: user.role === 'ADMIN' ? { signupApproval: FEM.signupApproval(data) } : {},
       demandSummary: scoped ? [] : FEM.demandSummary(demands),
       plans: canReport ? data.Plans : [],
-      items: canReport ? data.PlanItems : [],
+      items: planItems,
       planKits: canReport ? data.PlanKits : [],
       quotes: staff ? data.Quotes.map(({ driveId, sha256, ...entry }) => ({ ...entry, cleanupPending: Boolean(entry.deletedAt && driveId) })) : [],
       quoteLinks: staff ? data.QuoteEquipment : [],
@@ -202,7 +208,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending'];
+      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -376,6 +382,7 @@ function createFEMApp_() {
     }
     for (const item of data.PlanItems) {
       FEM.integer(item.quantity, '採購數量', 1, 100000);
+      FEM.ensure(['', 'AUTO', 'MANUAL'].includes(item.spareMode), '備份備品計算方式有誤。');
       if (item.spare !== '') FEM.integer(item.spare, '其中備品數量', 0, item.quantity);
       FEM.ensure(maps.Plans.has(item.planId) && maps.Groups.has(item.groupId) && FEM.groupsOf(maps.Equipment.get(item.equipmentId)).includes(item.groupId), '備份選品關聯有誤。');
       const shares = Object.entries(FEM.distributionOf(item.distribution));
@@ -490,6 +497,10 @@ function createFEMApp_() {
     if (action === 'uploadQuote') return uploadQuote(runtime, before, data, context, input);
     if (Object.prototype.hasOwnProperty.call(writers, action)) {
       const result = writers[action](data, context, input);
+      if (['selectItem', 'editPlanItems', 'savePlanKit', 'savePlanKits', 'importPlanKits', 'savePlanDistribution', 'reopenPlan'].includes(action)) {
+        const planId = input.planId || data.PlanItems.find(item => item.id === input.planItemId)?.planId;
+        if (data.Plans.some(plan => plan.id === planId && plan.status === 'DRAFT')) FEM.syncPlanSpares(data, planId);
+      }
       runtime.write(before, data);
       return result;
     }
