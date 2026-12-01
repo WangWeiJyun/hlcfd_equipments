@@ -8,7 +8,8 @@ const FEM = (() => {
     Kits: ['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3'],
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
-    KitOptionItems: ['optionId', 'groupId', 'quantity'],
+    // scope：有耗材的功能群組在套組或選項中可指定全套（空白）、只算主件（BASE）或只算耗材（REFILL）。
+    KitOptionItems: ['optionId', 'groupId', 'quantity', 'scope'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId', 'sets', 'addons'],
     Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy', 'kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'],
     Quotes: ['id', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy', 'deletedAt'],
@@ -29,7 +30,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'] };
+    Stocks: ['size', 'color'], PlanItems: ['scope', 'spare', 'distribution'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -275,7 +276,7 @@ const FEM = (() => {
       entry.refillName = refillName ? label(refillName, '耗材名稱', 40) : '';
       entry.refillMeasure = entry.refillName ? optionalText(input.refillMeasure ?? old?.refillMeasure ?? '', '耗材計量單位', 20) : '';
       entry.variants = variantValue(input.variants ?? old?.variants ?? '');
-      ensure(entry.baseName || !old || ![...data.Demands, ...data.PlanItems, ...data.KitParts].some(item => item.groupId === old.id && item.scope),
+      ensure(entry.baseName || !old || ![...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems].some(item => item.groupId === old.id && item.scope),
         '已有主件或耗材的系統品項、需求或選品，無法取消耗材設定。');
     }
     if (table === 'Units') {
@@ -483,9 +484,9 @@ const FEM = (() => {
     const items = list.map(item => {
       const group = row(data.Groups, item?.groupId, '功能群組');
       ensure(!option.active || group.active, caption + '包含已停用的功能群組。');
-      return { optionId: option.id, groupId: group.id, quantity: integer(item.quantity, '每組器材數量', 1, 10000) };
+      return { optionId: option.id, groupId: group.id, quantity: integer(item.quantity, '每組器材數量', 1, 10000), scope: scopeOf(group, item.scope || '') };
     });
-    ensure(new Set(items.map(item => item.groupId)).size === items.length, caption + '的功能群組不可重複，請合併數量。');
+    ensure(new Set(items.map(item => item.groupId + '|' + item.scope)).size === items.length, caption + '的功能群組不可重複，請合併數量。');
     return items;
   }
 
@@ -585,7 +586,7 @@ const FEM = (() => {
       if (part.groupId) add(purchaseKey(part.groupId, part.scope), count * (part.length || 1));
       else if (count) {
         const optionId = kitOptionId(data, part, picked);
-        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId)) add(item.groupId, count * item.quantity);
+        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId)) add(purchaseKey(item.groupId, item.scope), count * item.quantity);
       }
     }
     return needs;
@@ -1193,7 +1194,8 @@ const FEM = (() => {
       if (part.groupId) add(part.groupId, part.length, count, part.size);
       else {
         const optionId = kitOptionId(data, part, picked);
-        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId)) add(item.groupId, '', count * item.quantity);
+        // 最新數量以全套計，只算主件或耗材的內容不列入。
+        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId && !entry.scope)) add(item.groupId, '', count * item.quantity);
       }
     }
     return [...totals.values()];
@@ -1220,7 +1222,7 @@ const FEM = (() => {
       for (const part of data.KitParts.filter(item => item.kitId === kitId && !item.scope)) {
         if (part.groupId) groupIds.add(part.groupId);
         else for (const option of data.KitOptions.filter(entry => entry.partId === part.id && entry.active)) {
-          for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) groupIds.add(item.groupId);
+          for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id && !entry.scope)) groupIds.add(item.groupId);
         }
       }
     }
@@ -1332,7 +1334,7 @@ const FEM = (() => {
         if (part.groupId) { add(part.groupId, part.length, count, part.size); continue; }
         const options = data.KitOptions.filter(entry => entry.partId === part.id && entry.active);
         const option = options.find(entry => entry.id === picked[part.id]) || options[0];
-        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, '', count * item.quantity);
+        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id && !entry.scope)) add(item.groupId, '', count * item.quantity);
       }
       flush();
     }

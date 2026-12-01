@@ -1223,6 +1223,35 @@ test('全套列可改為主件、耗材兩列，原列與新列同一次儲存�
   assert.equal(act('dashboard').kitParts.filter(part => part.kitId === kit.id).length, 2);
 });
 
+test('套組內容可指定只算主件或耗材，需要量分開計算', () => {
+  const { act } = fresh();
+  const film = act('saveCatalog', { table: 'Groups', name: '模擬玻璃覆蓋貼膜', measure: '個', active: true, baseName: '底座', refillName: '貼膜捲', refillMeasure: '捲' }, role.INSTRUCTOR);
+  const kit = act('saveKit', { name: '模擬破窗系統', active: true }, role.INSTRUCTOR);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ name: '模擬貼膜組', q1: 1, q2: 1, q3: 2, items: [{ groupId: 'group-rope', scope: 'REFILL', quantity: 1 }] }] }), /沒有設定耗材/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ name: '模擬貼膜組', q1: 1, q2: 1, q3: 2, items: [
+    { groupId: film.id, scope: 'REFILL', quantity: 1 }, { groupId: film.id, scope: 'REFILL', quantity: 2 }] }] }), /不可重複/);
+  act('saveKitLayout', { kitId: kit.id, parts: [{ name: '模擬貼膜組', q1: 1, q2: 1, q3: 2, items: [
+    { groupId: film.id, scope: 'BASE', quantity: 1 }, { groupId: film.id, scope: 'REFILL', quantity: 2 }, { groupId: 'group-carabiner', quantity: 3 }] }] });
+  const items = act('dashboard').kitOptionItems;
+  same(items.map(item => [item.scope, item.quantity]).sort(), [['', 3], ['BASE', 1], ['REFILL', 2]].sort());
+  // 採購需要量：主件與耗材分開計算（第三級 2 組 → 底座 2、貼膜捲 4）。
+  let plan = act('savePlan', { year, name: '模擬貼膜採購', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('savePlanKits', { planId: plan.id, version: plan.version, kitId: kit.id, lines: [{ unitId, level: 3, quantity: 1 }] });
+  const pick = (equipmentId, scope, quantity, unitPrice) => { plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId, scope, quantity, unitPrice }); };
+  const model = act('saveCatalog', { table: 'Equipment', groupIds: [film.id], brand: '模擬牌', model: 'G-1', price: 900, basePrice: 600, refillPrice: 150, category: 'CONSUMABLE', active: true }, role.INSTRUCTOR);
+  pick('equipment-carabiner', '', 6, 1200);
+  pick(model.id, 'BASE', 2, 600);
+  pick(model.id, 'REFILL', 3, 150);
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /貼膜捲」4 捲，目前選品 3 捲/);
+  pick(model.id, 'REFILL', 4, 150);
+  assert.equal(act('confirmPlan', { planId: plan.id, version: plan.version }).status, 'CONFIRMED');
+  // 已用於套組主件或耗材時不可取消耗材設定；備份保留內容的購買內容。
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: film.id, name: film.name, measure: film.measure, active: true, baseName: '', refillName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.ok(target.act('dashboard').kitOptionItems.some(item => item.groupId === film.id && item.scope === 'REFILL' && item.quantity === 2));
+});
+
 test('指定單位在基礎分級外加配固定套組，需求與採購保留組數快照', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);

@@ -374,6 +374,8 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .set-items-edit legend { font-size: .78rem; padding: 0 .25rem; }
 .set-list { display: grid; gap: .3rem; margin-bottom: .35rem; }
 .set-list .part-row { grid-template-columns: minmax(0, 1fr) 64px auto; gap: .3rem; }
+/* 套組內容的功能群組名稱較長（例如「玻璃覆蓋貼膜｜耗材：貼膜捲」），選單獨占一行，數量與移除在下一行。 */
+.set-list .part-row label:first-child { grid-column: 1 / -1; }
 .set-list .part-row label { font-size: 0; gap: 0; }
 .set-list .part-row select, .set-list .part-row input { font-size: .85rem; min-height: 32px; padding: .2rem .35rem; }
 .set-list .part-row .btn { min-height: 32px; padding: .2rem .45rem; }
@@ -687,7 +689,8 @@ b.short { color: var(--danger); }
   .grid-table .set-detail { min-width: 0; font-size: .74rem; }
   .set-list .part-row { grid-template-columns: minmax(0, 1fr) auto; }
   .set-list .part-row label:first-child { grid-column: 1 / -1; }
-  .grid-table tr.editable .row-handle { width: 24px; height: 24px; margin: 0 .15rem 0 0; font-size: .8rem; }
+  /* 手機隱藏拖曳把手，騰出名稱欄寬度；改用長按或「⋯」選單的上移、下移調整順序。 */
+  .grid-table tr.editable .row-handle { display: none; }
   .row-toggle { max-width: calc(100% - 28px); padding: .1rem; }
   .row-summary { padding-left: 0; }
   .board, #group-board { grid-template-columns: minmax(0, 1fr); }
@@ -705,5 +708,39 @@ b.short { color: var(--danger); }
   .rec-board { width: max(100%, calc(7.5rem + var(--kits, 1) * 4.6rem)); }
   .rec-board .unit-col { width: 7.5rem; }
   .rec-board th[scope="row"] { min-width: 0; white-space: normal; }
+}
+/* ── 列選單（右鍵、長按、「⋯ 更多」）與併入套組 ── */
+.row-menu { position: fixed; z-index: 60; min-width: 220px; max-width: min(360px, calc(100vw - 16px)); padding: .3rem; background: var(--paper); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 40, 38, .2); display: grid; }
+.row-menu [role="menuitem"] { min-height: 40px; padding: .45rem .8rem; border: 0; border-radius: 6px; background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+.row-menu [role="menuitem"]:hover, .row-menu [role="menuitem"]:focus-visible { background: var(--accent-soft); outline: none; }
+.row-menu [role="menuitem"].danger { color: var(--danger); }
+.row-menu.sheet { left: 0; right: 0; bottom: 0; top: auto; max-width: none; border-radius: 16px 16px 0 0; padding: .5rem .75rem calc(.75rem + env(safe-area-inset-bottom)); }
+.row-menu.sheet [role="menuitem"] { min-height: 48px; font-size: 1rem; }
+.row-menu.sheet .menu-cancel { margin-top: .35rem; border: 1px solid var(--border); text-align: center; font-weight: 650; }
+.row-menu .menu-title { padding: .4rem .8rem .5rem; color: var(--muted); font-size: .85rem; border-bottom: 1px solid var(--line); margin-bottom: .25rem; }
+.menu-backdrop { position: fixed; inset: 0; z-index: 59; background: rgba(15, 30, 28, .35); }
+.grid-table tr.drop-into > th, .grid-table tr.drop-into > td { background: var(--kind-bg); box-shadow: inset 0 0 0 2px var(--kind); }
+.grid-table tr.row-flash > th, .grid-table tr.row-flash > td { animation: row-flash 1.2s ease-out; }
+@keyframes row-flash { from { background: var(--kind-bg); } }
+.grid-table tr.editable > th { -webkit-touch-callout: none; }
+.grid-table tr.editable > th { position: relative; }
+.row-more { position: absolute; top: .45rem; right: .4rem; width: 32px; height: 32px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.row-more:hover, .row-more:focus-visible, .row-more[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--border); color: var(--ink); }
+.grid-table tr.editable > th:has(.row-more) .row-toggle { padding-right: 2.2rem; }
+/* 觸控：看起來窄（不擠壓名稱），實際點擊範圍延伸到 44×44px。 */
+@media (pointer: coarse) { .row-more { width: 28px; height: 44px; top: .15rem; right: 0; } .row-more::before { content: ''; position: absolute; inset: 0 -8px; } .grid-table tr.editable > th:has(.row-more) .row-toggle { padding-right: 1.9rem; } }
+
+/* ── 人因工程通則（見 docs/ux-guidelines.md）── */
+/* 觸控裝置：按鈕與欄位至少 44px 高，避免誤觸；移除雙擊縮放延遲。 */
+@media (pointer: coarse) {
+  .btn, button, select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea { min-height: 44px; }
+  .btn.small { min-height: 40px; }
+  input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
+  a, button, .btn, label, summary, [role="menuitem"] { touch-action: manipulation; }
+}
+/* 使用者設定減少動態效果時，關閉動畫與平滑捲動。 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 </style>

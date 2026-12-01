@@ -228,7 +228,7 @@ function createFEMApp_() {
     unique(data.Users, entry => entry.email);
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
     unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId, entry.scope]));
-    unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId]));
+    unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId, entry.scope || '']));
     unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId, entry.owned, entry.partIds]));
     // 已有數量須對應該系統的內容。單位人數之後可能調整，因此不比對當時的標準，計算需補時最少為 0。
     const ownedOk = (kitId, owned) => {

@@ -250,6 +250,18 @@ try {
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
   assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
+  // 功能群組列可用右鍵（手機長按、或「⋯」按鈕）選單併入套組；每組數量依各級數量÷套組組數換算。
+  await pickGroups(kitGrid, 'group-carabiner');
+  const hookRow2 = kitGrid.locator('tr[data-group="group-carabiner"]');
+  await hookRow2.locator('[name="q2"]').fill('2');
+  await hookRow2.locator('[name="q3"]').fill('4');
+  await hookRow2.locator('.row-title').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '併入套組「提拉組合」' }).click();
+  await status('已將「繩索救援鉤環」併入套組「提拉組合」，按「儲存大清冊」後生效。');
+  assert.equal(await hookRow2.count(), 0);
+  const mergedHook = liftRow.locator('.set-list .part-row').filter({ has: page.locator('select', { has: page.locator('option[value="group-carabiner"]:checked') }) });
+  assert.equal(await mergedHook.locator('input').inputValue(), '2');
+  await mergedHook.getByRole('button', { name: '移除' }).click();
   // 等級定義：說明各級代表的能力，隨大清冊一起儲存。
   await kitGrid.getByLabel('第三級定義').fill('模擬：可執行長距離橫渡');
   // 複選加入後未填數量（各級皆為 0）的新列略過不存，其他內容照常儲存。
