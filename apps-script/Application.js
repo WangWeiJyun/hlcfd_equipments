@@ -197,7 +197,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color'];
+      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -228,7 +228,7 @@ function createFEMApp_() {
     unique(data.Users, entry => entry.email);
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
     unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId, entry.scope]));
-    unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId]));
+    unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId, entry.scope || '']));
     unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId, entry.owned, entry.partIds]));
     // 已有數量須對應該系統的內容。單位人數之後可能調整，因此不比對當時的標準，計算需補時最少為 0。
     const ownedOk = (kitId, owned) => {
