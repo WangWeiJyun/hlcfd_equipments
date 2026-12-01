@@ -163,7 +163,7 @@ test('空白 DEV 搬遷目標僅初始化管理員', () => {
   assert.equal(value.equipment.length, 0);
 });
 
-test('舊試算表缺少功能群組標籤欄時照常讀取，寫入時自動補上欄位', () => {
+test('舊試算表缺少器材標籤欄時照常讀取，寫入時自動補上欄位', () => {
   const { api, initializeEnvironment, sheets } = googleFixture();
   initializeEnvironment();
   const groups = sheets.get('Groups');

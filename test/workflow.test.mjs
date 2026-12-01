@@ -60,7 +60,7 @@ test('介面可刪除未使用的清冊與建議量，已使用的資料須先�
   const advice = act('saveRecommendation', { unitId: unit.id, groupId: group.id, quantity: 2 }, role.INSTRUCTOR);
   assert.throws(() => act('deleteCatalog', { table: 'Units', id: unit.id }, role.INSTRUCTOR), /無權/);
   assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }, role.PROCUREMENT), /無權/);
-  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }), /器材型號、建議配發量，無法刪除/);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }), /品項、建議配發量，無法刪除/);
   assert.throws(() => act('deleteRecommendation', { id: advice.id }, role.UNIT), /無權/);
   const demand = act('saveDemand', { year, unitId: unit.id, groupId: group.id, quantity: 1 });
   act('deleteRecommendation', { id: advice.id });
@@ -78,7 +78,7 @@ test('介面可刪除未使用的清冊與建議量，已使用的資料須先�
   assert.throws(() => act('deleteCatalog', { table: 'Users', id: 'x' }), /類型有誤/);
 });
 
-test('功能群組可加標籤；器材可先不分組，之後再移入群組', () => {
+test('器材可加標籤；器材可先不分組，之後再移入群組', () => {
   const { act } = fresh();
   const rope = act('saveCatalog', { table: 'Groups', name: '主繩', measure: '條', active: true, tag: '繩索救援' }, role.INSTRUCTOR);
   assert.equal(rope.tag, '繩索救援');
@@ -86,9 +86,9 @@ test('功能群組可加標籤；器材可先不分組，之後再移入群組',
   assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬長標籤', measure: '個', active: true, tag: '長'.repeat(61) }), /標籤/);
   const loose = act('saveCatalog', { table: 'Equipment', name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8000, active: true }, role.INSTRUCTOR);
   assert.equal(loose.groupId, '');
-  assert.throws(() => act('saveCatalog', { table: 'Equipment', name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8000, active: true }), /未分組器材已有相同/);
+  assert.throws(() => act('saveCatalog', { table: 'Equipment', name: '模擬主繩', brand: '模擬丁牌', model: 'K-11', price: 8000, active: true }), /未分組品項已有相同/);
   const plan = act('savePlan', { year, name: '模擬分組採購', budget: 100000 }, role.PROCUREMENT);
-  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: loose.id, quantity: 1, unitPrice: 8000 }), /歸入功能群組/);
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: loose.id, quantity: 1, unitPrice: 8000 }), /歸入器材/);
   assert.throws(() => act('moveEquipment', { id: loose.id, groupId: rope.id }, role.PROCUREMENT), /無權/);
   const idle = act('saveCatalog', { table: 'Groups', name: '模擬停用群組', measure: '條', active: false });
   assert.throws(() => act('moveEquipment', { id: loose.id, groupId: idle.id }), /請先啟用/);
@@ -115,13 +115,13 @@ test('功能群組可加標籤；器材可先不分組，之後再移入群組',
   assert.equal(older.act('dashboard').groups.find(group => group.id === rope.id).tag, '');
 });
 
-test('系統分三級，含固定功能群組與擇一方案；分隊依建議等級填報，採購案可混用等級與選項並檢查數量', () => {
+test('系統分三級，含固定器材與擇一方案；分隊依建議等級填報，採購案可混用等級與選項並檢查數量', () => {
   const { act } = fresh();
   assert.throws(() => act('saveKit', { name: '模擬繩索救援系統', active: true }, role.PROCUREMENT), /無權/);
   const kit = act('saveKit', { name: '模擬繩索救援系統', active: true, tag: '繩索救援' }, role.INSTRUCTOR);
   const levels = (q1, q2, q3) => ({ q1, q2, q3 });
   const rope = act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', ...levels(2, 2, 4) }, role.INSTRUCTOR);
-  assert.throws(() => act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', ...levels(1, 1, 1) }, role.INSTRUCTOR), /已有此功能群組/);
+  assert.throws(() => act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', ...levels(1, 1, 1) }, role.INSTRUCTOR), /已有此器材/);
   assert.throws(() => act('saveKitPart', { kitId: kit.id, groupId: 'group-light', ...levels(0, 0, 0) }, role.INSTRUCTOR), /至少為一個等級/);
   act('saveKitPart', { kitId: kit.id, groupId: 'group-carabiner', ...levels(6, 10, 20) }, role.INSTRUCTOR);
   const lift = act('saveKitPart', { kitId: kit.id, name: '提拉方案', ...levels(0, 1, 2) }, role.INSTRUCTOR);
@@ -224,7 +224,7 @@ test('系統大清冊一次儲存所有內容與三級數量', () => {
   assert.deepEqual([rope.id, lift.id].map(id => { const part = parts().find(entry => entry.id === id); return [part.name, part.q1, part.q2, part.q3]; }),
     [['', 3, 3, 6], ['提拉組', 0, 2, 3]]);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: stray.id, q1: 1, q2: 1, q3: 1 }] }), /不屬於這個系統/);
-  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-rope', q1: 1, q2: 1, q3: 1 }] }), /已有此功能群組/);
+  assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-rope', q1: 1, q2: 1, q3: 1 }] }), /已有此器材/);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: 'group-light', q1: 0, q2: 0, q3: 0 }] }), /「個人照明」請至少/);
   assert.equal(parts().some(part => part.groupId === 'group-light'), false);
   assert.equal(act('dashboard').audit[0].action, 'SAVE_KIT_LAYOUT');
@@ -236,7 +236,7 @@ test('系統大清冊一次儲存所有內容與三級數量', () => {
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: rope.id, q1: 1, q2: 1, q3: 1 }, { id: rope.id, q1: 1, q2: 1, q3: 1 }] }), /不可重複/);
 });
 
-test('套組直接在大清冊設定每組內容，填報時不必選擇；新增替代選項後才需擇一', () => {
+test('組合直接在大清冊設定每組內容，填報時不必選擇；新增替代選項後才需擇一', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬個人行進系統', active: true }, role.INSTRUCTOR);
   act('saveKitLayout', { kitId: kit.id, parts: [{ name: '個人行進組合', q1: 2, q2: 2, q3: 4,
@@ -255,15 +255,15 @@ test('套組直接在大清冊設定每組內容，填報時不必選擇；新�
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4, items: [] }] }), /每組內容須包含 1 至 30 項器材/);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: set.id, q1: 2, q2: 2, q3: 4,
     items: [{ groupId: 'group-carabiner', quantity: 1 }, { groupId: 'group-carabiner', quantity: 2 }] }] }), /不可重複/);
-  // 填報時套組自動帶入唯一內容，需要量與匯出不重複列出選項。
+  // 填報時組合自動帶入唯一內容，需要量與匯出不重複列出選項。
   act('saveRecommendation', { unitId, kitId: kit.id, quantity: 3 }, role.INSTRUCTOR);
   const demand = act('saveDemand', { year, kitId: kit.id, quantity: 3 }, role.UNIT);
   assert.equal(demand.choices, JSON.stringify({ [set.id]: only.id }));
-  const plan = act('savePlan', { year, name: '模擬套組採購', budget: 100000 }, role.PROCUREMENT);
+  const plan = act('savePlan', { year, name: '模擬組合採購', budget: 100000 }, role.PROCUREMENT);
   act('importPlanKits', { planId: plan.id, version: plan.version, kitId: kit.id }, role.PROCUREMENT);
   assert.equal(act('dashboard').planKits.find(line => line.planId === plan.id).choices, JSON.stringify({ [set.id]: only.id }));
   assert.match(act('exportPlan', { planId: plan.id }), /"系統：模擬個人行進系統／第3級／模擬東區分隊","套","1"/);
-  // 新增第二個選項後改為擇一組合，必須選擇，大清冊也不能再直接改套組內容。
+  // 新增第二個選項後改為擇一組合，必須選擇，大清冊也不能再直接改組合內容。
   const second = act('saveKitOption', { partId: set.id, name: '簡易組', active: true, items: [{ groupId: 'group-pulley', quantity: 1 }] }, role.INSTRUCTOR);
   assert.throws(() => act('saveDemand', { year, kitId: kit.id, quantity: 3 }, role.UNIT), /請為「行進組」選擇/);
   assert.equal(act('saveDemand', { year, kitId: kit.id, quantity: 3, choices: { [set.id]: second.id } }, role.UNIT).choices, JSON.stringify({ [set.id]: second.id }));
@@ -371,7 +371,7 @@ test('標籤可複選；系統內容可依編制或實際人數配發，採購�
   assert.equal(restored.planKits.filter(line => line.unitId).length, 2);
 });
 
-test('系統、組合、選項、功能群組與品項都有選填備註', () => {
+test('系統、組合、選項、器材與品項都有選填備註', () => {
   const { act } = fresh();
   const group = act('saveCatalog', { table: 'Groups', name: '模擬主繩', measure: '公尺', active: true, note: '靜力繩' }, role.INSTRUCTOR);
   assert.equal(group.note, '靜力繩');
@@ -391,7 +391,7 @@ test('系統、組合、選項、功能群組與品項都有選填備註', () =>
     restored.kitOptions.find(entry => entry.id === option.id).note, restored.equipment.find(entry => entry.id === item.id).note], ['常年訓練用', '主確保分開／擇一', '需充電', '11 mm']);
 });
 
-test('器材型號可設標籤與顏色清單，顏色依序對應第 1、2、3…色', () => {
+test('品項可設標籤與顏色清單，顏色依序對應第 1、2、3…色', () => {
   const { act } = fresh();
   const item = act('saveCatalog', { table: 'Equipment', groupId: 'group-rope', name: '模擬主繩', brand: '模擬甲牌', model: 'K-50', price: 100, active: true,
     tags: ['靜力繩', '高處救援'], colors: ['紅', '藍', '黃', '紅', '螢光綠'] }, role.INSTRUCTOR);
@@ -408,16 +408,16 @@ test('器材型號可設標籤與顏色清單，顏色依序對應第 1、2、3�
   assert.deepEqual([restored.tag, restored.colors], ['靜力繩、高處救援', '橘、黑']);
 });
 
-test('一個器材可屬於多個功能群組，採購時指定群組，已採購的群組不可移除', () => {
+test('一個品項可屬於多個器材，採購時指定群組，已採購的群組不可移除', () => {
   const { act } = fresh();
   const item = act('saveCatalog', { table: 'Equipment', groupIds: ['group-rope', 'group-carabiner', 'group-rope'], name: '模擬多用途繩', brand: '模擬丁牌', model: 'M-1', price: 100, active: true }, role.INSTRUCTOR);
   assert.equal(item.groupId, 'group-rope、group-carabiner');
   assert.equal(act('saveCatalog', { table: 'Equipment', id: item.id, name: '模擬多用途繩', brand: '模擬丁牌', model: 'M-1', price: 120, active: true }).groupId, 'group-rope、group-carabiner');
   assert.throws(() => act('saveCatalog', { table: 'Equipment', groupIds: ['group-pulley', 'group-carabiner'], name: '模擬重複', brand: '模擬丁牌', model: 'M-1', price: 1, active: true }), /相同品牌及型號/);
-  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: 'group-carabiner' }), /器材型號/);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: 'group-carabiner' }), /品項/);
   const plan = act('savePlan', { year, name: '模擬多群組採購', budget: 100000 }, role.PROCUREMENT);
-  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 2, unitPrice: 100 }), /屬於多個功能群組/);
-  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, groupId: 'group-pulley', quantity: 2, unitPrice: 100 }), /屬於多個功能群組/);
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 2, unitPrice: 100 }), /屬於多個器材/);
+  assert.throws(() => act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, groupId: 'group-pulley', quantity: 2, unitPrice: 100 }), /屬於多個器材/);
   const picked = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, groupId: 'group-carabiner', quantity: 2, unitPrice: 100 });
   assert.equal(act('dashboard').items.find(entry => entry.planId === plan.id).groupId, 'group-carabiner');
   assert.throws(() => act('moveEquipment', { id: item.id, from: 'group-carabiner', groupId: '' }), /已用於採購選品，無法移出「繩索救援鉤環」/);
@@ -432,7 +432,7 @@ test('一個器材可屬於多個功能群組，採購時指定群組，已採�
   assert.equal(target.act('dashboard').equipment.find(entry => entry.id === item.id).groupId, 'group-rope、group-pulley');
 });
 
-test('有耗材的功能群組可分開採購全套、只買耗材或只買主件', () => {
+test('有耗材的器材可分開採購全套、只買耗材或只買主件', () => {
   const { act } = fresh();
   assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', refillName: '' }, role.INSTRUCTOR), /同時填寫主件與耗材/);
   const tape = act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', refillName: '膠帶' }, role.INSTRUCTOR);
@@ -471,7 +471,7 @@ test('有耗材的功能群組可分開採購全套、只買耗材或只買主�
   assert.equal(restored.items.filter(entry => entry.planId === plan.id && entry.scope === 'REFILL').length, 1);
 });
 
-test('器材種類：單價 1 萬元以上自動為財產，未滿 1 萬元選物品－消耗品或非消耗品', () => {
+test('品項種類：單價 1 萬元以上自動為財產，未滿 1 萬元選物品－消耗品或非消耗品', () => {
   const { act } = fresh();
   const base = { table: 'Equipment', groupIds: [groupId], name: '模擬種類器材', brand: '模擬庚牌', active: true };
   // 單價 1 萬元以上不論選什麼都存為財產。
@@ -480,7 +480,7 @@ test('器材種類：單價 1 萬元以上自動為財產，未滿 1 萬元選�
   const consumable = act('saveCatalog', { ...base, model: 'K-2', price: 9999, category: 'CONSUMABLE' }, role.INSTRUCTOR);
   assert.equal(consumable.category, 'CONSUMABLE');
   assert.throws(() => act('saveCatalog', { ...base, model: 'K-3', price: 500, category: 'PROPERTY' }, role.INSTRUCTOR), /未滿 1 萬元/);
-  assert.throws(() => act('saveCatalog', { ...base, model: 'K-3', price: 500, category: 'ASSET' }, role.INSTRUCTOR), /器材種類有誤/);
+  assert.throws(() => act('saveCatalog', { ...base, model: 'K-3', price: 500, category: 'ASSET' }, role.INSTRUCTOR), /品項種類有誤/);
   // 單價未填（0）時可先手動標為財產；之後填未滿 1 萬元的單價須改選物品種類。
   const unknown = act('saveCatalog', { ...base, model: 'K-4', price: 0, category: 'PROPERTY' }, role.INSTRUCTOR);
   assert.equal(unknown.category, 'PROPERTY');
@@ -962,7 +962,7 @@ test('系統各級定義隨大清冊儲存，改名稱或只調整順序時保�
   assert.equal(target.act('dashboard').kits.find(item => item.id === kit.id).desc3, '模擬複合救援');
 });
 
-// 調查、最新數量與缺額共用的模擬系統：主繩每條 50 公尺、鉤環、提拉套組。
+// 調查、最新數量與缺額共用的模擬系統：主繩每條 50 公尺、鉤環、提拉組合。
 function surveyFixture() {
   const env = fresh();
   const { act } = env;
@@ -970,7 +970,7 @@ function surveyFixture() {
   act('saveKitLayout', { kitId: kit.id, parts: [
     { groupId: 'group-rope', q1: 1, q2: 2, q3: 4, length: 50 },
     { groupId: 'group-carabiner', q1: 6, q2: 10, q3: 20 },
-    { name: '提拉套組', q1: 0, q2: 1, q3: 2, items: [{ groupId: 'group-pulley', quantity: 2 }] }] }, role.INSTRUCTOR);
+    { name: '提拉組合', q1: 0, q2: 1, q3: 2, items: [{ groupId: 'group-pulley', quantity: 2 }] }] }, role.INSTRUCTOR);
   const parts = act('dashboard').kitParts.filter(part => part.kitId === kit.id);
   return { ...env, kit, rope: parts.find(part => part.groupId === 'group-rope'), carabiner: parts.find(part => part.groupId === 'group-carabiner'), lift: parts.find(part => !part.groupId) };
 }
@@ -1031,7 +1031,7 @@ test('缺額依建議等級×套數計算；需求填報的已有與現有數量
   assert.throws(() => act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: kit.id, level: 3, sets: 100 }] }), /套數/);
   let board = act('dashboard');
   assert.equal(board.recommendations.find(entry => entry.unitId === 'unit-east' && entry.kitId === kit.id).sets, 3);
-  // 標準：主繩 4 條×3、鉤環 20×3、滑輪 2 組×3×2；模擬資料原有的功能群組建議（鉤環 6、滑輪 1）與系統共用，取較大值。尚未回報時最新數量為 null。
+  // 標準：主繩 4 條×3、鉤環 20×3、滑輪 2 組×3×2；模擬資料原有的器材建議（鉤環 6、滑輪 1）與系統共用，取較大值。尚未回報時最新數量為 null。
   same([row(board, 'unit-east', 'group-rope', 50).standard, row(board, 'unit-east', 'group-carabiner').standard, row(board, 'unit-east', 'group-pulley').standard], [12, 60, 12]);
   assert.equal(row(board, 'unit-east', 'group-rope', 50).current, null);
   // 分隊填報第三級 3 套，已有主繩 5 條、提拉 1 組：需補依整批計算，並寫入最新數量。
@@ -1071,7 +1071,7 @@ test('缺額依建議等級×套數計算；需求填報的已有與現有數量
   act('answerSurvey', { surveyId: env2.id, entries: [{ groupId: 'group-carabiner', length: '', quantity: 25 }] }, role.UNIT);
   act('deleteAllocation', { id: hookIssue.id });
   assert.equal(row(act('dashboard'), 'unit-east', 'group-carabiner').current, 25);
-  // 功能群組需求可填現有數量；未填時不覆寫。
+  // 器材需求可填現有數量；未填時不覆寫。
   act('saveDemand', { year, groupId: 'group-light', quantity: 3, onHand: 9 }, role.UNIT);
   assert.equal(row(act('dashboard'), 'unit-east', 'group-light').current, 9);
   act('saveDemand', { year, groupId: 'group-light', quantity: 4 }, role.UNIT);
@@ -1085,7 +1085,7 @@ test('缺額依建議等級×套數計算；需求填報的已有與現有數量
 
 test('同一單位的多套系統共用同一器材：標準與採購需要量取各系統的最大值；採購案的系統須指定單位，可一次加入多個單位', () => {
   const { act } = fresh();
-  // 以「排煙通風」代表軟式擔架：水域與繩索系統各需要 1 個，繩索系統另需鉤環 10 個（系統內相加：單獨 6＋套組 2 組×2）。
+  // 以「排煙通風」代表軟式擔架：水域與繩索系統各需要 1 個，繩索系統另需鉤環 10 個（系統內相加：單獨 6＋組合 2 組×2）。
   const water = act('saveKit', { name: '模擬水域系統', active: true }, role.INSTRUCTOR);
   const rope = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);
   act('saveKitLayout', { kitId: water.id, parts: [{ groupId: 'group-fan', q1: 1, q2: 1, q3: 1 }, { groupId: 'group-carabiner', q1: 4, q2: 4, q3: 4 }] }, role.INSTRUCTOR);
@@ -1153,7 +1153,7 @@ test('採購可指定系統品項與個人裝備，備份還原後仍按所選�
   assert.equal(restored('confirmPlan', { planId: plan.id, version: current.version }).status, 'CONFIRMED');
 });
 
-test('功能群組順序由教官團調整並保留於備份，禁止跨標籤移動', () => {
+test('器材順序由教官團調整並保留於備份，禁止跨標籤移動', () => {
   const { act } = fresh();
   const move = { id: 'group-rope', targetId: 'group-carabiner', position: 'after' };
   const ids = () => act('dashboard').groups.map(group => group.id);
@@ -1223,7 +1223,7 @@ test('全套列可改為主件、耗材兩列，原列與新列同一次儲存�
   assert.equal(act('dashboard').kitParts.filter(part => part.kitId === kit.id).length, 2);
 });
 
-test('套組內容可指定只算主件或耗材，需要量分開計算', () => {
+test('組合內容可指定只算主件或耗材，需要量分開計算', () => {
   const { act } = fresh();
   const film = act('saveCatalog', { table: 'Groups', name: '模擬玻璃覆蓋貼膜', measure: '個', active: true, baseName: '底座', refillName: '貼膜捲', refillMeasure: '捲' }, role.INSTRUCTOR);
   const kit = act('saveKit', { name: '模擬破窗系統', active: true }, role.INSTRUCTOR);
@@ -1234,7 +1234,7 @@ test('套組內容可指定只算主件或耗材，需要量分開計算', () =>
     { groupId: film.id, scope: 'BASE', quantity: 1 }, { groupId: film.id, scope: 'REFILL', quantity: 2 }, { groupId: 'group-carabiner', quantity: 3 }] }] });
   const items = act('dashboard').kitOptionItems;
   same(items.map(item => [item.scope, item.quantity]).sort(), [['', 3], ['BASE', 1], ['REFILL', 2]].sort());
-  // 內容順序依大清冊送出的順序保存（套組內可調整順序）。
+  // 內容順序依大清冊送出的順序保存（組合內可調整順序）。
   same(items.map(item => item.scope || item.groupId), ['BASE', 'REFILL', 'group-carabiner']);
   // 採購需要量：主件與耗材分開計算（第三級 2 組 → 底座 2、貼膜捲 4）。
   let plan = act('savePlan', { year, name: '模擬貼膜採購', budget: 1000000 }, role.PROCUREMENT);
@@ -1247,19 +1247,19 @@ test('套組內容可指定只算主件或耗材，需要量分開計算', () =>
   assert.throws(() => act('confirmPlan', { planId: plan.id, version: plan.version }), /貼膜捲」4 捲，目前選品 3 捲/);
   pick(model.id, 'REFILL', 4, 150);
   assert.equal(act('confirmPlan', { planId: plan.id, version: plan.version }).status, 'CONFIRMED');
-  // 已用於套組主件或耗材時不可取消耗材設定；備份保留內容的購買內容。
+  // 已用於組合主件或耗材時不可取消耗材設定；備份保留內容的購買內容。
   assert.throws(() => act('saveCatalog', { table: 'Groups', id: film.id, name: film.name, measure: film.measure, active: true, baseName: '', refillName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.ok(target.act('dashboard').kitOptionItems.some(item => item.groupId === film.id && item.scope === 'REFILL' && item.quantity === 2));
 });
 
-test('指定單位在基礎分級外加配固定套組，需求與採購保留組數快照', () => {
+test('指定單位在基礎分級外加配固定組合，需求與採購保留組數快照', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);
   act('saveKitLayout', { kitId: kit.id, parts: [
     { groupId: 'group-light', q1: 1, q2: 1, q3: 1 },
-    { name: '模擬 RIT 套組', unitAddon: true, q1: 0, q2: 0, q3: 0, items: [{ groupId: 'group-fan', quantity: 2 }] }
+    { name: '模擬 RIT 組合', unitAddon: true, q1: 0, q2: 0, q3: 0, items: [{ groupId: 'group-fan', quantity: 2 }] }
   ] }, role.INSTRUCTOR);
   const addon = act('dashboard').kitParts.find(part => part.unitAddon);
   const change = { unitId, kitId: kit.id, level: 3, sets: 2, addons: { [addon.id]: 1 } };
@@ -1290,10 +1290,10 @@ test('指定單位在基礎分級外加配固定套組，需求與採購保留�
   assert.throws(() => act('deleteCatalog', { table: 'KitParts', id: addon.id }), /單位加配/);
   const restored = memoryEnvironment({ admin: 'newadmin@example.invalid' }).act;
   restored('restoreBackup', { content: act('exportBackup').content });
-  assert.match(restored('exportPlan', { planId: importTarget.id }), /第3級＋1 組 模擬 RIT 套組/);
+  assert.match(restored('exportPlan', { planId: importTarget.id }), /第3級＋1 組 模擬 RIT 組合/);
 });
 
-test('功能群組可設定分類（長度、尺寸、顏色）；系統內容可依尺寸分列', () => {
+test('器材可設定分類（長度、尺寸、顏色）；系統內容可依尺寸分列', () => {
   const { act } = fresh();
   const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
   assert.equal(vest.variants, 'SIZE、COLOR');
@@ -1306,7 +1306,7 @@ test('功能群組可設定分類（長度、尺寸、顏色）；系統內容�
   act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: vest.id, size: 'M', q1: 1, q2: 2, q3: 2 }, { groupId: vest.id, size: 'L', q1: 1, q2: 1, q3: 3 }] }, role.INSTRUCTOR);
   same(act('dashboard').kitParts.filter(part => part.kitId === kit.id).map(part => [part.size, part.q3]), [['M', 2], ['L', 3]]);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: vest.id, size: 'M', q1: 1, q2: 1, q3: 1 }] }), /相同尺寸/);
-  // 採購需要量仍以功能群組合計（M＋L）。
+  // 採購需要量仍以器材合計（M＋L）。
   const plan = act('savePlan', { year, name: '模擬尺寸採購', budget: 1000000 }, role.PROCUREMENT);
   const current = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, quantity: 1, unitId, choices: {} });
   assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /請至少完成一項選品/);
@@ -1316,7 +1316,7 @@ test('功能群組可設定分類（長度、尺寸、顏色）；系統內容�
   assert.equal(target.act('dashboard').groups.find(group => group.id === vest.id).variants, 'SIZE');
 });
 
-test('調查依功能群組的分類分規格回報，規格只限教官團開出的長度、尺寸與顏色；缺額依尺寸計、顏色合計', () => {
+test('調查依器材的分類分規格回報，規格只限教官團開出的長度、尺寸與顏色；缺額依尺寸計、顏色合計', () => {
   const { act } = fresh();
   const vest = act('saveCatalog', { table: 'Groups', name: '模擬背心', measure: '件', active: true, variants: ['SIZE', 'COLOR'] }, role.INSTRUCTOR);
   act('saveCatalog', { table: 'Equipment', groupIds: [vest.id], name: '模擬背心款', brand: '模擬牌', model: 'V-1', price: 3000, active: true, colors: ['黑', '橘'] }, role.INSTRUCTOR);
@@ -1349,7 +1349,7 @@ test('調查依功能群組的分類分規格回報，規格只限教官團開�
   assert.equal(target.act('dashboard').stocks.filter(entry => entry.groupId === vest.id && entry.color === '橘').length, 2);
 });
 
-test('型號可設自己的尺寸：同一功能群組 A 廠牌分尺寸、B 廠牌單一尺寸，調查與配發依型號規格', () => {
+test('型號可設自己的尺寸：同一器材 A 廠牌分尺寸、B 廠牌單一尺寸，調查與配發依型號規格', () => {
   const { act } = fresh();
   const film = act('saveCatalog', { table: 'Groups', name: '模擬銳角保護貼膜', measure: '捲', active: true }, role.INSTRUCTOR);
   const sized = act('saveCatalog', { table: 'Equipment', groupIds: [film.id], brand: '模擬甲牌', model: 'F-1', price: 500, category: 'CONSUMABLE', active: true, sizes: ['S', 'M', 'L'] }, role.INSTRUCTOR);
