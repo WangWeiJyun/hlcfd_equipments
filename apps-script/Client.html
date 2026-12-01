@@ -3104,6 +3104,99 @@
     setTimeout(() => view.print(), 300);
   }
 
+  function procurementMatrix(plan, items, lines) {
+    const needs = planNeedsOf(plan.id);
+    const custom = new Map(items.map(item => [purchaseKey(item.groupId, item.scope), distributionOf(item)]));
+    const purchased = new Map(items.map(item => [purchaseKey(item.groupId, item.scope), item.quantity - (item.spare || 0)]));
+    const unitIds = new Set([...lines.map(line => line.unitId).filter(Boolean), ...[...custom.values()].flatMap(shares => Object.keys(shares))]);
+    const units = unitTree(directoryUnits()).map(({ unit }) => unit).filter(unit => unitIds.has(unit.id)).map(unit => {
+      const entries = lines.filter(line => line.unitId === unit.id);
+      return { ...unit, entries, needs: needsOfLines(entries) };
+    });
+    const scopeQuantity = (unit, key) => {
+      const shares = custom.get(key);
+      if (shares && Object.keys(shares).length) return shares[unit.id] || 0;
+      return (purchased.get(key) || 0) >= (needs[key] || 0) ? unit.needs[key] || 0 : 0;
+    };
+    const poolKeys = new Set();
+    const pooled = new Map(units.map(unit => [unit.id, {}]));
+    for (const pool of planBatteryPools(plan).filter(pool => pool.keys.length > 1)) {
+      pool.keys.forEach(key => poolKeys.add(key));
+      const poolNeed = unit => Math.max(...pool.keys.map(key => unit.needs[key] || 0));
+      const remaining = unit => Math.max(0, poolNeed(unit) -
+        pool.keys.reduce((sum, key) => sum + (custom.get(key)?.[unit.id] || 0), 0));
+      const sharedKeys = pool.keys.filter(key => !Object.keys(custom.get(key) || {}).length);
+      const available = sharedKeys.reduce((sum, key) => sum + (purchased.get(key) || 0), 0);
+      const withoutUnit = Math.max(0, pool.shared - units.reduce((sum, unit) => sum + poolNeed(unit), 0));
+      const coversAll = available >= withoutUnit + units.reduce((sum, unit) => sum + remaining(unit), 0);
+      for (const unit of units) {
+        let need = remaining(unit);
+        if (coversAll) for (const key of sharedKeys) {
+          const count = Math.min(need, purchased.get(key) || 0);
+          pooled.get(unit.id)[key] = count;
+          purchased.set(key, (purchased.get(key) || 0) - count);
+          need -= count;
+        }
+        if (!need) {
+          unit.coveredBatteryKeys ||= new Set();
+          pool.keys.forEach(key => unit.coveredBatteryKeys.add(key));
+        }
+      }
+    }
+    const systemIds = [...new Set(lines.filter(line => line.kitId && line.unitId).map(line => line.kitId))];
+    const rowHtml = (name, contents, total = '') => '<tr><th scope="row"><span class="kit-head">' + text(name) +
+      '</span>' + (total ? '<small>' + text(total) + '</small>' : '') + '</th>' +
+      contents.map(content => '<td>' + content + '</td>').join('') + '</tr>';
+    const systemRows = systemIds.map(id => rowHtml(kitOf(id)?.name || '系統', units.map(unit => {
+      const entries = unit.entries.filter(line => line.kitId === id);
+      return entries.map(line => {
+        const scope = planPartIds(line);
+        const addons = choiceMap(line.addons);
+        const required = partsOf(id).filter(part => partTotal(part, line.level, unit.id, line.quantity, addons) > 0);
+        const partial = scope.length && required.some(part => !scope.includes(part.id));
+        const complete = Object.keys(planLineNeeds(line)).every(key => unit.coveredBatteryKeys?.has(key) ||
+          (!poolKeys.has(key) && scopeQuantity(unit, key) >= (unit.needs[key] || 0)));
+        const sets = amt(line.quantity) + ' 套';
+        const quantity = partial ? '部分品項' : [sets, addonLabel(addons)].filter(Boolean).join(' ');
+        const hasOwned = Object.values(choiceMap(line.owned)).some(count => Number(count) > 0);
+        const label = partial ? '目標 ' + sets : !complete ? '選品待補齊' : hasOwned ? '採購後成套' : '成套採購';
+        return '<div class="matrix-set">' + text(quantity) + '<small>' + text(levelNames[line.level] + ' · ' + label) + '</small></div>';
+      }).join('') || '—';
+    })));
+    const itemRows = items.map(item => {
+      const key = purchaseKey(item.groupId, item.scope);
+      const shares = custom.get(key);
+      const assigned = Object.keys(shares).length;
+      return rowHtml(item.itemLabel, units.map(unit => {
+        const pooledCount = poolKeys.has(key) ? pooled.get(unit.id)[key] || 0 : undefined;
+        const planned = assigned ? shares[unit.id] || 0 : pooledCount ?? unit.needs[key] ?? 0;
+        if (!planned) return '—';
+        const pending = pooledCount === undefined && scopeQuantity(unit, key) < planned;
+        return text(amt(planned) + ' ' + item.measure) + (pending ? '<small>待補足</small>' : '');
+      }), '採購 ' + amt(item.quantity) + ' ' + item.measure);
+    });
+    const matrix = '<div class="table-wrap rec-board-wrap procurement-matrix" role="region" aria-label="採購分配矩陣" tabindex="0">' +
+      '<table class="rec-board" style="--kits:' + units.length + '"><colgroup><col class="unit-col">' + units.map(() => '<col>').join('') +
+      '</colgroup><thead><tr><th scope="col">採購項目</th>' + units.map(unit => '<th scope="col"><span class="kit-head">' + text(unit.name) + '</span></th>').join('') +
+      '</tr></thead><tbody>' + systemRows.concat(itemRows).join('') + '</tbody></table></div>';
+    if (!units.length || !(systemRows.length || itemRows.length)) return '';
+    return fold('procurement-matrix', '系統與單位 · ' + units.length + ' 個單位', matrix +
+      help('格內為預計配發數量。自訂分配優先，備品列入選品明細。套數依各單位的系統等級與已有器材計算。'), true);
+  }
+
+  function purchasePdf(plan) {
+    const items = state.data.items.filter(item => item.planId === plan.id);
+    const total = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+    const rows = items.map((item, index) => '<tr><td>' + (index + 1) + '</td><td>' + text(item.itemLabel) + '</td><td>' +
+      text(amt(item.quantity) + ' ' + item.measure) + '</td><td>' + amt(item.spare || 0) + '</td><td>' +
+      money(item.unitPrice) + '</td><td>' + money(item.quantity * item.unitPrice) + '</td></tr>').join('');
+    return printShell(plan.name + '－選品明細', true, '<h1>' + text(plan.name + '－選品明細') + '</h1><p class="meta">' +
+      text(plan.year + ' 年度 · ' + (plan.status === 'DRAFT' ? '草稿' : '已確認') + ' · 核列預算 ' + money(plan.budget) +
+      ' · 選品總額 ' + money(total) + ' · 預算餘額 ' + money(plan.budget - total)) +
+      '</p><table><thead><tr><th>項次</th><th>品項／品牌／型號</th><th>採購數量</th><th>備品</th><th>採購單價</th><th>小計</th></tr></thead><tbody>' +
+      rows + '</tbody></table>');
+  }
+
   function procurement() {
     const data = state.data;
     const plan = selectedPlan();
@@ -3132,14 +3225,18 @@
         const spare = item.spare || 0;
         return { regular: item.quantity - spare - totals.regular, spare: spare - totals.spare, store: totals.store - totals.transfer };
       };
-      const rows = items.map(item => [text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice) +
+      const rows = items.map((item, index) => [
+        ...(editable ? ['<button type="button" class="handle purchase-handle" data-purchase-drag="' + text(item.id) + '" aria-label="拖曳排序 ' + text(item.itemLabel) + '">⠿</button>'] : []),text(item.itemLabel) + ' ' + categoryTag(data.equipment.find(entry => entry.id === item.equipmentId), item.unitPrice) +
         (Object.keys(distributionOf(item)).length ? '<small class="item-spec">已自訂分配 ' + amt(Object.keys(distributionOf(item)).length) + ' 個單位</small>' : ''),
         (editable ? '<span class="inline-edit"><input type="number" class="inline-num" min="0" max="100000" step="1" value="' + item.quantity + '" data-item-qty="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '數量">' + text(item.measure) + '</span>'
           : amt(item.quantity) + ' ' + text(item.measure)) + (item.spare ? '<small class="item-spec">其中備品 ' + amt(item.spare) + '</small>' : ''),
         (editable ? '<span class="inline-edit">NT$<input type="number" class="inline-num price" min="0" max="1000000000" step="1" value="' + item.unitPrice + '" data-item-price="' + text(item.id) + '" aria-label="' + text(item.itemLabel) + '採購單價"></span>' + latestNote(item)
           : money(item.unitPrice)),
         money(item.quantity * item.unitPrice), ...(canAllocate ? [(({ regular, spare }) => amt(regular) + (item.spare ? '<small class="item-spec">備品 ' + amt(spare) + '</small>' : ''))(remaining(item))] : []),
-        ...(editable ? ['<div class="buttons">' + action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
+        ...(editable ? ['<div class="buttons">' +
+          '<button type="button" class="btn small" data-purchase-move="-1" data-purchase-id="' + text(item.id) + '" aria-label="上移 ' + text(item.itemLabel) + '"' + (index ? '' : ' disabled') + '>↑</button>' +
+          '<button type="button" class="btn small" data-purchase-move="1" data-purchase-id="' + text(item.id) + '" aria-label="下移 ' + text(item.itemLabel) + '"' + (index === items.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          action('帶入調整', 'editItem', item.id) + action('移除', 'removeItem', item.id, 'small danger') + '</div>'] : [])]);
       const selector = editable ? panel('選品與數量', form('item-form', group(
         '<label>系統（篩選品項）<select name="itemKit">' + option('全部系統', '', state.itemKit) +
         state.data.kits.filter(kit => kit.active).map(kit => option(kit.name, kit.id, state.itemKit)).join('') + '</select></label>' +
@@ -3147,7 +3244,7 @@
         Object.entries(categoryNames).map(([value, name]) => option(name, value, '')).join('') + '</select></label>' +
         '<label>品項<select name="equipmentId" required>' + itemOptions('', '', state.itemKit) + '</select></label>' +
         '<div id="item-scope" hidden></div>' + whole('quantity', '採購數量', 1, 1, 100000) + whole('unitPrice', '採購單價（元）', '', 0, 1000000000) +
-        whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) +
+        whole('spare', '其中備品（多買的部分）', 0, 0, 100000)) + '<p class="help" data-purchase-spare-note aria-live="polite"></p>' +
         // 採購時即可分配到各單位，確認後配發時自動帶入，仍可再修改。
         '<details class="dist-picker" id="item-dist"><summary>分配到單位（選填）<span class="muted"> 已分配 <b data-grid-total>0</b></span></summary>' +
         help('不是依系統建議量採購的器材，可在這裡填各單位數量；採購數量會自動補到不少於分配合計＋備品。領取清冊依此列出應領數量，配發時自動帶入並可再修改。') +
@@ -3211,14 +3308,14 @@
         action('帶入選品', 'fillNeed', purchaseKey(entry.groupId, entry.scope) + '|demands')
       ]) : [];
       const refillPanel = refillRows.length ? panel('年度耗材需求', table(['器材', '購買內容', '需求數量', '操作'], refillRows)) : '';
-      const setPanel = lines.length || kitForm ? panel('系統與單位', stack(table(['系統', '單位', '等級', '組合選項', '套數', ...(editable ? ['操作'] : [])], lineRows, '尚未加入系統。') +
+      const setPanel = lines.length || kitForm ? fold('procurement-system-details', '系統明細與編輯', stack(table(['系統', '單位', '等級', '組合選項', '套數', ...(editable ? ['操作'] : [])], lineRows, '尚未加入系統。') +
         (combos.length ? '<h3>' + plan.year + ' 年度需求</h3>' + table(['系統', '填報單位', '等級與組合分布', '操作'], combos) : '') +
         (needRows.length ? '<h3>系統需要的器材</h3>' + table(['器材', '需要數量', '目前選品', '狀態', ...(editable ? ['操作'] : [])], needRows) +
           (pools.length ? '<h3>電池通用性</h3>' + help('依各器材選定品項的電池種類合併計算：同一單位使用同種電池的器材可互相支援，需要量取各器材的最大值；不同單位相加。') +
             table(['電池種類', '使用的器材', '各自配發合計', '同種互相支援需要', '目前選品合計', '狀態'], pools.map(pool => [text(batteryName(pool.type)),
               text(pool.keys.map(key => { const [groupId, scope] = key.split('|'); return kitPartName(groupId, scope); }).join('、')), amt(pool.separate), amt(pool.shared), amt(pool.picked),
               pool.picked >= pool.shared ? tag('足夠') : tag('不足 ' + amt(pool.shared - pool.picked), 'danger')])) : '') +
-          help('各器材仍在下方「選品與數量」選定一個廠牌型號；確認採購前，選品數量必須達到系統需要的數量。') : '') + kitForm)) : '';
+          help('各器材仍在下方「選品與數量」選定一個廠牌型號；確認採購前，選品數量必須達到系統需要的數量。') : '') + kitForm), editable && lines.length <= 4) : '';
       // 配發用途：一般配發、備品發到分隊、備品存入局倉庫、局倉庫調撥到分隊。
       const available = items.filter(item => { const left = remaining(item); return left.regular > 0 || left.spare > 0 || left.store > 0; });
       const leftText = item => {
@@ -3241,11 +3338,11 @@
         return [text(item.itemLabel), amt(item.spare) + ' ' + text(item.measure), spread ? text(spread) : '—', amt(totals.store - totals.transfer), amt(item.spare - totals.spare)];
       });
       const sparePanel = spareRows.length ? panel('備品去向', table(['品項', '備品數', '已發分隊', '局倉庫現存', '尚未分配'], spareRows)) : '';
-      detail = metrics + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
-        (editable && stale.length ? action('全部帶入最新價格（' + stale.length + '）', 'refreshPrices', plan.id) : '') + action('匯出 CSV', 'exportPlan', plan.id) + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
+      detail = metrics + procurementMatrix(plan, items, lines) + '<section class="panel"><div class="title-row"><h2>選品明細 ' + (plan.status === 'DRAFT' ? tag('草稿', 'warn') : tag('已確認')) + '</h2><div class="buttons">' +
+        (editable && stale.length ? action('全部帶入最新價格（' + stale.length + '）', 'refreshPrices', plan.id) : '') + action('匯出 CSV', 'exportPlan', plan.id) + (items.length ? action('匯出 PDF', 'exportPlanPdf', plan.id) : '') + action('領取清冊', 'openReceipt', plan.id) + (editable ? action('確認採購', 'confirmPlan', plan.id, 'small primary') + remove('deletePlan', plan.id) : '') +
         (canAllocate && !items.some(item => countIssued(item.id) > 0) ? action('退回草稿', 'reopenPlan', plan.id) : '') + '</div></div>' +
-        table(['品項／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。') +
-        (editable && items.length ? help('可直接修改數量與採購單價，離開欄位即儲存；採購單價會同步為該品項的最新價格（器材主清冊與其他草稿採購案）。數量改為 0 即移除。') : '') +
+        table([...(editable ? ['排序'] : []), '品項／品牌／型號', '數量', '採購單價', '小計', ...(canAllocate ? ['尚可配發'] : []), ...(editable ? ['操作'] : [])], rows, '尚未選品。', 'purchase-detail') +
+        (editable && items.length ? help('可拖曳或用上下移動按鈕排序。直接修改數量與單價，離開欄位即儲存；也可從 Excel 貼上數量與單價。數量改為 0 即移除。PDF 請在列印視窗選「另存為 PDF」。') : '') +
         '</section>' + setPanel + refillPanel + selector + distributionPanel(plan, items) + allocation + sparePanel +
         (state.receiptPlan === plan.id ? '<section class="panel receipt-panel"><div class="panel-head"><h2>領取清冊</h2><span class="panel-tools">' + action('關閉', 'closeReceipt', plan.id) + '</span></div>' +
           '<div class="receipt-actions"><div><b>簽收總表（核銷用）</b><p class="help">所有單位在同一張表，每列一個單位的領取數量與簽收欄，核銷只需附這一張。</p>' +
@@ -3767,7 +3864,154 @@
     box.dataset.dirty = '';
     if (Object.keys(shares).length) box.open = true;
     tallyGrid(box);
+    updatePurchaseSpare();
   }
+  function updatePurchaseSpare() {
+    const form = $('#item-form');
+    if (!form) return;
+    const [groupId] = form.elements.equipmentId.value.split('|');
+    const scope = form.elements.scope?.value || '';
+    const key = purchaseKey(groupId, scope);
+    const plan = selectedPlan();
+    const item = state.data.items.find(entry => entry.planId === plan.id && purchaseKey(entry.groupId, entry.scope) === key);
+    const reserved = Object.values(gridValues($('#item-dist'))).reduce((sum, count) => sum + count, 0);
+    const target = Math.max(planNeedsOf(plan.id)[key] || 0, reserved);
+    const automatic = Boolean(target);
+    form.elements.spare.readOnly = automatic;
+    if (automatic) {
+      const battery = isRefill(scope) && consumableOf(groupId, scope)?.battery;
+      form.elements.spare.value = battery ? item?.spare || 0 : Math.max((Number(form.elements.quantity.value) || 0) - target, 0);
+    }
+    const note = form.querySelector('[data-purchase-spare-note]');
+    note.textContent = !automatic ? '未設定應領量時可手動登記備品。' :
+      isRefill(scope) && consumableOf(groupId, scope)?.battery ? '儲存後依電池共用需要量重新計算。' : '依本案應領量自動計算。';
+  }
+
+  function bindPurchaseGrid() {
+    const table = $('.purchase-detail');
+    const body = table?.tBodies[0];
+    if (!body?.querySelector('[data-purchase-drag]')) return;
+    const rows = () => [...body.rows];
+    const idOf = row => row.querySelector('[data-purchase-drag]').dataset.purchaseDrag;
+    const fields = row => [...row.querySelectorAll('[data-item-qty], [data-item-price]')];
+    const fieldKey = field => field.hasAttribute('data-item-qty') ? 'quantity' : 'unitPrice';
+    const applyOrder = () => run(async () => {
+      const plan = selectedPlan();
+      try {
+        await save('reorderPlanItems', { planId: plan.id, version: plan.version, ids: rows().map(idOf) }, '選品順序已儲存。');
+      } finally {
+        if (table.isConnected) render();
+      }
+    });
+    table.addEventListener('pointerdown', event => {
+      const handle = event.target.closest('[data-purchase-drag]');
+      if (!handle || event.button !== 0 || state.busy) return;
+      event.preventDefault();
+      const dragged = handle.closest('tr');
+      const original = rows();
+      dragged.classList.add('row-dragging');
+      startDrag(event, point => {
+        const target = rows().find(row => {
+          const box = row.getBoundingClientRect();
+          return row !== dragged && point.clientY < box.top + box.height / 2;
+        });
+        if (dragged.nextElementSibling !== (target || null)) body.insertBefore(dragged, target || null);
+      }, end => {
+        dragged.classList.remove('row-dragging');
+        if (!end) original.forEach(row => body.appendChild(row));
+        else if (rows().some((row, index) => row !== original[index])) applyOrder();
+      }, table.parentElement);
+    });
+    table.addEventListener('click', event => {
+      const button = event.target.closest('[data-purchase-move]');
+      if (!button || state.busy) return;
+      const row = button.closest('tr');
+      const list = rows();
+      const index = list.indexOf(row);
+      const offset = Number(button.dataset.purchaseMove);
+      const target = list[index + offset];
+      if (!target) return;
+      body.insertBefore(row, offset < 0 ? target : target.nextElementSibling);
+      applyOrder();
+    });
+    let nextFocus;
+    table.addEventListener('change', event => {
+      const field = event.target.closest('[data-item-qty], [data-item-price]');
+      if (!field) return;
+      const item = state.data.items.find(item => item.id === idOf(field.closest('tr')));
+      const plan = selectedPlan();
+      const key = fieldKey(field);
+      const destination = nextFocus;
+      nextFocus = null;
+      if (!field.value.trim() || !field.validity.valid) {
+        notify('「' + item.itemLabel + '」請填寫 0 至 ' + field.max + ' 的整數。', true);
+        return;
+      }
+      const value = Number(field.value);
+      const quantity = key === 'quantity' ? value : item.quantity;
+      if (!quantity && !confirm('數量改為 0 會移除這項選品，確定繼續？')) { field.value = item.quantity; return; }
+      run(async () => {
+        await save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, scope: item.scope || '',
+          quantity, unitPrice: key === 'unitPrice' ? value : item.unitPrice },
+          !quantity ? '選品已移除。' : key === 'unitPrice' ? (value ? '採購單價已更新，並同步為最新價格。' : '採購單價已更新。') : '數量已更新。');
+        if (destination && state.tab === 'procurement') {
+          const attr = destination.key === 'quantity' ? 'data-item-qty' : 'data-item-price';
+          $('.purchase-detail [' + attr + '="' + CSS.escape(destination.id) + '"]')?.focus();
+        }
+      });
+    });
+    table.addEventListener('keydown', event => {
+      const field = event.target.closest('[data-item-qty], [data-item-price]');
+      if (!field || !['Tab', 'Enter'].includes(event.key)) return;
+      const row = field.closest('tr');
+      const direction = event.shiftKey ? -1 : 1;
+      const data = rows();
+      const cells = data.flatMap(fields);
+      const target = event.key === 'Tab' ? cells[cells.indexOf(field) + direction] :
+        data[data.indexOf(row) + direction]?.querySelector(fieldKey(field) === 'quantity' ? '[data-item-qty]' : '[data-item-price]');
+      if (!target || target === field) {
+        if (event.key === 'Enter') { event.preventDefault(); field.blur(); }
+        return;
+      }
+      event.preventDefault();
+      const id = idOf(target.closest('tr')), key = fieldKey(target);
+      nextFocus = { id, key };
+      target.focus();
+      nextFocus = null;
+    });
+    table.addEventListener('paste', event => {
+      const field = event.target.closest('[data-item-qty], [data-item-price]');
+      const clipboard = event.clipboardData?.getData('text/plain') || '';
+      if (!field || !/[\t\r\n]/.test(clipboard.trimEnd())) return;
+      event.preventDefault();
+      const data = rows();
+      const start = data.indexOf(field.closest('tr'));
+      const first = fields(data[start]).indexOf(field);
+      const errors = [];
+      const entries = clipboard.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').flatMap((line, index) => {
+        const row = data[start + index];
+        const values = line.split('\t');
+        if (!row || first + values.length > 2) { errors.push('第 ' + (index + 1) + ' 列超出數量及單價欄'); return []; }
+        const entry = { id: idOf(row) };
+        values.forEach((value, column) => {
+          if (!value.trim()) return;
+          const cell = fields(row)[first + column];
+          const key = fieldKey(cell);
+          const digits = value.trim();
+          const number = Number(digits.replace(/,/g, ''));
+          if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(digits) || number < (key === 'quantity' ? 1 : 0) || number > Number(cell.max)) {
+            errors.push(cell.getAttribute('aria-label') + '有誤'); return;
+          }
+          entry[key] = number;
+        });
+        return Object.keys(entry).length > 1 ? [entry] : [];
+      });
+      if (errors.length || !entries.length) { notify(errors.join('、') || '沒有要貼上的數量或單價。', true); return; }
+      const plan = selectedPlan();
+      run(() => save('editPlanItems', { planId: plan.id, version: plan.version, entries }, '已儲存 ' + entries.length + ' 列選品。'));
+    });
+  }
+
   function itemPrice() {
     const [, equipmentId] = String($('#item-form [name="equipmentId"]').value).split('|');
     const item = state.data.equipment.find(entry => entry.id === equipmentId);
@@ -4114,8 +4358,10 @@
       itemDist.dataset.dirty = '1';
       const total = tallyGrid(itemDist);
       const formElement = equipment.form;
-      const spare = Number(formElement.elements.spare.value) || 0;
+      updatePurchaseSpare();
+      const spare = formElement.elements.spare.readOnly ? 0 : Number(formElement.elements.spare.value) || 0;
       if (total + spare > (Number(formElement.elements.quantity.value) || 0)) formElement.elements.quantity.value = total + spare;
+      updatePurchaseSpare();
     });
     $('#clear-item-filter button')?.addEventListener('click', () => {
       equipment.form.reset();
@@ -4135,28 +4381,17 @@
       itemPrice();
       fillItemDistribution();
     });
-    // 選品明細直接修改數量或採購單價，離開欄位即儲存。
-    document.querySelectorAll('[data-item-qty], [data-item-price]').forEach(field => field.addEventListener('change', () => {
-      const item = state.data.items.find(row => row.id === (field.dataset.itemQty || field.dataset.itemPrice));
-      const plan = selectedPlan();
-      const value = Number(field.value);
-      if (!item || !plan || !Number.isInteger(value) || value < 0) { notify('請輸入 0 以上的整數。', true); return; }
-      const quantity = field.dataset.itemQty ? value : item.quantity;
-      if (!quantity && !confirm('數量改為 0 會移除這項選品，確定繼續？')) { field.value = item.quantity; return; }
-      run(() => save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, scope: item.scope || '',
-        quantity, unitPrice: field.dataset.itemPrice ? value : item.unitPrice, spare: Math.min(item.spare || 0, quantity) },
-        !quantity ? '選品已移除。' : field.dataset.itemPrice ? (value ? '採購單價已更新，並同步為最新價格。' : '採購單價已更新。') : '數量已更新。'));
-    }));
-    document.querySelectorAll('[data-item-qty], [data-item-price]').forEach(field => field.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); field.blur(); }
-    }));
-    bind('item-form', f => {
+    equipment?.form.elements.quantity.addEventListener('input', updatePurchaseSpare);
+    bindPurchaseGrid();
+    bind('item-form', (f, form) => {
       const plan = selectedPlan();
       const [groupId, equipmentId] = String(f.get('equipmentId')).split('|');
       const dist = $('#item-dist');
       const distribution = dist?.dataset.dirty ? gridValues(dist) : undefined;
-      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId, groupId, distribution,
-        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '', spare: Number(f.get('spare')) || 0 },
+      const spare = Number(f.get('spare')) || 0;
+      const mode = form.elements.spare.readOnly || !spare ? { spareMode: 'AUTO' } : { spare };
+      return save('selectItem', { planId: plan.id, version: plan.version, equipmentId, groupId, distribution, ...mode,
+        quantity: Number(f.get('quantity')), unitPrice: Number(f.get('unitPrice')), scope: f.get('scope') || '' },
         distribution && Object.keys(distribution).length ? '選品已儲存，已分配 ' + Object.keys(distribution).length + ' 個單位。' : '選品已儲存。');
     });
     const planKitForm = $('#plan-kit-form');
@@ -4458,7 +4693,7 @@
       const item = state.data.items.find(row => row.id === id);
       const latest = Number(purchasePrice(state.data.equipment.find(entry => entry.id === item.equipmentId), item.scope || '')) || 0;
       return save('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.equipmentId, groupId: item.groupId, scope: item.scope || '',
-        quantity: item.quantity, unitPrice: latest, spare: item.spare || 0 }, '已帶入最新價格 ' + money(latest) + '。');
+        quantity: item.quantity, unitPrice: latest }, '已帶入最新價格 ' + money(latest) + '。');
     },
     refreshPrices: id => save('refreshPlanPrices', { planId: id, version: selectedPlan().version }, '已全部帶入最新價格。'),
     removeItem: id => {
@@ -4472,6 +4707,7 @@
         return save('confirmPlan', { planId: id, version: selectedPlan().version }, '採購案已確認，可開始配發。');
       }
     },
+    exportPlanPdf: id => printDocument(purchasePdf(planById(id)), planById(id).name + '－選品明細.html'),
     exportPlan: async id => {
       const content = await call('exportPlan', { planId: id });
       const plan = state.data.plans.find(entry => entry.id === id);

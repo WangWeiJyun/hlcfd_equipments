@@ -757,6 +757,34 @@ test('採購配發會防止超發及重複登錄，歷史留存當時名稱', ()
   assert.match(history[0].itemLabel, /R-100/);
 });
 
+test('草稿依系統需要及分配重算備品，選品能整批編輯與排序', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬分配矩陣', active: true });
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId, q1: 3, q2: 3, q3: 3 }] });
+  let plan = act('savePlan', { year, name: '模擬工作表採購', budget: 100000 });
+  const request = () => ({ planId: plan.id, version: plan.version });
+  plan = act('selectItem', { ...request(), equipmentId, quantity: 10, unitPrice: 100, spareMode: 'AUTO' });
+  const items = () => act('dashboard').items.filter(item => item.planId === plan.id);
+  assert.equal(items()[0].spare, 0);
+  plan = act('savePlanKit', { ...request(), kitId: kit.id, level: 1, quantity: 2, unitId });
+  assert.equal(items()[0].spare, 4);
+  plan = act('selectItem', { ...request(), equipmentId: 'equipment-pulley', quantity: 8, unitPrice: 2500, distribution: { 'unit-west': 5 } });
+  assert.equal(items()[1].spare, 3);
+  const [rope, pulley] = items();
+  assert.throws(() => act('editPlanItems', { ...request(), entries: [{ id: rope.id, quantity: 9 }, { id: pulley.id, quantity: 4 }] }), /不可少於分配總數/);
+  assert.deepEqual(items().map(item => item.quantity), [10, 8]);
+  plan = act('editPlanItems', { ...request(), entries: [{ id: rope.id, quantity: 9, unitPrice: 110 }, { id: pulley.id, quantity: 7 }] });
+  assert.deepEqual(items().map(item => [item.quantity, item.spare, item.unitPrice]), [[9, 3, 110], [7, 2, 2500]]);
+  assert.throws(() => act('reorderPlanItems', { ...request(), ids: [rope.id, 'outside'] }), /其他採購案/);
+  plan = act('reorderPlanItems', { ...request(), ids: [pulley.id, rope.id] });
+  assert.deepEqual(items().map(item => item.id), [pulley.id, rope.id]);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.deepEqual(target.act('dashboard').items.filter(item => item.planId === plan.id).map(item => item.id), [pulley.id, rope.id]);
+  plan = act('confirmPlan', request());
+  assert.throws(() => act('reorderPlanItems', { ...request(), ids: [rope.id, pulley.id] }), /已確認/);
+});
+
 test('備品可多買，記錄發到分隊或存入局倉庫，倉庫備品可再調撥到分隊', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬備品系統', active: true }, role.INSTRUCTOR);
