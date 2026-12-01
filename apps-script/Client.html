@@ -2702,9 +2702,10 @@
         // 系統管理員編輯模式：每格為最新數量輸入欄（各顏色合計），儲存時只送出有改動的格子。
         if (editing) {
           const current = entry?.current ?? '';
-          return '<td class="stock-cell" data-state="edit"><input type="number" class="stock-input" min="0" max="100000" step="1" value="' + text(current) + '" data-original="' + text(current) +
+          return '<td class="stock-cell" data-state="edit"><input type="number" inputmode="numeric" class="stock-input" min="0" max="100000" step="1" value="' + text(current) + '" data-original="' + text(current) +
             '" data-unit="' + text(unit.id) + '" data-group="' + text(column.groupId) + '" data-length="' + text(column.length || '') + '" data-size="' + text(column.size || '') +
-            '" data-scope="' + text(column.scope) + '" aria-label="' + text(unit.name + '－' + stockItemName(column)) + '最新數量" placeholder="未回報">' + (entry?.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') + '</td>';
+            '" data-scope="' + text(column.scope) + '" aria-label="' + text(unit.name + '－' + stockItemName(column)) + '最新數量" placeholder="未回報">' +
+            '<small class="stock-standard">標準 ' + (entry?.standard ? amt(entry.standard) : '—') + '</small></td>';
         }
         if (!entry) return filters.kitId ? '<td class="stock-cell" data-state="unknown">未回報</td>' : '<td class="stock-cell" data-state="none">—</td>';
         const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : spareOf(entry) > 0 ? 'spare' : 'ok';
