@@ -1467,7 +1467,7 @@ test('自行申請預設需管理員核准：待審核帳號不能使用，核�
   assert.equal(JSON.stringify(act('dashboard', {}, role.INSTRUCTOR).settings), '{}');
   const data = runtime.read();
   const ctx = { user: { email: 'pending@example.invalid', role: 'SIGNUP' }, now: new Date().toISOString(), id: () => 'signup-' + Math.random().toString(36).slice(2) };
-  assert.equal(FEM.signup(data, ctx, { email: 'pending@example.invalid', unitId: 'unit-west' }).pending, true);
+  assert.equal(FEM.signup(data, ctx, { email: 'pending@example.invalid', unitId: 'unit-west', fullName: '模擬同仁', jobTitle: '隊員' }).pending, true);
   runtime.write(null, data);
   assert.throws(() => act('dashboard', {}, 'pending@example.invalid'), /無權/);
   assert.throws(() => act('approveUser', { email: 'pending@example.invalid' }, role.INSTRUCTOR), /無權/);

@@ -785,7 +785,7 @@ try {
   assert.equal(await approvalToggle.isChecked(), true);
   await page.getByText('目前沒有待審核的申請。').waitFor();
   await approvalToggle.uncheck();
-  await status('已關閉核准：自行申請的帳號驗證後立即啟用。');
+  await status('已關閉核准：完成自行申請後帳號立即啟用。');
   assert.equal(await page.getByLabel('自行申請的帳號需經管理員核准').isChecked(), false);
   await page.getByLabel('自行申請的帳號需經管理員核准').check();
   await status('已開啟：自行申請的帳號需經管理員核准。');
@@ -1076,10 +1076,18 @@ try {
   await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
     if (name === 'loginSend') { sent.push(input.email); return {ok: true, value: {email: input.email}}; }
     if (name === 'signupUnits') return {ok: true, value: [{id: 'unit-east', name: '模擬東區分隊', parentId: ''}, {id: 'unit-west', name: '模擬西區分隊', parentId: ''}]};
-    if (name === 'signupSend') { sent.push('signup:' + input.email + ':' + (input.unitId || input.unitName)); return {ok: true, value: {email: input.email, unitName: input.unitName || '模擬東區分隊'}}; }
+    if (name === 'signupSend') {
+      sent.push('signup:' + input.email + ':' + input.unitId);
+      return {ok: true, value: {email: input.email, unitName: input.unitId === 'unit-east' ? '模擬東區分隊' : '模擬西區分隊'}};
+    }
     if (name === 'signupVerify') {
       if (input.code !== '654321') return {ok: false, error: '驗證碼錯誤，請再確認。'};
-      if (input.email.startsWith('wait')) return {ok: true, value: {pending: true, unitName: '模擬東區分隊'}};
+      return {ok: true, value: {ticket: input.email, unitName: input.email.startsWith('wait') ? '模擬東區分隊' : '模擬西區分隊'}};
+    }
+    if (name === 'signupRegister') {
+      assert.equal(input.fullName, '模擬同仁');
+      assert.equal(input.jobTitle, '隊員');
+      if (input.ticket.startsWith('wait')) return {ok: true, value: {pending: true, unitName: '模擬東區分隊'}};
       signedIn = true;
       return {ok: true, value: session};
     }
@@ -1160,35 +1168,56 @@ try {
   await pilotPage.getByRole('status').getByText('已核准調任。').waitFor();
   assert.equal(await pilotPage.getByRole('button', {name: '核准調任'}).count(), 0);
   await pilotPage.getByRole('button', {name: '登出系統'}).click();
-  // 自行申請帳號：分隊收到含 ?signup 的連結，選擇身分別（清冊沒有時自行輸入單位）並以信箱驗證碼建立帳號。
+  // 一般系統網址可選「申請帳號」。含 ?signup 的網址會直接進入申請。
   await pilotPage.getByRole('button', {name: '申請帳號'}).click();
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
   await pilotPage.getByRole('button', {name: '返回登入'}).click();
-  // 需經核准時：驗證後顯示「申請已送出」，等管理員核准後再登入。
-  await pilotPage.goto(url + '?signup');
-  await pilotPage.getByLabel('身分別（所屬單位）').selectOption('unit-east');
-  await pilotPage.getByLabel('電子信箱').fill('wait@example.invalid');
-  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
-  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
-  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  const register = async (unitId, email, unitName) => {
+    await pilotPage.goto(url + '?signup');
+    const unit = pilotPage.getByLabel('所屬單位');
+    await unit.waitFor();
+    assert.deepEqual(await unit.locator('option').allTextContents(), ['請選擇消防單位', '模擬東區分隊', '模擬西區分隊']);
+    await unit.selectOption(unitId);
+    await pilotPage.getByLabel('電子信箱').fill(email);
+    await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+    await pilotPage.getByRole('status').getByText('驗證碼已寄出，請到信箱查看。').waitFor();
+    assert.equal(sent.at(-1), 'signup:' + email.toLowerCase() + ':' + unitId);
+    assert.equal(await pilotPage.getByLabel('姓名', {exact: true}).count(), 0);
+    await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
+    await pilotPage.getByRole('button', {name: '驗證信箱'}).click();
+    await pilotPage.getByRole('heading', {name: '確認單位與個人資料'}).waitFor();
+    await pilotPage.getByText(unitName, {exact: true}).waitFor();
+    await pilotPage.getByLabel('姓名', {exact: true}).fill('模擬同仁');
+    await pilotPage.getByLabel('職稱', {exact: true}).fill('隊員');
+    await pilotPage.getByRole('button', {name: '確認並送出申請'}).click();
+  };
+  await register('unit-east', 'wait@example.invalid', '模擬東區分隊');
   await pilotPage.getByRole('heading', {name: '申請已送出'}).waitFor();
   await pilotPage.getByText('已收到 wait@example.invalid 申請「模擬東區分隊」的帳號，正在等待管理員核准。').waitFor();
   await pilotPage.getByRole('button', {name: '返回登入'}).click();
-  await pilotPage.goto(url + '?signup');
-  await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
-  const unitPick = pilotPage.getByLabel('身分別（所屬單位）');
-  assert.deepEqual(await unitPick.locator('option').allTextContents(), ['請選擇單位', '模擬東區分隊', '模擬西區分隊', '＋ 清單中沒有，自行輸入單位名稱…']);
-  await unitPick.selectOption('__new__');
-  await pilotPage.getByLabel('單位名稱（例如○○分隊）').fill('模擬北區分隊');
-  await pilotPage.getByLabel('電子信箱').fill('North@Example.invalid');
-  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
-  await pilotPage.getByRole('status').getByText('驗證碼已寄出，請到信箱查看。').waitFor();
-  assert.equal(sent.at(-1), 'signup:north@example.invalid:模擬北區分隊');
-  await pilotPage.getByText('申請「模擬北區分隊」').waitFor();
-  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
-  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  await register('unit-west', 'Member@Example.invalid', '模擬西區分隊');
   await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
   assert.equal(new URL(pilotPage.url()).search, '');
+
+  const member = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  member.setDefaultTimeout(8000);
+  member.on('pageerror', error => errors.push(error.message));
+  await member.goto(url + '?role=UNIT');
+  await member.getByRole('navigation').getByRole('button', { name: '器材現況' }).click();
+  await member.getByRole('button', { name: '單位明細', exact: true }).click();
+  await member.locator('[name="stockUnit"]').selectOption('unit-west');
+  await member.getByRole('button', { name: '編輯本單位最新數量' }).click();
+  assert.equal(await member.locator('[name="stockUnit"]').count(), 0);
+  const scope = await member.locator('.stock-input').evaluateAll(fields => [...new Set(fields.map(field => field.dataset.unit))]);
+  assert.deepEqual(scope, ['unit-east']);
+  const stockField = member.locator('.stock-input[data-group="group-carabiner"]');
+  await stockField.fill('29');
+  await member.getByRole('button', { name: '儲存最新數量' }).click();
+  await member.getByRole('status').getByText('已更新 1 筆最新數量。').waitFor();
+  await member.locator('[name="stockUnit"]').selectOption('unit-east');
+  await member.getByRole('button', { name: '編輯本單位最新數量' }).click();
+  assert.equal(await stockField.inputValue(), '29');
+  await member.close();
 
   // 外部網頁入口（GitHub Pages）：網頁不在 Google 網域，呼叫部署網址時不帶 Google 帳號 Cookie。
   // 桌機 Chrome、iPhone Safari 與 Android Chrome 各跑一次；瀏覽器先放入 Google 帳號 Cookie，確認不會送出。

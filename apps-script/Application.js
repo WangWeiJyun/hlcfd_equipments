@@ -25,7 +25,7 @@ function createFEMApp_() {
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
-    saveStocks: admin,
+    saveStocks: ['ADMIN', 'UNIT'],
     saveSettings: admin,
     approveUser: admin,
     reviewAccountEmail: admin,
@@ -232,7 +232,10 @@ function createFEMApp_() {
             continue;
           }
           if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
-          if (table === 'Users' && column === 'accountId' && value === '') continue;
+          if (table === 'Users' && ['accountId', 'fullName', 'jobTitle'].includes(column)) {
+            if (value !== '') FEM.label(value, column, column === 'accountId' ? 60 : 80);
+            continue;
+          }
           if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
@@ -540,7 +543,7 @@ function createFEMApp_() {
     return { id: quote.id };
   }
 
-  // 自行申請帳號（信箱驗證碼確認後呼叫）：不需登入，只能建立單位填報人帳號；單位名稱不在清冊時新增該單位。
+  // 自行申請帳號只會加入清冊中的單位。
   function signupUnits(runtime) {
     const data = runtime.read();
     return data.Units.filter(unit => unit.active).map(({ id, name, parentId }) => ({ id, name, parentId }));

@@ -1,8 +1,9 @@
-function doGet() {
+function doGet(e) {
   const page = HtmlService.createTemplateFromFile('Index');
   page.styles = HtmlService.createHtmlOutputFromFile('Styles').getContent();
   // 地圖底圖資料（MapData）放在主程式之前，供戰力地圖使用。
-  page.client = HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
+  const signup = e?.parameter?.signup !== undefined ? '<script>window.FEM_SIGNUP = true;</script>' : '';
+  page.client = signup + HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
   return page.evaluate().setTitle('消防局器材需求管理系統')
     .setFaviconUrl('https://wangweijyun.github.io/hlcfd_equipments/favicon.png')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -18,7 +19,8 @@ function api(action, input, sessionToken) {
       if (action === 'loginVerify') return { ok: true, value: mailLoginVerify_(config, input) };
       if (action === 'signupUnits') return { ok: true, value: mailSignupUnits_(config) };
       if (action === 'signupSend') return { ok: true, value: mailSignupSend_(config, input) };
-      if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(config, input) };
+      if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(input) };
+      if (action === 'signupRegister') return { ok: true, value: mailSignupRegister_(config, input) };
       identity = mailSession_(sessionToken);
       if (!identity) return { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
       if (action === 'emailChangeSend' || action === 'emailChangeVerify') {

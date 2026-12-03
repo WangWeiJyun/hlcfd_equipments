@@ -209,9 +209,9 @@
     $('#account-login [name="' + (entered ? 'code' : 'email') + '"]')?.focus();
   }
 
-  // 自行申請帳號：選擇身分別（清冊中的單位，或自行輸入新單位），填信箱後寄送驗證碼，輸入驗證碼即建立單位填報人帳號並登入。
-  // 網址加上 ?signup 會直接開啟申請畫面，方便傳連結給各分隊。
-  let signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
+  // 分享一般系統網址可從登入頁申請。含 ?signup 的網址直接開啟申請。
+  const emptySignup = () => ({ units: null, email: '', unitId: '', unitName: '', ticket: '' });
+  let signup = emptySignup();
   async function showSignup(step = 'unit') {
     Object.assign(state, initialState(), { busy: state.busy });
     signedIn = false;
@@ -220,58 +220,60 @@
     $('#identity').replaceChildren();
     $('#account').replaceChildren();
     if (!signup.units) signup.units = await call('signupUnits');
-    const units = unitTree(signup.units.map(unit => ({ ...unit, active: true })));
-    const unitSelect = '<label>身分別（所屬單位）<select name="unitId" required>' + option('請選擇單位', '', signup.unitId) +
-      units.map(({ unit, depth }) => option('\u3000'.repeat(depth) + unit.name, unit.id, signup.unitId)).join('') +
-      option('＋ 清單中沒有，自行輸入單位名稱…', '__new__', signup.unitId || (signup.unitName ? '__new__' : '')) + '</select></label>';
-    const first = form('signup-form', unitSelect +
-      '<div id="signup-new"' + (signup.unitName ? '' : ' hidden') + '>' + input('unitName', '單位名稱（例如○○分隊）', signup.unitName, 'text', 'maxlength="120"') +
-        help('新單位會加入消防單位清冊，管理員之後可調整隸屬的大隊。') + '</div>' +
+    const units = unitTree(signup.units);
+    const confirmation = '<p>申請單位 <strong>' + text(signup.unitName) + '</strong></p><p class="muted">' + text(signup.email) + '</p>';
+    const edit = action('修改單位或信箱', 'openSignup', '');
+    const first = form('signup-form',
+      select('unitId', '所屬單位', units.map(({ unit, depth }) => [unit.id, unitIndent(depth) + unit.name]), signup.unitId, '請選擇消防單位') +
       input('email', '電子信箱', signup.email, 'email', 'required maxlength="254" autocomplete="email" inputmode="email"') +
-      help('系統會寄送 6 位數驗證碼到這個信箱，確認是您本人後建立帳號；若管理員設定需經核准，核准後才能登入。自行申請的帳號為單位填報人，可填報需求、回報調查與查看器材現況；其他角色請聯絡管理員。') +
       '<div class="buttons">' + btn('寄送驗證碼', 'primary') + action('返回登入', 'loginChange', '') + '</div>');
-    const second = form('signup-code', help('驗證碼已寄到 ' + signup.email + '（申請「' + signup.label + '」），10 分鐘內有效。找不到信時請查看垃圾郵件。') +
-      input('code', '6 位數驗證碼', '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') +
-      '<div class="buttons">' + btn('建立帳號並登入', 'primary') + action('修改資料', 'openSignup', '') + '</div>');
-    $('#screen').innerHTML = panel('申請帳號', stack(step === 'code' ? second : first));
-    const select = $('#signup-form [name="unitId"]');
-    select?.addEventListener('change', () => {
-      const custom = select.value === '__new__';
-      $('#signup-new').hidden = !custom;
-      $('#signup-form [name="unitName"]').required = custom;
-      if (custom) $('#signup-form [name="unitName"]').focus();
-    });
-    if (select && signup.unitName) $('#signup-form [name="unitName"]').required = true;
+    const second = form('signup-code', confirmation + codeInput() +
+      help('驗證碼 10 分鐘內有效。若未收到信，請查看垃圾郵件。') +
+      '<div class="buttons">' + btn('驗證信箱', 'primary') + action('重新寄送驗證碼', 'signupResend', '') + edit + '</div>');
+    const profileFields = form('signup-profile', confirmation +
+      input('fullName', '姓名', '', 'text', 'required maxlength="80" autocomplete="name"') +
+      input('jobTitle', '職稱', '', 'text', 'required maxlength="80" autocomplete="organization-title"') +
+      '<div class="buttons">' + btn('確認並送出申請', 'primary') + edit + '</div>');
+    const screens = { unit: ['申請帳號', first, 'unitId'], code: ['驗證信箱', second, 'code'],
+      profile: ['確認單位與個人資料', profileFields, 'fullName'] };
+    const [title, content, focus] = screens[step];
+    $('#screen').innerHTML = panel(title, content);
     bind('signup-form', async f => {
-      const custom = f.get('unitId') === '__new__';
-      signup = { ...signup, email: String(f.get('email')).trim().toLowerCase(), unitId: custom ? '' : String(f.get('unitId')), unitName: custom ? String(f.get('unitName') || '').trim() : '' };
-      if (custom && !signup.unitName) throw new Error('請輸入單位名稱。');
-      const sent = await call('signupSend', { email: signup.email, unitId: signup.unitId, unitName: signup.unitName });
-      signup.label = sent.unitName;
+      const email = String(f.get('email')).trim().toLowerCase();
+      const unitId = String(f.get('unitId'));
+      const sent = await call('signupSend', { email, unitId });
+      signup = { ...signup, email, unitId, unitName: sent.unitName, ticket: '' };
       await showSignup('code');
       notify('驗證碼已寄出，請到信箱查看。');
     });
     bind('signup-code', async f => {
-      const result = await call('signupVerify', { email: signup.email, code: String(f.get('code')).trim() });
+      const verified = await call('signupVerify', { email: signup.email, code: String(f.get('code')).trim() });
+      signup.ticket = verified.ticket;
+      signup.unitName = verified.unitName;
+      await showSignup('profile');
+    });
+    bind('signup-profile', async f => {
+      const result = await call('signupRegister', { ticket: signup.ticket, fullName: f.get('fullName'), jobTitle: f.get('jobTitle') });
       loginEmail = signup.email;
       keep('fem-login-email', loginEmail);
-      try { window.history.replaceState(null, '', location.pathname); } catch { /* 網址無法修改時不影響使用。 */ }
-      // 需經管理員核准：顯示已送出，核准後再以信箱驗證碼登入。
+      signup = emptySignup();
+      try {
+        const url = new URL(location.href);
+        url.searchParams.delete('signup');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      } catch { /* 網址無法修改時不影響使用。 */ }
       if (result && typeof result === 'object' && result.pending) {
-        const label = signup.label;
-        signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
-        $('#screen').innerHTML = panel('申請已送出', stack('<p class="signup-done">已收到 ' + text(loginEmail) + ' 申請「' + text(result.unitName || label) + '」的帳號，正在等待管理員核准。</p>' +
+        $('#screen').innerHTML = panel('申請已送出', stack('<p class="signup-done">已收到 ' + text(loginEmail) + ' 申請「' + text(result.unitName) + '」的帳號，正在等待管理員核准。</p>' +
           help('管理員核准後，使用這個信箱收取驗證碼登入。') + '<div class="buttons">' + action('返回登入', 'loginChange', '') + '</div>'));
         notify('申請已送出，等待管理員核准。');
         return;
       }
       setSession(result);
       loginShown = false;
-      signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
       await load();
       notify('帳號已建立，歡迎使用。');
     });
-    $('#screen ' + (step === 'code' ? '[name="code"]' : '[name="unitId"]'))?.focus();
+    $('#screen [name="' + focus + '"]')?.focus();
   }
 
   // 與伺服器往返時在畫面頂端顯示進度條，讓使用者知道系統正在處理。
@@ -311,7 +313,7 @@
       if (response.login) {
         setSession('');
         // 分隊收到的申請連結（網址含 ?signup）直接開啟申請帳號畫面。
-        if (new URL(location.href).searchParams.has('signup') && !loginShown) showSignup().catch(error => notify(error.message, true));
+        if (!loginShown && (window.FEM_SIGNUP === true || new URL(location.href).searchParams.has('signup'))) showSignup().catch(error => notify(error.message, true));
         else showLogin();
       }
       throw new Error(response.error);
@@ -2425,7 +2427,7 @@
       '<div class="table-wrap"><table class="survey-table"><thead><tr><th scope="col">器材</th><th scope="col">標準</th><th scope="col">現有數量</th><th scope="col">缺額</th><th scope="col">目前紀錄</th></tr></thead><tbody>' +
       rows + '</tbody></table></div><div class="buttons">' + btn('送出回報', 'primary') + action('取消', 'cancelSurveyAnswer', '') + '</div>') + '</section>';
   }
-  const stockSourceNames = { SURVEY: '調查', DEMAND: '需求填報', ALLOCATION: '配發', ADMIN: '管理員修正' };
+  const stockSourceNames = { SURVEY: '調查', DEMAND: '需求填報', ALLOCATION: '配發', ADMIN: '管理員修正', UNIT: '單位修正' };
   function surveys() {
     const pending = pendingSurveys();
     const list = surveyList();
@@ -2672,12 +2674,13 @@
     }).sort((a, b) => b.short - a.short || stockItemName(a).localeCompare(stockItemName(b), 'zh-Hant'));
   }
   const costText = entry => !entry.price ? '未設定單價' : entry.low === entry.high ? money(entry.low) : money(entry.low) + '～' + amt(entry.high);
-  function stockFilters(prefix, values, withCategory) {
+  function stockFilters(prefix, values, withCategory, ownUnit = false) {
     const sections = brigades(directoryUnits()).filter(section => section.head);
     const units = stockUnits(values.brigadeId, '');
     return '<div class="filter-row" data-stock-filters>' +
-      (sections.length ? select(prefix + 'Brigade', '大隊', [['', '全部大隊'], ...sections.map(section => [section.head.id, section.name])], values.brigadeId) : '') +
-      select(prefix + 'Unit', '單位', [['', '全部單位'], ...units.map(unit => [unit.id, unit.name])], values.unitId) +
+      (ownUnit ? '' : sections.length ? select(prefix + 'Brigade', '大隊', [['', '全部大隊'], ...sections.map(section => [section.head.id, section.name])], values.brigadeId) : '') +
+      (ownUnit ? '<p>編輯單位 <strong>' + text(unitName(values.unitId)) + '</strong></p>' :
+        select(prefix + 'Unit', '單位', [['', '全部單位'], ...units.map(unit => [unit.id, unit.name])], values.unitId)) +
       select(prefix + 'Kit', '系統', [['', '全部器材'], ...state.data.kits.filter(kit => kit.active).map(kit => [kit.id, kit.name])], values.kitId) +
       (withCategory ? select(prefix + 'Category', '種類', [['', '全部種類'], ...Object.entries(categoryNames)], values.category) : '') + '</div>';
   }
@@ -2698,10 +2701,13 @@
     });
   }
   function stock() {
-    const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
+    const canEdit = isAdmin() || isUnit();
+    const editing = canEdit && state.stockEdit && state.stockView === 'matrix';
+    const ownUnit = editing && isUnit();
+    const filters = { brigadeId: ownUnit ? '' : state.stockBrigade, unitId: ownUnit ? state.data.user.unitId : state.stockUnit,
+      kitId: state.stockKit, category: state.stockCategory };
     const rows = stockRows(filters, true);
     const ranking = shortageRanking(rows, filters.category);
-    const editing = state.stockEdit && state.data.user.role === 'ADMIN' && state.stockView === 'matrix';
     const units = stockUnits(filters.brigadeId, filters.unitId);
     const reported = units.filter(unit => rows.some(entry => entry.unitId === unit.id && entry.current !== null)).length;
     const low = ranking.reduce((sum, entry) => sum + entry.low, 0), high = ranking.reduce((sum, entry) => sum + entry.high, 0);
@@ -2722,7 +2728,7 @@
       '<tr class="' + (section.head && !depth ? 'brigade-row' : 'unit-row') + '" style="--brigade:' + section.color + '"><th scope="row"><span class="unit-label" style="padding-left:' + Math.max(0, depth - 1) * .9 + 'rem">' + text(unit.name) + '</span></th>' +
       columns.map(column => {
         const entry = byUnit.get(unit.id + '/' + stockItemKey(column));
-        // 系統管理員編輯模式：每格為最新數量輸入欄（各顏色合計），儲存時只送出有改動的格子。
+        // 編輯模式只送出有改動的格子，每格為各顏色合計。
         if (editing) {
           const current = entry?.current ?? '';
           return '<td class="stock-cell" data-state="edit"><input type="number" inputmode="numeric" class="stock-input" min="0" max="100000" step="1" value="' + text(current) + '" data-original="' + text(current) +
@@ -2737,13 +2743,13 @@
           (spareOf(entry) > 0 ? '<small class="spare-note">備品 ' + amt(spareOf(entry)) + '</small>' : '') + '</td>';
       }).join('') + '</tr>').join('')).join('') + '</tbody></table></div>' +
       (!filters.kitId && ranking.length > 30 ? help('依缺額選列前 30 項，同一器材的主件與耗材一起顯示。可用系統或標籤篩選查看其他器材。') : '') : '<p class="empty">目前沒有符合篩選的器材。</p>';
-    const adminTools = state.data.user.role === 'ADMIN' && state.stockView === 'matrix' && columns.length ? '<div class="buttons stock-edit-tools">' + (editing
+    const editTools = canEdit && state.stockView === 'matrix' && (editing || columns.length || isUnit()) ? '<div class="buttons stock-edit-tools">' + (editing
       ? '<button type="button" class="btn small primary" data-stock-save>儲存最新數量</button><button type="button" class="btn small" data-stock-edit="off">取消</button>'
-      : '<button type="button" class="btn small" data-stock-edit="on">編輯最新數量</button>') + '</div>' : '';
+      : '<button type="button" class="btn small" data-stock-edit="on">' + (isUnit() ? '編輯本單位最新數量' : '編輯最新數量') + '</button>') + '</div>' : '';
     return stack('<div class="toolbar">' + tagFilterBar() + '</div>' + '<section class="panel"><div class="panel-head"><h2>器材現況</h2>' + toggle + '</div>' +
-      stockFilters('stock', filters, true) + metrics + adminTools + (editing ? help('依各欄計量單位修改現有數量（各顏色合計）。確認沒有庫存時請填 0。數量高於標準時，超出部分會列為該單位的備品。') : '') +
+      stockFilters('stock', filters, true, ownUnit) + metrics + editTools + (editing ? help('依各欄計量單位修改現有數量（各顏色合計）。確認沒有庫存時請填 0。數量高於標準時，超出部分會列為該單位的備品。') : '') +
       (state.stockView === 'matrix' ? matrix : rankTable) +
-      help('最新數量來自調查回報、需求填報的已有或現有數量、配發紀錄與管理員修正；標準依建議配發等級×套數、器材建議量與個人裝備每人配發量計算。未回報的單位以 0 計入缺額。最新數量超出標準的部分列為「備品」，所有人都看得到，缺額時可先向有備品的單位調度。') + '</section>');
+      help('最新數量來自調查回報、需求填報的已有或現有數量、配發紀錄與單位或管理員修正；標準依建議配發等級×套數、器材建議量與個人裝備每人配發量計算。未回報的單位以 0 計入缺額。最新數量超出標準的部分列為「備品」，所有人都看得到，缺額時可先向有備品的單位調度。') + '</section>');
   }
   function bindStock() {
     // 篩選列與檢視切換每次重畫都是新元素，直接綁在元素上，不會重複累積。
@@ -3615,16 +3621,18 @@
     const data = state.data;
     const role = entry?.role || 'UNIT';
     const accountHeaders = ['登記信箱', '角色', '所屬單位', '狀態', '操作'];
-    const accountRows = data.users.map(user => rowHtml(accountHeaders, [text(user.email), text(roleLabels[user.role]),
+    const accountRows = data.users.map(user => rowHtml(accountHeaders, [text(user.email) +
+      (user.fullName ? '<small class="item-spec">' + text([user.fullName, user.jobTitle].filter(Boolean).join('・')) + '</small>' : ''), text(roleLabels[user.role]),
       text(label(data.units, user.unitId || user.accountUnitId)), user.pending === true ? tag('待審核', 'warn') : user.active ? tag('啟用') : tag('停用', true),
       '<div class="buttons">' + action('編輯', 'editUser', user.email) + (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])).join('');
     // 自行申請帳號的核准：開關與待審核名單（核准即啟用，拒絕即刪除申請）。
     const pendingUsers = data.users.filter(user => user.pending === true);
     const approvalOn = data.settings?.signupApproval !== false;
     const approval = panel('自行申請帳號', stack('<label class="inline switch-line"><input type="checkbox" data-signup-approval' + (approvalOn ? ' checked' : '') + '>自行申請的帳號需經管理員核准</label>' +
-      help(approvalOn ? '開啟中：申請者驗證信箱後列入下方待審核名單，並寄信通知管理員；核准後才能登入。' : '關閉中：申請者驗證信箱後立即建立帳號並登入。') +
-      help('申請連結：在系統網址最後加上 ?signup 傳給各分隊。自行申請的帳號一律為單位填報人。') +
-      (pendingUsers.length ? table(['申請信箱', '申請單位', '操作'], pendingUsers.map(user => [text(user.email), text(user.unitId ? label(data.units, user.unitId) : '—'),
+      help(approvalOn ? '申請者驗證信箱並填好個人資料後，列入待審核名單。核准後即可登入。' : '申請者驗證信箱並填好個人資料後，立即建立帳號並登入。') +
+      help('分享完整系統網址，請同仁在登入頁按「申請帳號」。') +
+      (pendingUsers.length ? table(['姓名', '職稱', '申請信箱', '申請單位', '操作'], pendingUsers.map(user => [
+        text(user.fullName || '—'), text(user.jobTitle || '—'), text(user.email), text(label(data.units, user.unitId)),
         '<div class="buttons">' + action('核准', 'approveUser', user.email, 'small primary') + action('拒絕', 'rejectUser', user.email, 'small danger') + '</div>'])) :
         '<p class="empty">目前沒有待審核的申請。</p>')));
     const emailChanges = data.users.filter(user => user.pendingEmail);
@@ -3639,6 +3647,8 @@
         action('核准調任', 'approveUnitTransfer', transfer.id, 'small primary') + action('拒絕調任', 'rejectUnitTransfer', transfer.id) + '</div>'
       ]), '目前沒有待審核的單位變更。'));
     const accounts = panel('帳號與角色', form('user-form', group(input('email', '電子信箱（建議用 Gmail）', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
+      input('fullName', '姓名', entry?.fullName, 'text', 'maxlength="80"') +
+      input('jobTitle', '職稱', entry?.jobTitle, 'text', 'maxlength="80"') +
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
       select('unitId', '填報單位', unitOptions(entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>' +
@@ -3944,6 +3954,8 @@
     };
     const current = directory.get(user.membershipUnitId);
     const account = panel('個人帳號', '<dl><dt>登記信箱</dt><dd>' + text(user.email) +
+      (user.fullName ? '</dd><dt>姓名</dt><dd>' + text(user.fullName) : '') +
+      (user.jobTitle ? '</dd><dt>職稱</dt><dd>' + text(user.jobTitle) : '') +
       '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>');
     const history = state.data.myUnitTransfers || [];
     const destinations = [...directory.values()].filter(unit => unit.active && unit.id !== user.membershipUnitId);
@@ -4815,8 +4827,9 @@
       toggle();
     }
     document.querySelector('[data-signup-approval]')?.addEventListener('change', event => run(() =>
-      save('saveSettings', { signupApproval: event.target.checked }, event.target.checked ? '已開啟：自行申請的帳號需經管理員核准。' : '已關閉核准：自行申請的帳號驗證後立即啟用。'), event.target));
-    bind('user-form', f => save('saveUser', { email: f.get('email'), role: f.get('role'), active: f.has('active'), unitId: f.get('unitId'), accountUnitId: f.get('accountUnitId') },
+      save('saveSettings', { signupApproval: event.target.checked }, event.target.checked ? '已開啟：自行申請的帳號需經管理員核准。' : '已關閉核准：完成自行申請後帳號立即啟用。'), event.target));
+    bind('user-form', f => save('saveUser', { email: f.get('email'), role: f.get('role'), active: f.has('active'), unitId: f.get('unitId'), accountUnitId: f.get('accountUnitId'),
+        fullName: f.get('fullName'), jobTitle: f.get('jobTitle') },
       '帳號已儲存。', () => { state.user = null; }));
     let verifiedTarget = '';
     bind('email-change-send', async f => {
@@ -5051,6 +5064,10 @@
     rejectEmailChange: id => reviewEmail(id, false),
     loginChange: () => { showLogin(); },
     openSignup: () => showSignup(),
+    signupResend: async () => {
+      await call('signupSend', { email: signup.email, unitId: signup.unitId });
+      notify('驗證碼已重新寄出，請到信箱查看。');
+    },
     approveUser: id => save('approveUser', { email: id }, '已核准 ' + id + '，對方現在可以用信箱驗證碼登入。'),
     rejectUser: id => {
       if (!confirm('確定拒絕 ' + id + ' 的帳號申請？申請會被刪除，對方之後可重新申請。')) return;
