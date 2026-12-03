@@ -121,60 +121,57 @@ function mailNewSession_(email, epoch = '') {
   return token;
 }
 
-// 自行申請帳號：選擇身分別（單位）並填信箱，寄送驗證碼確認信箱屬於本人後建立單位填報人帳號並登入。
+// 驗證信箱後發出一次性申請憑證。建立帳號時從憑證讀取信箱與單位。
 function mailSignupUnits_(config) {
   return createFEMApp_().signupUnits(runtime_(config));
 }
 
 function mailSignupSend_(config, input) {
-  const request = { email: input?.email, unitId: String(input?.unitId || ''), unitName: String(input?.unitName || '') };
-  const checked = createFEMApp_().signupCheck(runtime_(config), request);
   return lock_(() => {
-    const cache = CacheService.getScriptCache();
-    FEM.ensure(!cache.get('signup-wait:' + checked.email), '驗證碼已寄出，請稍候 1 分鐘再重新寄送。');
-    cache.put('signup-wait:' + checked.email, '1', mailLogin_.resendSeconds);
-    FEM.ensure(MailApp.getRemainingDailyQuota() > 0, '今日寄信額度已用完，請明天再試或聯絡管理員。');
-    const code = loginCode_();
-    const expires = Date.now() + mailLogin_.codeSeconds * 1000;
-    cache.put('signup-code:' + checked.email, JSON.stringify({ hash: loginDigest_(code), tries: 0, expires, unitId: request.unitId, unitName: request.unitName }), mailLogin_.codeSeconds);
-    const title = config.environment === 'PROD' ? '消防器材需求管理系統' : '消防器材需求管理系統（開發版）';
-    MailApp.sendEmail({ to: checked.email, name: title, subject: title + '申請帳號驗證碼 ' + code,
-      body: '您正在申請「' + checked.unitName + '」的帳號，驗證碼：' + code + '\n\n10 分鐘內有效。若不是您本人操作，請忽略這封信。' });
+    const checked = createFEMApp_().signupCheck(runtime_(config), input);
+    sendAccountCode_(config, 'signup-code:' + checked.email, checked.email, '申請「' + checked.unitName + '」的驗證碼', checked);
     return { email: checked.email, unitName: checked.unitName };
   });
 }
 
-function mailSignupVerify_(config, input) {
-  const email = FEM.email(input?.email);
-  const code = String(input?.code ?? '').trim();
-  const pending = lock_(() => {
+function mailSignupVerify_(input) {
+  return lock_(() => {
     const cache = CacheService.getScriptCache();
-    const key = 'signup-code:' + email;
-    const raw = cache.get(key);
-    FEM.ensure(raw, '驗證碼已失效，請重新寄送。');
-    const entry = JSON.parse(raw);
-    if (!/^\d{6}$/.test(code) || loginDigest_(code) !== entry.hash) {
-      entry.tries++;
-      const remaining = Math.floor((entry.expires - Date.now()) / 1000);
-      if (entry.tries >= mailLogin_.attempts || remaining < 1) {
-        cache.remove(key);
-        FEM.ensure(false, '驗證碼錯誤次數過多，請重新寄送。');
-      }
-      cache.put(key, JSON.stringify(entry), remaining);
-      FEM.ensure(false, '驗證碼錯誤，請再確認。');
-    }
+    const key = 'signup-code:' + FEM.email(input?.email);
+    const { email, unitId, unitName } = verifyAccountCode_(key, input?.code);
+    const ticket = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+    const expires = Date.now() + mailLogin_.codeSeconds * 1000;
+    cache.put('signup-ticket:' + loginDigest_(ticket), JSON.stringify({ email, unitId, expires }), mailLogin_.codeSeconds);
     cache.remove(key);
-    return entry;
+    return { ticket, unitName };
   });
+}
+
+function mailSignupRegister_(config, input) {
+  const expired = '申請驗證已失效，請重新寄送驗證碼。';
+  FEM.ensure(typeof input?.ticket === 'string' && /^[0-9a-f]{64}$/.test(input.ticket), expired);
+  const key = 'signup-ticket:' + loginDigest_(input.ticket);
+  const cache = CacheService.getScriptCache();
+  const raw = cache.get(key);
+  FEM.ensure(raw, expired);
+  const { email, unitId, expires } = JSON.parse(raw);
+  FEM.ensure(expires > Date.now(), expired);
   const app = createFEMApp_();
-  const result = app.register(runtime_(config), { email, unitId: pending.unitId, unitName: pending.unitName });
+  // register 會在寫入鎖內再次檢查信箱與單位，同一個信箱只能完成一次申請。
+  const result = app.register(runtime_(config), { email, unitId, fullName: input.fullName, jobTitle: input.jobTitle });
+  cache.remove(key);
   if (!result.pending) return mailNewSession_(email, result.epoch || '');
-  // 需經核准：通知管理員，申請者等核准後再以信箱驗證碼登入。
-  const admins = app.adminEmails(runtime_(config));
-  if (admins.length && MailApp.getRemainingDailyQuota() > 0) {
-    const title = config.environment === 'PROD' ? '消防器材需求管理系統' : '消防器材需求管理系統（開發版）';
-    MailApp.sendEmail({ to: admins.join(','), name: title, subject: title + '有新的帳號申請待審核',
-      body: email + ' 申請「' + result.unitName + '」的單位填報人帳號。\n\n請登入系統，在「帳號與備份」的待審核帳號按「核准」或「拒絕」。' });
+
+  // 寄信通知失敗時，申請仍保留在管理員的待審核清單。
+  try {
+    const admins = app.adminEmails(runtime_(config)).slice(0, Math.min(50, MailApp.getRemainingDailyQuota()));
+    if (admins.length) {
+      const title = config.environment === 'PROD' ? '消防器材需求管理系統' : '消防器材需求管理系統（開發版）';
+      MailApp.sendEmail({ to: admins.join(','), name: title, subject: title + '有新的帳號申請待審核',
+        body: email + ' 申請「' + result.unitName + '」的單位填報人帳號。\n\n請登入系統，在「帳號與備份」的待審核帳號按「核准」或「拒絕」。' });
+    }
+  } catch (error) {
+    console.error(error);
   }
   return { pending: true, unitName: result.unitName };
 }
