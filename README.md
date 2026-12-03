@@ -58,5 +58,6 @@ npm run test:browser
 
 - [需求規格與角色權限](docs/requirements.md)
 - [Google Sheets 資料庫架構](docs/database.md)
+- [消防局共用核心與分隊系統接入規格](docs/fire-department-core.md)
 - [開發環境設定、clasp 與跨帳號搬遷](docs/environment.md)
 - [測試結果及 Google 服務待驗證項目](docs/test-results.md)
