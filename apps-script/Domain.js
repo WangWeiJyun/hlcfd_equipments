@@ -132,7 +132,7 @@ const FEM = (() => {
     data.Audit.push({ id: context.id(), action, entityId: id, by: context.user.email, at: context.now });
   }
 
-  function authorize(data, identity, allowed) {
+  function authorize(data, identity, allowed, view) {
     ensure(identity, '無法辨識登入身分，請使用已授權的 Google 帳號。');
     const address = typeof identity === 'string' ? identity.trim().toLowerCase() : identity.email;
     const user = data.Users.find(entry => entry.email === address);
@@ -142,9 +142,21 @@ const FEM = (() => {
       error.login = true;
       throw error;
     }
-    ensure(user?.active && allowed.includes(user.role), '此帳號無權限執行這項操作。');
-    if (user.role === 'UNIT') ensure(row(data.Units, user.unitId, '填報單位').active, '填報單位已停用。');
-    return user;
+    ensure(user?.active, '此帳號無權限執行這項操作。');
+    const effective = viewAs(data, user, view);
+    ensure(allowed.includes(effective.role), effective.viewing ? '目前的「' + roleNames[effective.role] + '」視角無法執行這項操作，請切換視角。' : '此帳號無權限執行這項操作。');
+    if (effective.role === 'UNIT') ensure(row(data.Units, effective.unitId, '填報單位').active, effective.viewing ? '視角單位已停用。' : '填報單位已停用。');
+    return effective;
+  }
+
+  // 管理員可切換成其他角色的視角操作（例如代分隊填報）。權限與資料範圍依切換後的角色計算，異動紀錄仍記在管理員帳號。
+  const roleNames = { ADMIN: '系統管理員', INSTRUCTOR: '教官團', PROCUREMENT: '採購承辦人', UNIT: '單位填報人', VIEWER: '唯讀查詢人' };
+  function viewAs(data, user, view) {
+    if (!view || view.role === undefined || view.role === 'ADMIN') return user;
+    ensure(typeof view === 'object' && user.role === 'ADMIN', '只有系統管理員可以切換角色視角。');
+    ensure(roles.includes(view.role), '視角角色有誤。');
+    const unitId = view.role === 'UNIT' ? row(data.Units, view.unitId, '視角單位').id : '';
+    return { ...user, role: view.role, unitId, viewing: true };
   }
 
   function active(value) {
@@ -1448,6 +1460,12 @@ const FEM = (() => {
     if (!user.accountId) user.accountId = context.id();
     const transfer = newTransfer(data, context, user, fromUnitId, destination);
     audit(data, context, 'REQUEST_UNIT_TRANSFER', transfer.id);
+    // 系統管理員的所屬單位不影響權限，直接生效，不必再審核或重新登入。
+    if (user.role === 'ADMIN') {
+      user.accountUnitId = destination.id;
+      finishTransfer(transfer, context, 'APPROVED');
+      audit(data, context, 'APPROVE_UNIT_TRANSFER', transfer.id);
+    }
     return transfer;
   }
 

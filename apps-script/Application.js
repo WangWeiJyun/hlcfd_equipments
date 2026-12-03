@@ -81,7 +81,7 @@ function createFEMApp_() {
     if (canReport) for (const plan of data.Plans.filter(plan => plan.status === 'DRAFT')) {
       FEM.syncPlanSpares({ ...data, PlanItems: planItems }, plan.id);
     }
-    const publicAccount = ({ authEpoch, ...entry }) => ({ ...entry, membershipUnitId: FEM.membershipUnit(entry) });
+    const publicAccount = ({ authEpoch, ...entry }) => ({ ...entry, membershipUnitId: entry.viewing ? entry.accountUnitId || '' : FEM.membershipUnit(entry) });
     const unitTransfers = [...data.UnitTransfers].reverse();
     return { environment, user: publicAccount(user), history, demands, surveys,
       myUnitTransfers: user.accountId ? unitTransfers.filter(transfer => transfer.accountId === user.accountId).slice(0, 20) : [],
@@ -496,9 +496,12 @@ function createFEMApp_() {
   function dispatch(runtime, identity, action, input = {}, reply = {}) {
     FEM.ensure(Object.prototype.hasOwnProperty.call(actions, action), '查無此操作。');
     FEM.ensure(input && typeof input === 'object' && !Array.isArray(input), '請求格式有誤。');
+    // viewAs：管理員切換的角色視角，不屬於各操作的輸入內容。
+    const { viewAs, ...payload } = input;
+    input = payload;
     return runtime.lock(() => {
       const before = runtime.read();
-      const user = FEM.authorize(before, identity, actions[action]);
+      const user = FEM.authorize(before, identity, actions[action], viewAs);
       const context = { user, now: runtime.now(), id: runtime.id };
       if (action === 'dashboard') return dashboard(before, user, runtime.environment);
       if (action === 'exportPlan') return FEM.exportPlan(before, input.planId);
@@ -514,7 +517,7 @@ function createFEMApp_() {
       const data = structuredCopy(before);
       const result = change(runtime, before, data, context, action, input);
       try {
-        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles), runtime.environment);
+        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles, viewAs), runtime.environment);
       } catch (error) {
         // 例如管理員停用自己的帳號：異動已完成，畫面資料改由前端重新讀取並顯示權限訊息。
         if (error.name !== 'BusinessError') throw error;

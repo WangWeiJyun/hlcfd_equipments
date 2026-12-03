@@ -72,6 +72,13 @@ main { width: 100%; max-width: 1440px; margin-inline: auto; padding: 1rem clamp(
 .environment { display: inline-block; padding: .2rem .6rem; border-radius: 99px; color: #345044; background: #e1ebd4; font-size: .76rem; font-weight: 650; }
 /* 頁面頂端：環境標示；手機另顯示目前帳號與登出（桌機在側欄）。 */
 .topline { display: flex; align-items: center; gap: .6rem; min-height: 28px; }
+.account .btn.small { padding: .2rem .6rem; }
+/* 角色視角：切換中常駐提示，避免忘記自己正以其他角色操作。 */
+.view-bar { margin: .5rem 0 0; padding: .7rem .9rem; border: 1px solid #e3c27a; border-left: 5px solid var(--warn); border-radius: 10px; background: var(--warn-bg); display: grid; gap: .55rem; }
+.view-bar .view-note { margin: 0; color: var(--ink); }
+.view-bar .view-note strong { display: block; color: var(--warn); }
+.view-bar .fields { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.view-bar .buttons { margin: 0; }
 .account { display: none; }
 #demo-switch { float: right; }
 #demo-switch label { display: flex; flex-flow: row wrap; align-items: center; gap: .5rem; }
