@@ -38,11 +38,11 @@
 
 ## 教官團與分隊的 Gmail 試用版
 
-使用已在私人 DEV 驗證的試算表、附件資料夾與模擬清冊。擁有者先在私人 DEV 的「帳號與備份」新增成員 Gmail 並勾選「啟用」。教官選「教官團」，分隊選「單位填報人」並指定所屬分隊。名單與試算表留在 Google 帳號內。擁有者自行將試用網址提供給要參與的成員。
+使用已在私人 DEV 驗證的試算表、附件資料夾與模擬清冊。擁有者先在私人 DEV 的「帳號與備份」新增成員 Gmail 並勾選「啟用」。教官選「教官團」，分隊選「單位填報人」，並分別指定帳號使用的單位。名單與試算表留在 Google 帳號內。擁有者自行將試用網址提供給要參與的成員。
 
 1. 在已綁定的原 Codespace 更新 `feat/fire-equipment-mvp`，執行 `npm run deploy:pilot -- 你的Gmail地址`。此指令需要現有的 `fem-dev` clasp 授權。
 2. 指令核對帳號及私人 DEV 綁定，建立或更新版本化部署，回讀版本內容與部署清單後印出主系統的 `/exec`。版本化期間工具會暫時更新編輯器中的原始碼，請待指令結束再編輯、同步或使用 `/dev`。結束時會還原發版前的私人 DEV 原始碼。若作業中斷，保留 `.personal-dev/pilot-release/`，從同一個 Codespace 重跑以恢復；遇到其他人的遠端修改時先核對差異。
-3. 成員開啟網址後輸入名單上的信箱，按「寄送驗證碼」，再輸入信中的 6 位數驗證碼登入。分隊人員也可自行申請：把網址加上 `?signup`（例如 `…/exec?signup`；一般瀏覽器試用入口則在 `continue=` 的網址最後加上 `%3Fsignup`）傳給各分隊，對方選擇所屬單位、填信箱並輸入驗證碼後，即建立單位填報人帳號。預設需經管理員在「帳號與備份」核准後才能登入（系統會寄信通知管理員），可在同一頁關閉核准。驗證碼 10 分鐘內有效，同一組最多輸錯 5 次，同一信箱 1 分鐘內只能寄送一次。登入狀態保存在該瀏覽器 30 天；按「登出系統」、帳號被停用或刪除時立即失效。不需先登入 Google，手機同時登入多個 Google 帳號也能使用。
+3. 成員開啟網址後輸入登記信箱，再填入收到的 6 位數驗證碼。「我的帳號」可查看所屬單位，並申請調任或變更信箱。分隊人員也可自行申請：把網址加上 `?signup`（例如 `…/exec?signup`；一般瀏覽器試用入口則在 `continue=` 的網址最後加上 `%3Fsignup`）傳給各分隊，對方選擇所屬單位、填信箱並輸入驗證碼後，即建立單位填報人帳號。預設需經管理員在「帳號與備份」核准後才能登入（系統會寄信通知管理員），可在同一頁關閉核准。驗證碼 10 分鐘內有效，同一組最多輸錯 5 次，重新寄送須間隔 1 分鐘。登入狀態保存在該瀏覽器 30 天；按「登出系統」、帳號被停用或刪除時立即失效。不需先登入 Google，手機同時登入多個 Google 帳號也能使用。
 4. 用教官帳號確認可維護清冊與建議量，再用分隊帳號確認只能填報與查閱自己的分隊。可用未列入名單的信箱確認收不到驗證碼，或停用已登入的測試帳號，重新載入驗證權限。成員只需 Web App 的網址，試算表與附件資料夾維持擁有者私人權限。
 
 **發布更新與回復**　從同一個 Codespace 更新經測試的原始碼，重跑相同發布指令。部署說明「FEM DEV 教官分隊試用」供工具辨識原部署；內容相同會沿用既有版本。記錄更新前後的版本號與 Git 提交。回復時在 Apps Script「部署 → 管理部署作業」編輯原試用部署，改回先前已驗證的版本。保留原部署 ID 即可沿用網址。改用信箱驗證碼後，舊的「FEM DEV Google 登入」及「FEM PROD Google 登入」部署已不再使用，可在管理部署作業中封存。
@@ -107,7 +107,7 @@
 Chrome 同時登入多個 Google 帳號時，直接開 Apps Script 的 `/exec` 網址，有時在系統載入前就顯示「無法打開這個檔案」，無痕視窗則可以開啟。試用入口先開 Google 官方的帳號選擇頁，使用者選好自己的 Gmail 後，再返回同一個 `/exec` 網址。這是**待實機驗證**的改善方式：Google 不一定採用所選帳號，若仍失敗，請改用下一節的外部網頁入口或無痕視窗。
 
 - 入口格式為 `https://accounts.google.com/AccountChooser?continue=<編碼後的 /exec 網址>`。沿用現有部署 ID，不需要重新部署，也不改變部署權限；原始 `/exec` 網址照常可用。
-- 系統登入仍是信箱驗證碼，名單、角色與單位檢查不變。目前系統內沒有另外開啟的 Google 驗證分頁，因此只需要處理 `/exec` 這個入口。
+- 系統登入使用登記信箱的驗證碼，並依名單檢查角色與單位。目前系統內沒有另外開啟的 Google 驗證分頁，因此只需要處理 `/exec` 這個入口。
 - `npm run deploy:pilot` 與 `npm run deploy:prod` 發布後會同時印出「一般瀏覽器試用入口」與「原始 /exec 網址」。
 - 已發布的網址可直接產生試用入口，不必為了取得連結重新部署。只接受 Google Apps Script 的 HTTPS `/exec` 網址（含 Workspace 的 `/a/macros/<網域>/s/…/exec`），不接受查詢參數。以下為模擬部署 ID，請換成實際的 `/exec` 網址，實際網址不要寫入 Git：
 
@@ -124,7 +124,7 @@ Chrome 同時登入多個 Google 帳號時，直接開 Apps Script 的 `/exec` �
 
 ## 外部網頁入口（不受 Chrome 登入帳號影響）
 
-Chrome 同時登入機關帳號與個人 Gmail 時，直接開 `script.google.com` 的網址會帶著目前的 Google 帳號，可能出現 Google 錯誤頁；手機瀏覽器同時登入多個 Google 帳號時也一樣。外部網頁入口把同樣的畫面放在 GitHub Pages，呼叫正式版時不帶任何 Google 帳號 Cookie，因此不論電腦或手機（iPhone、Android 的各種瀏覽器）登入哪些 Google 帳號，都能進入器材系統的信箱驗證碼登入畫面，並以名單上的任一信箱登入。原本的正式版網址照常可用。
+Chrome 同時登入機關帳號與個人 Gmail 時，直接開 `script.google.com` 的網址會帶著目前的 Google 帳號，可能出現 Google 錯誤頁；手機瀏覽器同時登入多個 Google 帳號時也一樣。外部網頁入口把同樣的畫面放在 GitHub Pages，呼叫正式版時不帶任何 Google 帳號 Cookie，因此不論電腦或手機（iPhone、Android 的各種瀏覽器）登入哪些 Google 帳號，都能進入器材系統，以登記信箱的驗證碼登入。原本的正式版網址照常可用。
 
 網頁只含畫面程式，不含部署網址或任何資料；部署網址由連結的 `#api=` 帶入（`#` 後面的部分不會送到 GitHub），瀏覽器也會記住。網址列會一直保留 `#api=部署ID`，所以書籤、分享連結及手機「加入主畫面」的捷徑都能直接開啟（iPhone 主畫面捷徑不共用 Safari 的儲存，需要網址本身帶著部署 ID）。只接受 `https://script.google.com/macros/s/…/exec` 格式的網址，避免登入憑證被送到其他網站。
 
@@ -194,3 +194,11 @@ sudo apt-get update && sudo apt-get install -y git-lfs && git lfs version
 若目前已在 `feat/fire-equipment-mvp`，接著執行 `git pull --ff-only origin feat/fire-equipment-mvp`，再繼續安裝專案依賴和設定 DEV。
 
 最低需求為 Node.js 22、npm 與 Git，依賴鎖定在 `package-lock.json`，包括 clasp 3.4.1 與 Playwright Core。雲端或本機可直接安裝相依套件。Chromium 可使用環境既有的執行檔，或由 Playwright 安裝。詳見 [測試紀錄](test-results.md)。
+
+## 全局整合的容量規劃
+
+現行 Apps Script Web App 以部署者身分執行。個人 Gmail 的 MailApp 每日寄信配額為 100 個收件人，Google Workspace 一般為 1,500 個。每次寄送與重寄都計入；換信箱需寄給兩個地址。Apps Script 每次執行上限 6 分鐘，單一執行使用者同時最多 30 個執行工作。[Apps Script 配額](https://developers.google.com/apps-script/guides/services/quotas) [執行身分](https://developers.google.com/apps-script/guides/web#permissions)
+
+現行器材系統每次讀取會批次載入業務表，寫入會以指令碼鎖依序處理。Sheets API 預設每個使用者每個專案每分鐘可作 60 次讀取、60 次寫入。即使資料仍在單一試算表的容量內，集中填報時也可能出現等待或超過配額。評估時以尖峰同時登入人數、當日驗證碼寄送量、尖峰讀寫頻率及各模組的資料增量估算。[Sheets API 使用限額](https://developers.google.com/workspace/sheets/api/limits)
+
+全局共用平台可採支援信箱驗證碼的身分服務、PostgreSQL 與各模組的角色權限。先在既有器材系統維護永久帳號識別碼與單位 ID，之後由共用身分服務對應既有帳號及組織權限。Apps Script 可用於報表產生、定期匯出與試算表整合。[Supabase 信箱驗證碼](https://supabase.com/docs/guides/auth/auth-email-passwordless) [PostgreSQL 逐列權限](https://supabase.com/docs/guides/database/postgres/row-level-security)

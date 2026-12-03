@@ -1067,7 +1067,14 @@ try {
       body: JSON.stringify({name: 'dashboard', role: 'INSTRUCTOR'})});
     return (await response.json()).value;
   });
-  let signedIn = false;
+  const adminBoard = await page.evaluate(async () => {
+    const response = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: 'dashboard', role: 'ADMIN'})});
+    return (await response.json()).value;
+  });
+  const transferAccount = adminBoard.users.find(user => user.role === 'INSTRUCTOR');
+  transferAccount.accountId = 'mock-transfer-account';
+  let signedIn = false, adminSession = false;
   const sent = [];
   await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
     if (name === 'loginSend') { sent.push(input.email); return {ok: true, value: {email: input.email}}; }
@@ -1081,12 +1088,38 @@ try {
     }
     if (name === 'loginVerify') {
       if (input.code !== '123456') return {ok: false, error: '驗證碼錯誤，請再確認。'};
+      adminSession = input.email === 'admin@example.invalid';
       signedIn = true;
       return {ok: true, value: session};
     }
-    if (!signedIn || token !== session) return {ok: false, login: true, error: '請以名單上的信箱登入。'};
+    if (!signedIn || token !== session) return {ok: false, login: true, error: '請使用登記信箱的驗證碼登入。'};
+    if (name === 'requestUnitTransfer') {
+      assert.equal(input.unitId, 'unit-west');
+      const transfer = {id: 'mock-transfer', accountId: transferAccount.accountId,
+        fromUnitName: '', toUnitName: '模擬西區分隊', requestedAt: new Date().toISOString(), status: 'PENDING'};
+      dashboard.myUnitTransfers = [transfer];
+      adminBoard.pendingUnitTransfers = [transfer];
+      return {ok: true, value: true, board: dashboard};
+    }
+    if (name === 'reviewUnitTransfer') {
+      assert.equal(adminSession, true);
+      assert.equal(input.id, 'mock-transfer');
+      assert.equal(input.approve, true);
+      adminBoard.pendingUnitTransfers = [];
+      return {ok: true, value: {relogin: false}, board: adminBoard};
+    }
+    if (name === 'emailChangeSend') {
+      sent.push('change:' + input.newEmail);
+      return {ok: true, value: true};
+    }
+    if (name === 'emailChangeVerify') {
+      assert.equal(input.currentCode, '121212');
+      assert.equal(input.newCode, '343434');
+      dashboard.user.pendingEmail = input.newEmail;
+      return {ok: true, value: true, board: dashboard};
+    }
     if (name === 'logout') signedIn = false;
-    return {ok: true, pilot: true, value: dashboard};
+    return {ok: true, pilot: true, value: adminSession ? adminBoard : dashboard};
   });
   await pilotPage.addInitScript(() => {
     window.google = {script: {run: {withSuccessHandler: done => ({
@@ -1095,9 +1128,9 @@ try {
   });
   await pilotPage.goto(url);
   assert.equal(await pilotPage.locator('#notice').isHidden(), true);
-  await pilotPage.getByLabel('電子信箱').fill('Instructor@Example.invalid');
+  await pilotPage.getByLabel(/登記信箱/).fill('Instructor@Example.invalid');
   await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
-  await pilotPage.getByRole('status').getByText('若此信箱在名單上，驗證碼已寄出。').waitFor();
+  await pilotPage.getByRole('status').getByText('若帳號資料相符，驗證碼已寄出。').waitFor();
   assert.deepEqual(sent, ['instructor@example.invalid']);
   await pilotPage.getByLabel('6 位數驗證碼').fill('000000');
   await pilotPage.getByRole('button', {name: '登入', exact: true}).click();
@@ -1106,10 +1139,30 @@ try {
   await pilotPage.getByRole('button', {name: '登入', exact: true}).click();
   await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
   await pilotPage.reload();
+  await pilotPage.getByRole('button', {name: '我的帳號'}).click();
+  await pilotPage.getByLabel('調任單位').selectOption('unit-west');
+  await pilotPage.getByRole('button', {name: '送出單位變更'}).click();
+  await pilotPage.getByText('單位變更已送出，正等候管理員審核。').waitFor();
+  await pilotPage.getByLabel('新信箱', {exact: true}).fill('changed@example.invalid');
+  await pilotPage.getByRole('button', {name: '寄送新舊信箱驗證碼'}).click();
+  await pilotPage.getByLabel('原信箱驗證碼').fill('121212');
+  await pilotPage.getByLabel('新信箱驗證碼').fill('343434');
+  await pilotPage.getByRole('button', {name: '送出變更申請'}).click();
+  await pilotPage.getByText('新信箱 changed@example.invalid 正等候管理員審核。').waitFor();
+  assert.equal(sent.at(-1), 'change:changed@example.invalid');
   await pilotPage.getByRole('button', {name: '登出系統'}).click();
   await pilotPage.getByRole('button', {name: '寄送驗證碼'}).waitFor();
-  assert.equal(await pilotPage.getByLabel('電子信箱').inputValue(), 'instructor@example.invalid');
+  assert.equal(await pilotPage.getByLabel(/登記信箱/).inputValue(), 'instructor@example.invalid');
   assert.equal(await pilotPage.getByRole('button', {name: '器材主清冊'}).count(), 0);
+  await pilotPage.getByLabel('登記信箱').fill('admin@example.invalid');
+  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+  await pilotPage.getByLabel('6 位數驗證碼').fill('123456');
+  await pilotPage.getByRole('button', {name: '登入', exact: true}).click();
+  await pilotPage.getByRole('button', {name: '帳號與備份'}).click();
+  await pilotPage.getByRole('button', {name: '核准調任'}).click();
+  await pilotPage.getByRole('status').getByText('已核准調任。').waitFor();
+  assert.equal(await pilotPage.getByRole('button', {name: '核准調任'}).count(), 0);
+  await pilotPage.getByRole('button', {name: '登出系統'}).click();
   // 自行申請帳號：分隊收到含 ?signup 的連結，選擇身分別（清冊沒有時自行輸入單位）並以信箱驗證碼建立帳號。
   await pilotPage.getByRole('button', {name: '申請帳號'}).click();
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
@@ -1186,7 +1239,7 @@ try {
     await web.goto(webUrl + '#api=https://evil.example.invalid/steal');
     await web.getByRole('heading', { name: '請使用完整連結開啟' }).waitFor();
     await web.goto(webUrl + '#api=https://script.google.com/macros/s/' + deployment + '/exec');
-    await web.getByLabel('電子信箱').fill('instructor@example.invalid');
+    await web.getByLabel('登記信箱').fill('instructor@example.invalid');
     await web.getByRole('button', { name: '寄送驗證碼' }).click();
     await web.getByLabel('6 位數驗證碼').fill('123456');
     await web.getByRole('button', { name: '登入', exact: true }).click();
