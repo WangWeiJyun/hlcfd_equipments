@@ -1445,7 +1445,7 @@ const FEM = (() => {
     ensure(destination.active, '調任單位已停用。');
     ensure(destination.id !== fromUnitId, '請選擇與目前不同的單位。');
     ensure(!data.UnitTransfers.some(entry => entry.accountId === user.accountId && entry.status === 'PENDING'), '已有單位變更申請待審核。');
-    user.accountId ||= context.id();
+    if (!user.accountId) user.accountId = context.id();
     const transfer = newTransfer(data, context, user, fromUnitId, destination);
     audit(data, context, 'REQUEST_UNIT_TRANSFER', transfer.id);
     return transfer;
@@ -1487,7 +1487,7 @@ const FEM = (() => {
       ensure(user.active, '請先啟用此帳號，再核准信箱變更。');
       user.email = checkNewEmail(data, user, user.pendingEmail);
       user.authEpoch = context.id();
-      user.accountId ||= context.id();
+      if (!user.accountId) user.accountId = context.id();
     }
     user.pendingEmail = '';
     audit(data, reviewer, input.approve ? 'APPROVE_ACCOUNT_EMAIL' : 'REJECT_ACCOUNT_EMAIL', previous);

@@ -1,5 +1,16 @@
 # 測試紀錄
 
+## 2026-12-03 修正正式版部署失敗（Apps Script 不支援邏輯指定運算子）
+
+PR #57、#60、#61、#62 合併後，`Deploy production` 都在推送程式時失敗，正式版停在 PR #56（`cc91b0e`）。`Validate simulation` 則都通過。
+
+- 原因：`Domain.js` 第 1448、1490 行使用 `user.accountId ||= context.id()`。Node.js 可執行這個 ES2021 邏輯指定運算子，但 Apps Script 的語法解析器回報 `Syntax error: ParseError: Unexpected token = line: 1448 file: Domain.gs`。
+- 修正：改為 `if (!user.accountId) user.accountId = context.id();`，行為不變。
+- 預防：`npm run check` 新增檢查，伺服器端程式（`Domain.js`、`Application.js`、`Code.js`、`config/pilot/Session.js`）使用 `||=`、`&&=`、`??=` 時直接失敗並列出行號；CI 的 `Validate simulation` 與正式版部署前的測試都會執行。
+- 已確認：以修正前的 `Domain.js` 執行檢查，會指出第 1448、1490 行。
+
+`npm ci`、`npm run check`、`npm test`（68 項）與 Chromium 桌機及 390px 手機流程皆通過。正式版部署成功與否，須在合併後確認 GitHub Actions 的 `Deploy production`。
+
 ## 2026-12-03 器材搜尋
 
 使用模擬資料執行 `npm ci`、`npm run check`、`npm test`（68 項）與 `npm run test:browser`。Chromium 桌機與手機流程通過。
