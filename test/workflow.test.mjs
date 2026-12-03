@@ -1569,3 +1569,37 @@ test('配發可依尺寸與顏色記錄，規格只限教官團開出的規格�
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.equal(target.act('dashboard').history.find(entry => entry.planItemId === item.id).color, '橘');
 });
+
+test('系統管理員可切換角色視角：權限與資料範圍比照該角色，異動記在管理員帳號；其他角色不可切換', () => {
+  const { act } = fresh();
+  const asUnit = { viewAs: { role: 'UNIT', unitId: 'unit-west' } };
+  const board = act('dashboard', asUnit);
+  same([board.user.role, board.user.unitId, board.user.viewing, board.user.email], ['UNIT', 'unit-west', true, role.ADMIN]);
+  assert.equal(board.units.length, 1);
+  assert.equal(board.users.length, 0);
+  // 以分隊視角填報需求，只能填自己視角的單位，紀錄在管理員帳號。
+  const demand = act('saveDemand', { year, groupId, quantity: 2, note: '', unitId: 'unit-east', ...asUnit });
+  same([demand.unitId, demand.updatedBy], ['unit-west', role.ADMIN]);
+  assert.throws(() => act('saveUser', { email: 'coach@example.invalid', active: true, role: 'INSTRUCTOR', ...asUnit }), /視角無法執行/);
+  assert.throws(() => act('savePlan', { year, name: '模擬視角採購', budget: 1000, ...asUnit }), /視角無法執行/);
+  const plan = act('savePlan', { year, name: '模擬視角採購', budget: 1000, viewAs: { role: 'PROCUREMENT' } });
+  assert.equal(plan.name, '模擬視角採購');
+  // 回到管理員：不帶視角或視角為管理員時恢復完整權限。
+  same([act('dashboard', { viewAs: { role: 'ADMIN' } }).user.viewing, act('dashboard').users.length > 0], [undefined, true]);
+  assert.throws(() => act('dashboard', { viewAs: { role: 'UNIT', unitId: 'absent' } }), /查無視角單位/);
+  assert.throws(() => act('dashboard', { viewAs: { role: 'OWNER' } }), /視角角色有誤/);
+  assert.throws(() => act('dashboard', { viewAs: { role: 'PROCUREMENT' } }, role.UNIT), /只有系統管理員/);
+  assert.throws(() => act('saveDemand', { year, groupId, quantity: 1, note: '', viewAs: { role: 'UNIT', unitId: 'unit-west' } }, role.PROCUREMENT), /只有系統管理員/);
+  assert.equal(act('dashboard', { viewAs: { role: 'ADMIN' } }, role.UNIT).user.role, 'UNIT');
+});
+
+test('系統管理員可直接變更自己的所屬單位，不必審核也不必重新登入', () => {
+  const { act } = fresh();
+  const transfer = act('requestUnitTransfer', { unitId: 'unit-west' });
+  assert.equal(transfer.status, 'APPROVED');
+  const board = act('dashboard');
+  same([board.user.membershipUnitId, board.pendingUnitTransfers.length, board.myUnitTransfers[0].status], ['unit-west', 0, 'APPROVED']);
+  // 切換視角時，個人帳號仍顯示管理員自己的所屬單位。
+  assert.equal(act('dashboard', { viewAs: { role: 'UNIT', unitId: 'unit-east' } }).user.membershipUnitId, 'unit-west');
+  assert.throws(() => act('requestUnitTransfer', { unitId: 'unit-west' }), /不同的單位/);
+});

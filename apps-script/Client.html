@@ -281,12 +281,31 @@
     keep('fem-session', value);
   }
 
+  // 系統管理員切換的角色視角：每次請求附上，伺服器依此計算權限與資料範圍。存在本機，重新整理後保留。
+  const parseView = value => {
+    try {
+      const entry = JSON.parse(value);
+      return entry && roleLabels[entry.role] && entry.role !== 'ADMIN' ? { role: entry.role, unitId: entry.role === 'UNIT' ? String(entry.unitId || '') : '' } : null;
+    } catch { return null; }
+  };
+  let view = parseView(stored('fem-view'));
+  let viewOpen = false;
+  function setView(value) {
+    view = value && value.role !== 'ADMIN' ? value : null;
+    keep('fem-view', view ? JSON.stringify(view) : '');
+  }
+  const viewErrors = ['只有系統管理員可以切換角色視角。', '視角角色有誤。', '查無視角單位。', '視角單位已停用。'];
+  const accountActions = new Set(['loginSend', 'loginVerify', 'signupUnits', 'signupSend', 'signupVerify', 'signupRegister', 'emailChangeSend', 'emailChangeVerify', 'logout']);
+
   const codeInput = (name = 'code', caption = '6 位數驗證碼') =>
     input(name, caption, '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"');
 
   function showLogin(entered = false) {
     Object.assign(state, initialState(), { busy: state.busy });
     signedIn = false;
+    setView(null);
+    viewOpen = false;
+    renderViewBar();
     loginShown = true;
     $('#navigation').replaceChildren();
     $('#identity').replaceChildren();
@@ -396,6 +415,7 @@
   }
 
   async function request(name, input) {
+    if (view && !accountActions.has(name)) input = { ...input, viewAs: view };
     let response;
     if (window.FEM_API) {
       // 外部網頁入口：不帶任何 Google 帳號 Cookie，Chrome 同時登入多個 Google 帳號也不受影響。
@@ -414,6 +434,13 @@
       response = await reply.json();
     }
     if (!response.ok) {
+      // 帳號已不是系統管理員或視角單位已停用：取消視角。讀取畫面時直接重讀，異動則不以管理員身分重送。
+      if (input.viewAs && viewErrors.includes(response.error)) {
+        const { viewAs, ...rest } = input;
+        setView(null);
+        if (name === 'dashboard') return request(name, rest);
+        throw new Error(response.error + '已回到系統管理員視角，請重新操作。');
+      }
       if (response.login) {
         setSession('');
         // 分隊收到的申請連結（網址含 ?signup）直接開啟申請帳號畫面。
@@ -4131,9 +4158,13 @@
       '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>');
     const history = state.data.myUnitTransfers || [];
     const destinations = [...directory.values()].filter(unit => unit.active && unit.id !== user.membershipUnitId);
-    const request = history.some(entry => entry.status === 'PENDING') ? help('單位變更已送出，正等候管理員審核。') :
-      destinations.length ? form('unit-transfer-request', select('unitId', '調任單位', destinations.map(unit => [unit.id, unitPath(unit)]), '', '請選擇消防單位') +
-        '<div class="buttons">' + btn('送出單位變更', 'primary') + '</div>') : help('目前沒有可選的調任單位。');
+    // 系統管理員的所屬單位直接生效；切換視角時要回到管理員才能變更。
+    const admin = user.role === 'ADMIN';
+    const request = user.viewing ? help('目前以其他角色視角操作，請先回到系統管理員再變更所屬單位。') :
+      history.some(entry => entry.status === 'PENDING') ? help('單位變更已送出，正等候管理員審核。') :
+      destinations.length ? form('unit-transfer-request', select('unitId', admin ? '所屬單位' : '調任單位', destinations.map(unit => [unit.id, unitPath(unit)]), '', '請選擇消防單位') +
+        '<div class="buttons">' + btn(admin ? '變更所屬單位' : '送出單位變更', 'primary') + '</div>' +
+        (admin ? help('系統管理員變更後立即生效。切換成單位填報人視角時，預設帶入所屬單位。') : '')) : help('目前沒有可選的調任單位。');
     const status = { PENDING: '待審核', APPROVED: '已核准', REJECTED: '已拒絕' };
     const transfers = panel('單位變更', stack(request + table(['原單位', '新單位', '申請日期', '狀態'],
       history.map(entry => [text(entry.fromUnitName || '未指定'), text(entry.toUnitName), text(taipeiDate.format(new Date(entry.requestedAt))),
@@ -4188,8 +4219,73 @@
     quotes: '一份 PDF 可關聯多項品項，每項品項也可掛載多份估價單。可填各品項的估價單價，作為最新價格。',
     history: '查詢已登錄的採購配發紀錄，登錄錯誤時可刪除。',
     settings: '指派帳號權限、管理備份並查閱異動。',
-    profile: '查看所屬單位並申請調任或變更信箱。'
+    profile: '查看所屬單位並申請調任或變更信箱；系統管理員可直接變更所屬單位。'
   };
+
+  const canSwitchView = () => Boolean(state.data?.user && (state.data.user.role === 'ADMIN' || state.data.user.viewing));
+  const viewLabel = user => (user.role === 'UNIT' ? unitName(user.unitId) + '・' : '') + roleLabels[user.role];
+
+  let viewTrigger = null;
+  function toggleViewForm(open, trigger) {
+    viewOpen = open;
+    if (trigger) viewTrigger = trigger;
+    renderViewBar();
+    if (open) $('#view-form select')?.focus();
+    else focusViewTrigger();
+  }
+  // 關閉後焦點回到觸發的按鈕；桌機在側欄、手機在頁首。
+  const focusViewTrigger = () => ([...document.querySelectorAll('[data-view-open], [data-view-open-inline]')].find(button => button.offsetParent && (!viewTrigger || button.matches(viewTrigger.matches('[data-view-open-inline]') ? '[data-view-open-inline]' : '[data-view-open]'))) || viewTrigger)?.focus();
+
+  // 視角列：切換表單（點「切換視角」展開）與切換中的提示，提示常駐並可一鍵回到管理員。
+  function renderViewBar() {
+    const bar = $('#view-bar');
+    if (!bar) return;
+    const user = state.data?.user;
+    document.querySelectorAll('[data-view-open]').forEach(button => button.setAttribute('aria-expanded', String(viewOpen)));
+    if (!user || !canSwitchView() || (!viewOpen && !user.viewing)) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    const banner = user.viewing ? '<p class="view-note"><strong>目前以「' + text(viewLabel(user)) + '」視角操作</strong>畫面與權限比照該角色，異動仍記在你的管理員帳號。</p>' : '';
+    const unitId = user.viewing && user.role === 'UNIT' ? user.unitId : user.membershipUnitId || '';
+    const units = unitTree(directoryUnits()).filter(({ unit }) => unit.active || unit.id === unitId).map(({ unit, depth }) => [unit.id, unitIndent(depth) + unit.name]);
+    const role = view?.role || 'ADMIN';
+    const switcher = viewOpen ? form('view-form', '<div class="fields">' +
+        select('viewRole', '角色', Object.entries(roleLabels), role) +
+        '<div data-view-unit' + (role === 'UNIT' ? '' : ' hidden') + '>' + select('viewUnit', '單位', units, unitId, '請選擇消防單位', role === 'UNIT') + '</div></div>' +
+        '<div class="buttons">' + btn('套用視角', 'primary') + '<button type="button" class="btn" data-view-cancel>取消</button></div>') : '';
+    const back = user.viewing && !viewOpen ? '<div class="buttons"><button type="button" class="btn small" data-view-open-inline>切換視角</button><button type="button" class="btn small primary" data-view-reset>回到系統管理員</button></div>' : '';
+    bar.innerHTML = banner + switcher + back;
+    bar.hidden = false;
+    bar.querySelector('[data-view-cancel]')?.addEventListener('click', () => toggleViewForm(false));
+    bar.querySelector('[data-view-open-inline]')?.addEventListener('click', event => toggleViewForm(true, event.currentTarget));
+    bar.querySelector('[data-view-reset]')?.addEventListener('click', event => run(() => applyView(null), event.currentTarget));
+    const roleSelect = bar.querySelector('[name="viewRole"]');
+    roleSelect?.addEventListener('change', () => {
+      const unit = roleSelect.value === 'UNIT';
+      bar.querySelector('[data-view-unit]').hidden = !unit;
+      bar.querySelector('[name="viewUnit"]').required = unit;
+    });
+    bind('view-form', f => applyView({ role: f.get('viewRole'), unitId: f.get('viewUnit') || '' }));
+  }
+
+  async function applyView(next) {
+    const previous = view;
+    setView(next);
+    try {
+      fresh = null;
+      state.data = await call('dashboard');
+    } catch (error) {
+      setView(previous);
+      throw error;
+    }
+    viewOpen = false;
+    render();
+    viewTrigger = null;
+    focusViewTrigger();
+    notify(view ? '已切換為「' + viewLabel(state.data.user) + '」視角。' : '已回到系統管理員。');
+  }
 
   function render() {
     stale = false;
@@ -4201,9 +4297,14 @@
     if (state.itemKit && !kitOf(state.itemKit)?.active) state.itemKit = '';
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
-    $('#identity').innerHTML = '<b>' + text(roleLabels[user.role]) + '</b>' + text(user.email);
-    $('#account').innerHTML = '<span class="account-role">' + text(roleLabels[user.role]) + '</span><span class="account-email">' + text(user.email) + '</span>' +
+    const roleText = roleLabels[user.role] + (user.viewing ? '視角' : '');
+    $('#identity').innerHTML = '<b>' + text(roleText) + '</b>' + text(user.email);
+    $('#account').innerHTML = '<span class="account-role">' + text(roleText) + '</span><span class="account-email">' + text(user.email) + '</span>' +
+      (canSwitchView() ? '<button type="button" class="btn small" data-view-open aria-expanded="' + viewOpen + '" aria-controls="view-bar">切換視角</button>' : '') +
       (signedIn ? '<button type="button" class="btn small" data-logout>登出</button>' : '');
+    if (canSwitchView()) $('#identity').insertAdjacentHTML('beforeend', '<button type="button" class="btn small" data-view-open aria-expanded="' + viewOpen + '" aria-controls="view-bar">切換視角</button>');
+    document.querySelectorAll('[data-view-open]').forEach(button => button.addEventListener('click', event => toggleViewForm(!viewOpen, event.currentTarget)));
+    renderViewBar();
     $('#account [data-logout]')?.addEventListener('click', event => run(async () => {
       await call('logout');
       setSession('');
@@ -5033,7 +5134,7 @@
     bind('email-change-verify', f => save('emailChangeVerify', {
       newEmail: verifiedTarget, currentCode: f.get('currentCode'), newCode: f.get('newCode')
     }, '信箱變更申請已送出，等待管理員審核。'));
-    bind('unit-transfer-request', f => save('requestUnitTransfer', { unitId: f.get('unitId') }, '單位變更已送出，等待管理員審核。'));
+    bind('unit-transfer-request', f => save('requestUnitTransfer', { unitId: f.get('unitId') }, isAdmin() ? '所屬單位已變更。' : '單位變更已送出，等待管理員審核。'));
     const count = value => value === '' || value === null ? '' : Number(value);
     bindUnitTable();
     bind('unit-edit', f => save('saveCatalog', { table: 'Units', id: state.inline.id, name: f.get('name'), active: f.has('active'), parentId: f.get('parentId') || '',

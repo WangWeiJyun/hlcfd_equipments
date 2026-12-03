@@ -1798,6 +1798,43 @@ try {
   await issuePage.getByRole('status').getByText('已為 1 個單位加入「模擬組合目標」。').waitFor();
   await issuePage.close();
 
+  // 系統管理員切換角色視角：桌機在側欄、手機在頁首開啟；切換中常駐提示，可一鍵回到管理員。
+  const viewPage = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  viewPage.on('pageerror', error => errors.push(error.message));
+  await viewPage.goto(url + '/?role=ADMIN');
+  const viewNav = viewPage.getByRole('navigation');
+  await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).waitFor();
+  const sideSwitch = viewPage.locator('#identity [data-view-open]');
+  await sideSwitch.click();
+  const viewForm = viewPage.locator('#view-form');
+  assert.equal(await viewPage.evaluate(() => document.activeElement?.name), 'viewRole');
+  assert.equal(await viewForm.locator('[name="viewUnit"]').isVisible(), false);
+  await viewForm.getByRole('button', { name: '取消' }).click();
+  assert.equal(await viewPage.locator('#view-bar').isVisible(), false);
+  assert.equal(await viewPage.evaluate(() => document.activeElement?.matches('#identity [data-view-open]')), true);
+  await sideSwitch.click();
+  await viewForm.locator('[name="viewRole"]').selectOption('UNIT');
+  await viewForm.locator('[name="viewUnit"]').selectOption('unit-west');
+  await viewForm.getByRole('button', { name: '套用視角' }).click();
+  await viewPage.getByRole('status').getByText('已切換為「模擬西區分隊・單位填報人」視角。').waitFor();
+  await viewPage.locator('#view-bar').getByText('目前以「模擬西區分隊・單位填報人」視角操作').waitFor();
+  assert.equal(await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).count(), 0);
+  assert.match(await viewPage.locator('#identity b').innerText(), /單位填報人視角/);
+  // 重新整理後仍維持視角；手機頁首也有切換按鈕與回到管理員。
+  await viewPage.setViewportSize({ width: 390, height: 844 });
+  await viewPage.reload();
+  await viewPage.locator('#view-bar').getByText('目前以「模擬西區分隊・單位填報人」視角操作').waitFor();
+  const headerSwitch = viewPage.locator('#account [data-view-open]');
+  assert.ok((await headerSwitch.boundingBox()).height >= 38);
+  const back = viewPage.locator('#view-bar').getByRole('button', { name: '回到系統管理員' });
+  assert.ok((await back.boundingBox()).height >= 38);
+  assert.equal(await viewPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await back.click();
+  await viewPage.getByRole('status').getByText('已回到系統管理員。').waitFor();
+  assert.equal(await viewPage.locator('#view-bar').isVisible(), false);
+  await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).waitFor();
+  await viewPage.close();
+
   const forged = await fetch(url + '/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: 'fem-demo=' + randomBytes(18).toString('hex') },
