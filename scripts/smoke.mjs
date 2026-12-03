@@ -849,6 +849,7 @@ try {
   await page.locator('details[data-fold="survey"] > summary').click();
   const surveyForm = page.locator('#survey-form');
   await surveyForm.getByLabel('調查名稱').fill('模擬照明盤點');
+  await surveyForm.getByLabel('截止日期（選填）').fill('2026-12-31');
   await surveyForm.locator('[data-group-filter]', { hasText: '照明' }).click();
   await surveyForm.getByLabel('個人照明').check();
   await surveyForm.getByRole('button', { name: '全選', exact: true }).click();
@@ -857,7 +858,9 @@ try {
   await surveyForm.getByLabel('模擬東區分隊').check();
   await surveyForm.getByRole('button', { name: '發起調查' }).click();
   await status('調查已發起。');
-  await page.locator('.survey-panel').getByRole('row').filter({ hasText: '模擬照明盤點' }).getByText('0／1 已回覆').waitFor();
+  const surveyRow = page.locator('.survey-panel').getByRole('row').filter({ hasText: '模擬照明盤點' });
+  await surveyRow.getByText('0／1 已回覆').waitFor();
+  await surveyRow.getByRole('cell', { name: '2026-12-31', exact: true }).waitFor();
   await page.getByLabel('預覽角色').selectOption('UNIT');
   await nav('需求填報');
   await page.locator('.survey-panel .tag', { hasText: '1 份待填' }).waitFor();
@@ -1054,6 +1057,37 @@ try {
   await groupTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await phone.getByRole('status').getByText('器材順序已儲存。').waitFor();
   assert.equal(await mobileGroups.nth(1).getAttribute('data-catalog-group'), startingGroup);
+
+  // 發起調查：手機三個欄位需各自占一行，空白日期與帶日期時都不能撐出。
+  await phone.getByRole('navigation').getByRole('button', { name: '需求填報', exact: true }).click();
+  await phone.locator('details[data-fold="survey"] > summary').click();
+  const phoneSurvey = phone.locator('#survey-form');
+  const dateField = phoneSurvey.getByLabel('截止日期（選填）');
+  await phoneSurvey.locator('label.tag-option').first().evaluate(label => {
+    label.append(document.createTextNode('模擬長名稱'.repeat(12)));
+  });
+  const surveyFits = () => phoneSurvey.evaluate(form => {
+    const fields = form.querySelector('.fields').getBoundingClientRect();
+    const inputs = Array.from(form.querySelectorAll('.fields input'), input => input.getBoundingClientRect());
+    const card = form.closest('details').getBoundingClientRect();
+    const controls = [...form.querySelectorAll('label, input, button')].filter(element => element.getClientRects().length);
+    return inputs.length === 3 && inputs.every((box, index) => box.left === fields.left && box.right === fields.right &&
+      box.height >= 44 && (!index || box.top >= inputs[index - 1].bottom)) &&
+      controls.every(control => {
+        const box = control.getBoundingClientRect();
+        return box.left >= card.left && box.right <= card.right;
+      }) && document.documentElement.scrollWidth <= window.innerWidth;
+  });
+  for (const width of [320, 390]) {
+    await phone.setViewportSize({ width, height: 844 });
+    await dateField.fill('');
+    assert.equal(await surveyFits(), true, width + 'px 空白日期');
+    await dateField.fill('2026-12-31');
+    assert.equal(await surveyFits(), true, width + 'px 已填日期');
+  }
+  await dateField.clear();
+  assert.equal(await dateField.inputValue(), '');
+
 
   // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
   const pilotPage = await desktop.newPage();

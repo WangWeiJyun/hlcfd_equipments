@@ -692,6 +692,10 @@ b.spare { color: var(--label); }
   form > .buttons:last-child .btn.primary, form > div:last-child > .btn.primary { flex: 1 1 auto; }
   .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
   .fields > label:only-child { grid-column: 1 / -1; }
+  /* 發起調查：日期原生欄位需要完整欄寬，長的系統或器材名稱在選項內換行。 */
+  #survey-form, #survey-form > .fields, #survey-form > .fields > label, #survey-form > .tag-picker { grid-template-columns: minmax(0, 1fr); }
+  #survey-form input[type="date"] { display: block; max-width: 100%; }
+  #survey-form .tag-option { max-width: 100%; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
   .tag-new { width: 100%; font-size: 16px; }
   .toolbar { gap: .5rem; }
   .toolbar .filter { max-width: none; }
