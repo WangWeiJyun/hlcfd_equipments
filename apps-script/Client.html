@@ -68,6 +68,11 @@
     '<p class="empty">' + text(empty) + '</p>';
   // 可收合的輸入區：記住使用者展開或收合的狀態；編輯時強制展開。
   const openFolds = () => { try { return JSON.parse(localStorage.getItem('fem-open-folds') || '{}'); } catch { return {}; } };
+  function rememberFold(id, open) {
+    const folds = openFolds();
+    folds[id] = open;
+    try { localStorage.setItem('fem-open-folds', JSON.stringify(folds)); } catch { /* 無法儲存時仍可使用目前的畫面。 */ }
+  }
   const fold = (id, title, content, defaultOpen = false, forced = false) => {
     const remembered = openFolds()[id];
     const open = forced || (remembered === undefined ? defaultOpen : remembered);
@@ -3281,13 +3286,12 @@
       }
     }
     const systemIds = [...new Set(lines.filter(line => line.kitId && line.unitId).map(line => line.kitId))];
-    const rowHtml = (name, contents, total = '') => '<tr><th scope="row"><span class="kit-head">' + text(name) +
-      '</span>' + (total ? '<small>' + text(total) + '</small>' : '') + '</th>' +
-      contents.map(content => '<td>' + content + '</td>').join('') + '</tr>';
-    const openSets = openFolds();
-    const systemRows = systemIds.map(id => rowHtml(kitOf(id)?.name || '系統', units.map(unit => {
-      const entries = unit.entries.filter(line => line.kitId === id);
-      return entries.map(line => {
+    const systems = new Map(systemIds.map(id => [id, new Map()]));
+    const rowCells = cells => cells.map(cell => '<td>' + cell + '</td>').join('');
+    const itemRow = (name, cells, total = '') => '<tr><th scope="row"><span class="kit-head">' + text(name) + '</span>' +
+      (total ? '<small>' + text(total) + '</small>' : '') + '</th>' + rowCells(cells) + '</tr>';
+    const summaries = new Map(systemIds.map(id => [id, units.map(unit => {
+      return unit.entries.filter(line => line.kitId === id).map(line => {
         const scope = planPartIds(line);
         const addons = choiceMap(line.addons);
         const required = partsOf(id).filter(part => partTotal(part, line.level, unit.id, line.quantity, addons) > 0);
@@ -3299,38 +3303,72 @@
         const quantity = partial ? '部分品項' : [sets, addonLabel(addons)].filter(Boolean).join(' ');
         const hasOwned = Object.values(choiceMap(line.owned)).some(count => Number(count) > 0);
         const label = partial ? '目標 ' + sets : !complete ? '選品待補齊' : hasOwned ? '採購後成套' : '成套採購';
-        const summary = text(quantity) + '<small>' + text(levelNames[line.level] + ' · ' + label) + '</small>';
         const standard = kitNeeds(id, line.level, line.choices, unit.id, {}, line.quantity, scope, addons);
-        const details = Object.entries(standard).map(([key, count]) => {
-          const [groupId, purchaseScope = ''] = key.split('|');
-          const open = needed[key] || 0;
-          return '<li><b>' + text(kitPartName(groupId, purchaseScope)) + '</b><small>' +
-            text('標準 ' + amt(count) + ' ' + purchaseMeasure(groupId, purchaseScope) + '・已有 ' + amt(count - open) + '・需補 ' + amt(open)) + '</small></li>';
-        }).join('');
-        const foldId = 'procurement-set-' + line.id;
-        return details ? '<details class="matrix-set" data-fold="' + text(foldId) + '"' + (openSets[foldId] ? ' open' : '') +
-          '><summary>' + summary + '</summary><ul>' + details + '</ul></details>' : '<div class="matrix-set">' + summary + '</div>';
+        const components = systems.get(id);
+        for (const [key, count] of Object.entries(standard)) {
+          if (!components.has(key)) components.set(key, new Map());
+          const entries = components.get(key);
+          const totals = entries.get(unit.id) || { standard: 0, needed: 0 };
+          totals.standard += count;
+          totals.needed += needed[key] || 0;
+          entries.set(unit.id, totals);
+        }
+        return '<div class="matrix-set">' + text(quantity) + '<small>' + text(levelNames[line.level] + ' · ' + label) + '</small></div>';
       }).join('') || '—';
-    })));
-    const itemRows = items.map(item => {
-      const key = purchaseKey(item.groupId, item.scope);
+    })]));
+    const matchingSystems = new Map();
+    for (const [id, components] of systems) for (const key of components.keys()) {
+      if (!matchingSystems.has(key)) matchingSystems.set(key, []);
+      matchingSystems.get(key).push(id);
+    }
+    const grouped = new Map();
+    const itemRows = [];
+    const displayQuantity = (item, key, unit) => {
       const shares = custom.get(key);
-      const assigned = Object.keys(shares).length;
-      return rowHtml(item.itemLabel, units.map(unit => {
-        const pooledCount = poolKeys.has(key) ? pooled.get(unit.id)[key] || 0 : undefined;
-        const planned = assigned ? shares[unit.id] || 0 : pooledCount ?? unit.needs[key] ?? 0;
-        if (!planned) return '—';
-        const pending = pooledCount === undefined && scopeQuantity(unit, key) < planned;
-        return text(amt(planned) + ' ' + item.measure) + (pending ? '<small>待補足</small>' : '');
-      }), '採購 ' + amt(item.quantity) + ' ' + item.measure);
+      const pooledCount = poolKeys.has(key) ? pooled.get(unit.id)[key] || 0 : undefined;
+      const planned = Object.keys(shares).length ? shares[unit.id] || 0 : pooledCount ?? unit.needs[key] ?? 0;
+      if (!planned) return '';
+      const pending = pooledCount === undefined && scopeQuantity(unit, key) < planned;
+      return text(amt(planned) + ' ' + item.measure) + (pending ? '<small>待補足</small>' : '');
+    };
+    const purchaseTotal = item => '採購 ' + amt(item.quantity) + ' ' + item.measure;
+    for (const item of items) {
+      const key = purchaseKey(item.groupId, item.scope);
+      const [id, other] = matchingSystems.get(key) || [];
+      // 共用器材與分配給系統之外單位的器材保留獨立列，避免歸入錯誤的系統。
+      if (id && !other && Object.keys(custom.get(key)).every(unitId => systems.get(id).get(key).has(unitId))) grouped.set(key, item);
+      else itemRows.push(itemRow(item.itemLabel, units.map(unit => displayQuantity(item, key, unit) || '—'), purchaseTotal(item)));
+    }
+    const openFoldsById = openFolds();
+    const systemRows = systemIds.map(id => {
+      const name = kitOf(id)?.name || '系統';
+      const foldId = 'procurement-system-' + plan.id + '-' + id;
+      const open = Boolean(openFoldsById[foldId]);
+      const groupRows = [...systems.get(id)].map(([key, entries]) => {
+        const item = grouped.get(key);
+        const [groupId, scope = ''] = key.split('|');
+        return itemRow(item?.itemLabel || kitPartName(groupId, scope), units.map(unit => {
+          const counts = entries.get(unit.id);
+          if (!counts) return '—';
+          const measure = purchaseMeasure(groupId, scope);
+          const quantity = item ? displayQuantity(item, key, unit) : '';
+          const { standard, needed } = counts;
+          return quantity + '<small>' + text('標準 ' + amt(standard) + ' ' + measure + '・已有 ' +
+            amt(standard - needed) + '・需補 ' + amt(needed)) + '</small>';
+        }), item ? purchaseTotal(item) : '');
+      }).join('');
+      const title = groupRows ? '<button type="button" class="matrix-fold" data-matrix-fold="' + text(foldId) + '" aria-controls="' +
+        text(foldId) + '" aria-expanded="' + open + '">' + text(name) + '</button>' : text(name);
+      return '<tbody><tr class="matrix-system"><th scope="row">' + title + '</th>' + rowCells(summaries.get(id)) + '</tr></tbody>' +
+        (groupRows ? '<tbody id="' + text(foldId) + '" class="matrix-components"' + (open ? '' : ' hidden') + '>' + groupRows + '</tbody>' : '');
     });
     const matrix = '<div class="table-wrap rec-board-wrap procurement-matrix" role="region" aria-label="採購分配矩陣" tabindex="0">' +
       '<table class="rec-board" style="--kits:' + units.length + '"><colgroup><col class="unit-col">' + units.map(() => '<col>').join('') +
       '</colgroup><thead><tr><th scope="col">採購項目</th>' + units.map(unit => '<th scope="col"><span class="kit-head">' + text(unit.name) + '</span></th>').join('') +
-      '</tr></thead><tbody>' + systemRows.concat(itemRows).join('') + '</tbody></table></div>';
+      '</tr></thead>' + systemRows.join('') + (itemRows.length ? '<tbody>' + itemRows.join('') + '</tbody>' : '') + '</table></div>';
     if (!units.length || !(systemRows.length || itemRows.length)) return '';
     return fold('procurement-matrix', '系統與單位 · ' + units.length + ' 個單位', matrix +
-      help('格內為預計配發數量。自訂分配優先，備品列入選品明細。套數依各單位的系統等級與已有器材計算。'), true);
+      help('點系統名稱展開器材明細。格內為預計配發數量，自訂分配優先。'), true);
   }
 
   function purchasePdf(plan) {
@@ -4274,10 +4312,15 @@
       syncCategory(scope);
       scope.querySelector('[name="price"]').addEventListener('input', () => syncCategory(scope));
     }
-    document.querySelectorAll('details[data-fold]').forEach(fold => fold.addEventListener('toggle', () => {
-      const folds = openFolds();
-      folds[fold.dataset.fold] = fold.open;
-      try { localStorage.setItem('fem-open-folds', JSON.stringify(folds)); } catch { /* 無法儲存時只影響本次瀏覽。 */ }
+    document.querySelectorAll('details[data-fold]').forEach(fold =>
+      fold.addEventListener('toggle', () => rememberFold(fold.dataset.fold, fold.open)));
+    document.querySelectorAll('[data-matrix-fold]').forEach(button => button.addEventListener('click', () => {
+      const id = button.dataset.matrixFold;
+      const rows = document.getElementById(id);
+      const open = rows.hidden;
+      rows.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      rememberFold(id, open);
     }));
     bind('kit-form', f => save('saveKit', { id: state.kit?.id, name: f.get('name'), tags: readTags(f), note: f.get('note'), active: f.has('active') },
       '系統已儲存。', result => { if (!state.kit && result?.id) state.kitEdit = result.id; state.kit = null; }));

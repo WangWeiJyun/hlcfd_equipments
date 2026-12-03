@@ -1473,9 +1473,12 @@ try {
   assert.equal(await printPage.getByRole('columnheader', { name: '備品' }).count(), 1);
   await printPage.close();
   const completionKit = await fixture('saveKit', { name: '模擬補齊後成套', active: true });
-  await fixture('saveKitLayout', { kitId: completionKit.id, parts: [{ groupId: cornerGuard.id, scope: 'BASE', q1: 3, q2: 3, q3: 3 }] });
+  await fixture('saveKitLayout', { kitId: completionKit.id, parts: [
+    { groupId: cornerGuard.id, scope: 'BASE', q1: 3, q2: 3, q3: 3 },
+    { groupId: cornerGuard.id, scope: 'REFILL', q1: 4, q2: 4, q3: 4 }
+  ] });
   const completionBoard = await fixture('dashboard');
-  const completionPart = completionBoard.kitParts.find(part => part.kitId === completionKit.id);
+  const completionPart = completionBoard.kitParts.find(part => part.kitId === completionKit.id && part.scope === 'BASE');
   const completionPlan = completionBoard.plans.find(plan => plan.id === shortagePlan.id);
   await fixture('savePlanKit', { planId: completionPlan.id, version: completionPlan.version, kitId: completionKit.id, level: 1, quantity: 1, unitId: 'unit-east', owned: { [completionPart.id]: 1 } });
   await issuePage.reload();
@@ -1484,13 +1487,24 @@ try {
   const completionMatrix = issuePage.getByRole('region', { name: '採購分配矩陣' });
   assert.equal(await purchaseTable.evaluate(element =>
     Boolean(element.compareDocumentPosition(document.querySelector('.procurement-matrix')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-  const completedSet = completionMatrix.getByRole('row').filter({ hasText: '模擬補齊後成套' }).locator('.matrix-set');
-  const setDetails = completedSet.getByText('標準 3 組・已有 1・需補 2');
-  assert.equal(await setDetails.isVisible(), false);
-  await completedSet.getByText('第一級 · 採購後成套').click();
-  await setDetails.waitFor();
-  await completedSet.locator('summary').click();
-  assert.equal(await setDetails.isVisible(), false);
+  const systemToggle = completionMatrix.getByRole('button', { name: '模擬補齊後成套', exact: true });
+  await completionMatrix.getByText('第一級 · 採購後成套').waitFor();
+  const kitRows = completionMatrix.locator('.matrix-components tr');
+  assert.equal(await kitRows.count(), 2);
+  assert.equal(await systemToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await kitRows.first().isVisible(), false);
+  assert.equal(await kitRows.last().isVisible(), false);
+  const looseItem = completionMatrix.getByRole('row').filter({ hasText: '模擬貼膜片' });
+  await looseItem.waitFor();
+  await systemToggle.click();
+  assert.equal(await systemToggle.getAttribute('aria-expanded'), 'true');
+  await kitRows.first().getByText('標準 3 組・已有 1・需補 2').waitFor();
+  await kitRows.last().getByText('標準 4 捲・已有 0・需補 4').waitFor();
+  assert.equal(await completionMatrix.getByRole('row').filter({ hasText: '模擬貼膜主體' }).count(), 1);
+  await systemToggle.press('Enter');
+  assert.equal(await kitRows.first().isVisible(), false);
+  assert.equal(await kitRows.last().isVisible(), false);
+  await looseItem.waitFor();
   await issuePage.locator('[name="planChooser"]').selectOption('');
   await issueNav.getByRole('button', { name: '系統分級' }).click();
   const widths = () => issuePage.locator('.kit-grid-scroll thead tr:first-child').evaluateAll(headers =>
