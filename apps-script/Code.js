@@ -16,14 +16,11 @@ function api(action, input, sessionToken) {
       const config = config_(true);
       if (action === 'loginSend') return { ok: true, value: mailLoginSend_(config, input) };
       if (action === 'loginVerify') return { ok: true, value: mailLoginVerify_(config, input) };
-      if (action === 'passwordLogin') return { ok: true, value: mailPasswordLogin_(config, input) };
-      if (action === 'passwordSend') return { ok: true, value: mailLoginSend_(config, input, 'password') };
-      if (action === 'passwordReset') return { ok: true, value: mailPasswordReset_(config, input) };
       if (action === 'signupUnits') return { ok: true, value: mailSignupUnits_(config) };
       if (action === 'signupSend') return { ok: true, value: mailSignupSend_(config, input) };
       if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(config, input) };
       identity = mailSession_(sessionToken);
-      if (!identity) return { ok: false, login: true, error: '請輸入單位帳號登入。' };
+      if (!identity) return { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
       if (action === 'emailChangeSend' || action === 'emailChangeVerify') {
         return { ok: true, value: mailEmailChange_(config, identity, input, action === 'emailChangeVerify') };
       }

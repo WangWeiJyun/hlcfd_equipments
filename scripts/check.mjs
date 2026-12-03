@@ -11,9 +11,7 @@ assert.equal(manifest.webapp.access, 'DOMAIN');
 assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
 assert.ok(manifest.dependencies.enabledAdvancedServices.some(service => service.userSymbol === 'Sheets'));
 for (const file of ['Domain.js', 'Application.js', 'Code.js']) new Script(read(file), { filename: file });
-for (const file of ['Bcrypt.js', 'Session.js']) {
-  new Script(readFileSync(new URL('../config/pilot/' + file, import.meta.url), 'utf8'), { filename: file });
-}
+new Script(readFileSync(new URL('../config/pilot/Session.js', import.meta.url), 'utf8'), { filename: 'Session.js' });
 const client = read('Client.html').match(/^<script>\s*([\s\S]*)<\/script>\s*$/)?.[1];
 assert.ok(client, 'Client.html 的 script 標籤有誤');
 new Script(client, { filename: 'Client.html' });

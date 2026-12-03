@@ -157,7 +157,6 @@
   let signedIn = false;
   let loginShown = false;
   let loginEmail = '';
-  let loginAccount = '';
   let fresh = null;
   let dragging = false;
   let stale = false;
@@ -172,67 +171,42 @@
   };
   sessionToken = stored('fem-session');
   loginEmail = stored('fem-login-email');
-  loginAccount = stored('fem-login-account');
 
   function setSession(value) {
     sessionToken = value;
     keep('fem-session', value);
   }
 
-  const loginTarget = () => ({ account: loginAccount, email: loginEmail });
   const codeInput = (name = 'code', caption = '6 位數驗證碼') =>
     input(name, caption, '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"');
-  const newPassword = () => input('password', '新密碼', '', 'password', 'required minlength="12" maxlength="72" autocomplete="new-password"') +
-    input('confirmation', '再次輸入新密碼', '', 'password', 'required minlength="12" maxlength="72" autocomplete="new-password"');
-  function captureLogin(form) {
-    if (!form) return;
-    loginAccount = String(form.elements.account.value).trim();
-    loginEmail = String(form.elements.email.value).trim().toLowerCase();
-    keep('fem-login-account', loginAccount);
-    keep('fem-login-email', loginEmail);
-  }
 
-  function showLogin(step = 'password') {
+  function showLogin(entered = false) {
     Object.assign(state, initialState(), { busy: state.busy });
     signedIn = false;
     loginShown = true;
     $('#navigation').replaceChildren();
     $('#identity').replaceChildren();
     $('#account').replaceChildren();
-    const entered = step === 'code' || step === 'reset-code';
-    const reset = step === 'reset' || step === 'reset-code';
-    const password = step === 'password';
-    const accountFields = input('account', '單位帳號（單位名稱）', loginAccount, 'text', 'required maxlength="120" autocomplete="username"') +
-      input('email', '登記信箱（同一單位有多個帳號時必填）', loginEmail, 'email', 'maxlength="254" autocomplete="email"');
-    const method = password ? input('password', '密碼', '', 'password', 'required maxlength="72" autocomplete="current-password"') : '';
-    const fields = entered ? help('若資料相符，驗證碼會寄到登記信箱，10 分鐘內有效。') + codeInput() + (reset ? newPassword() : '') : accountFields + method;
-    const controls = entered ? action('重新寄送', 'loginResend', reset ? 'reset' : 'login') + action('返回登入', 'loginChange', '') :
-      (password ? action('信箱驗證碼登入', 'loginMode', 'send') + action('忘記密碼', 'loginMode', 'reset') : action('密碼登入', 'loginMode', 'password'));
-    $('#screen').innerHTML = panel(reset ? '設定或重設密碼' : '登入消防器材需求管理系統', stack(
-      form('account-login', fields + '<div class="buttons">' + btn(reset && entered ? '儲存新密碼' : password || entered ? '登入' : '寄送驗證碼', 'primary') + controls + '</div>') +
+    const fields = entered ? help('若信箱已登記，驗證碼會寄到 ' + loginEmail + '，10 分鐘內有效。') + codeInput() :
+      input('email', '登記信箱', loginEmail, 'email', 'required maxlength="254" autocomplete="email"');
+    const controls = entered ? action('重新寄送', 'loginResend', '') + action('更換登入信箱', 'loginChange', '') : '';
+    $('#screen').innerHTML = panel('登入消防器材需求管理系統', stack(
+      form('account-login', fields + '<div class="buttons">' + btn(entered ? '登入' : '寄送驗證碼', 'primary') + controls + '</div>') +
       (!entered ? '<p class="signup-link">還沒有帳號？' + action('申請帳號', 'openSignup', '') + '</p>' : '')));
-    bind('account-login', async (f, element) => {
-      if (!entered) captureLogin(element);
-      const payload = { ...loginTarget(), code: String(f.get('code') || '').trim() };
-      if (!password && !entered) {
-        await call(reset ? 'passwordSend' : 'loginSend', loginTarget());
-        showLogin(reset ? 'reset-code' : 'code');
+    bind('account-login', async f => {
+      if (!entered) {
+        loginEmail = String(f.get('email')).trim().toLowerCase();
+        keep('fem-login-email', loginEmail);
+        await call('loginSend', { email: loginEmail });
+        showLogin(true);
         notify('若帳號資料相符，驗證碼已寄出。');
         return;
       }
-      if (reset) {
-        if (f.get('password') !== f.get('confirmation')) throw new Error('兩次輸入的新密碼不一致。');
-        await call('passwordReset', { ...payload, password: f.get('password') });
-        setSession('');
-        showLogin();
-        notify('密碼已更新，請重新登入。');
-        return;
-      }
-      setSession(await call(password ? 'passwordLogin' : 'loginVerify', { ...payload, password: f.get('password') }));
+      setSession(await call('loginVerify', { email: loginEmail, code: f.get('code').trim() }));
       loginShown = false;
       await load();
     });
-    $('#account-login [name="' + (entered ? 'code' : 'account') + '"]')?.focus();
+    $('#account-login [name="' + (entered ? 'code' : 'email') + '"]')?.focus();
   }
 
   // 自行申請帳號：選擇身分別（清冊中的單位，或自行輸入新單位），填信箱後寄送驗證碼，輸入驗證碼即建立單位填報人帳號並登入。
@@ -279,8 +253,6 @@
     });
     bind('signup-code', async f => {
       const result = await call('signupVerify', { email: signup.email, code: String(f.get('code')).trim() });
-      loginAccount = signup.label;
-      keep('fem-login-account', loginAccount);
       loginEmail = signup.email;
       keep('fem-login-email', loginEmail);
       try { window.history.replaceState(null, '', location.pathname); } catch { /* 網址無法修改時不影響使用。 */ }
@@ -289,7 +261,7 @@
         const label = signup.label;
         signup = { units: null, email: '', unitId: '', unitName: '', label: '' };
         $('#screen').innerHTML = panel('申請已送出', stack('<p class="signup-done">已收到 ' + text(loginEmail) + ' 申請「' + text(result.unitName || label) + '」的帳號，正在等待管理員核准。</p>' +
-          help('管理員核准後，以單位名稱選擇「信箱驗證碼登入」。同單位有多人時請加填這個信箱。') + '<div class="buttons">' + action('返回登入', 'loginChange', '') + '</div>'));
+          help('管理員核准後，使用這個信箱收取驗證碼登入。') + '<div class="buttons">' + action('返回登入', 'loginChange', '') + '</div>'));
         notify('申請已送出，等待管理員核准。');
         return;
       }
@@ -3642,8 +3614,8 @@
     const entry = state.user;
     const data = state.data;
     const role = entry?.role || 'UNIT';
-    const accountHeaders = ['帳號／信箱', '角色', '所屬單位', '狀態', '操作'];
-    const accountRows = data.users.map(user => rowHtml(accountHeaders, [text(user.accountName) + '<small class="item-spec">' + text(user.email) + '</small>', text(roleLabels[user.role]),
+    const accountHeaders = ['登記信箱', '角色', '所屬單位', '狀態', '操作'];
+    const accountRows = data.users.map(user => rowHtml(accountHeaders, [text(user.email), text(roleLabels[user.role]),
       text(label(data.units, user.unitId || user.accountUnitId)), user.pending === true ? tag('待審核', 'warn') : user.active ? tag('啟用') : tag('停用', true),
       '<div class="buttons">' + action('編輯', 'editUser', user.email) + (user.email === data.user.email ? '' : action('刪除', 'deleteUser', user.email, 'small danger')) + '</div>'])).join('');
     // 自行申請帳號的核准：開關與待審核名單（核准即啟用，拒絕即刪除申請）。
@@ -3656,16 +3628,22 @@
         '<div class="buttons">' + action('核准', 'approveUser', user.email, 'small primary') + action('拒絕', 'rejectUser', user.email, 'small danger') + '</div>'])) :
         '<p class="empty">目前沒有待審核的申請。</p>')));
     const emailChanges = data.users.filter(user => user.pendingEmail);
-    const changes = panel('信箱變更審核', emailChanges.length ? table(['單位帳號', '原信箱', '新信箱', '操作'], emailChanges.map(user => [
-      text(user.accountName), text(user.email), text(user.pendingEmail), '<div class="buttons">' +
+    const changes = panel('信箱變更審核', emailChanges.length ? table(['原信箱', '新信箱', '操作'], emailChanges.map(user => [
+       text(user.email), text(user.pendingEmail), '<div class="buttons">' +
       action('核准變更', 'approveEmailChange', user.email, 'small primary') + action('拒絕變更', 'rejectEmailChange', user.email) + '</div>'
     ])) : '<p class="empty">目前沒有待審核的信箱變更。</p>');
+    const transfers = panel('單位變更審核', table(['申請人', '原單位', '新單位', '操作'],
+      (data.pendingUnitTransfers || []).map(transfer => [
+        text(data.users.find(user => user.accountId === transfer.accountId)?.email),
+        text(transfer.fromUnitName || '未指定'), text(transfer.toUnitName), '<div class="buttons">' +
+        action('核准調任', 'approveUnitTransfer', transfer.id, 'small primary') + action('拒絕調任', 'rejectUnitTransfer', transfer.id) + '</div>'
+      ]), '目前沒有待審核的單位變更。'));
     const accounts = panel('帳號與角色', form('user-form', group(input('email', '電子信箱（建議用 Gmail）', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
       select('unitId', '填報單位', unitOptions(entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>' +
       '<div id="account-unit"' + (role === 'UNIT' ? ' hidden' : '') + '>' +
-      select('accountUnitId', '帳號使用的單位名稱', unitOptions(entry?.accountUnitId), entry?.accountUnitId, '請選擇消防單位') + '</div>') +
+      select('accountUnitId', '所屬單位', unitOptions(entry?.accountUnitId), entry?.accountUnitId, '請選擇消防單位') + '</div>') +
       '<div class="buttons settings-actions">' + enabled(entry?.active ?? true) + btn('儲存帳號', 'primary') + action('新增帳號', 'newUser', '') + '</div>') +
       fixedTable('', 'account-table', accountHeaders, ['auto', '16%', '22%', '10%', '9rem'], accountRows));
     const people = (name, caption, value, owner = '') => '<label>' + caption + '<input name="' + name + '" type="number" min="0" max="100000" step="1" placeholder="未填" value="' +
@@ -3713,7 +3691,7 @@
     const audit = panel('近期異動紀錄', data.audit.length ? fixedTable('', 'audit-table', auditHeaders, ['24%', '24%', '16%', '36%'], data.audit.map(item => rowHtml(auditHeaders,
       [text(new Date(item.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(item.action), '<span title="' + text(item.entityId) + '">' + text(String(item.entityId).slice(0, 8)) + '…</span>', text(item.by)])).join('')) :
       '<p class="empty">目前沒有資料。</p>');
-    return '<div class="stack settings-page">' + approval + changes + accounts + units + backup + audit + '</div>';
+    return '<div class="stack settings-page">' + approval + changes + transfers + accounts + units + backup + audit + '</div>';
   }
 
 
@@ -3954,8 +3932,28 @@
 
   function profile() {
     const user = state.data.user;
-    const account = panel('單位帳號', '<p>' + text(user.accountName) + '</p><p class="muted">' + text(user.email) + '</p>' +
-      '<div class="buttons">' + action('設定或變更密碼', 'changePassword', '') + '</div>');
+    const directory = new Map(directoryUnits().map(unit => [unit.id, unit]));
+    const unitPath = unit => {
+      const names = [unit.name];
+      const seen = new Set([unit.id]);
+      for (let parent = directory.get(unit.parentId); parent && !seen.has(parent.id); parent = directory.get(parent.parentId)) {
+        seen.add(parent.id);
+        names.unshift(parent.name);
+      }
+      return names.join('／');
+    };
+    const current = directory.get(user.membershipUnitId);
+    const account = panel('個人帳號', '<dl><dt>登記信箱</dt><dd>' + text(user.email) +
+      '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>');
+    const history = state.data.myUnitTransfers || [];
+    const destinations = [...directory.values()].filter(unit => unit.active && unit.id !== user.membershipUnitId);
+    const request = history.some(entry => entry.status === 'PENDING') ? help('單位變更已送出，正等候管理員審核。') :
+      destinations.length ? form('unit-transfer-request', select('unitId', '調任單位', destinations.map(unit => [unit.id, unitPath(unit)]), '', '請選擇消防單位') +
+        '<div class="buttons">' + btn('送出單位變更', 'primary') + '</div>') : help('目前沒有可選的調任單位。');
+    const status = { PENDING: '待審核', APPROVED: '已核准', REJECTED: '已拒絕' };
+    const transfers = panel('單位變更', stack(request + table(['原單位', '新單位', '申請日期', '狀態'],
+      history.map(entry => [text(entry.fromUnitName || '未指定'), text(entry.toUnitName), text(taipeiDate.format(new Date(entry.requestedAt))),
+        tag(status[entry.status], entry.status === 'PENDING' ? 'warn' : '')]), '目前沒有單位變更紀錄。')));
     const pending = user.pendingEmail ? help('新信箱 ' + user.pendingEmail + ' 正等候管理員審核。') : '';
     const change = panel('變更信箱', stack(pending +
       form('email-change-send', input('newEmail', '新信箱', '', 'email', 'required maxlength="254" autocomplete="email"') +
@@ -3964,7 +3962,7 @@
         codeInput('currentCode', '原信箱驗證碼') + codeInput('newCode', '新信箱驗證碼') +
         '<div class="buttons">' + btn('送出變更申請', 'primary') + '</div>') + '</div>' +
       help('新舊信箱都驗證成功後會送交管理員。核准前仍可用原信箱登入。')));
-    return stack(account + change);
+    return stack(account + transfers + change);
   }
 
   async function reviewEmail(id, approve) {
@@ -3978,6 +3976,18 @@
       showLogin();
     } else await refresh();
     notify(approve ? '已核准信箱變更。' : '已拒絕信箱變更。');
+  }
+
+  async function reviewTransfer(id, approve) {
+    const result = await call('reviewUnitTransfer', { id, approve });
+    if (result.relogin) {
+      setSession('');
+      showLogin();
+      notify('已核准調任，請重新登入。');
+    } else {
+      await refresh();
+      notify(approve ? '已核准調任。' : '已拒絕調任。');
+    }
   }
 
   const screens = { overview, catalog, kits, personal, recommendations, map, demands, stock, procurement, quotes, history, settings, profile };
@@ -3994,7 +4004,7 @@
     quotes: '一份 PDF 可關聯多項品項，每項品項也可掛載多份估價單。可填各品項的估價單價，作為最新價格。',
     history: '查詢已登錄的採購配發紀錄，登錄錯誤時可刪除。',
     settings: '指派帳號權限、管理備份並查閱異動。',
-    profile: '管理登入密碼和信箱。'
+    profile: '查看所屬單位並申請調任或變更信箱。'
   };
 
   function render() {
@@ -4820,6 +4830,7 @@
     bind('email-change-verify', f => save('emailChangeVerify', {
       newEmail: verifiedTarget, currentCode: f.get('currentCode'), newCode: f.get('newCode')
     }, '信箱變更申請已送出，等待管理員審核。'));
+    bind('unit-transfer-request', f => save('requestUnitTransfer', { unitId: f.get('unitId') }, '單位變更已送出，等待管理員審核。'));
     const count = value => value === '' || value === null ? '' : Number(value);
     bindUnitTable();
     bind('unit-edit', f => save('saveCatalog', { table: 'Units', id: state.inline.id, name: f.get('name'), active: f.has('active'), parentId: f.get('parentId') || '',
@@ -5030,20 +5041,12 @@
       render();
     },
     clearTags: () => { state.tagFilter = []; render(); },
-    loginMode: step => {
-      const element = $('#account-login');
-      if (element?.elements.account) captureLogin(element);
-      showLogin(step);
-    },
-    loginResend: async kind => {
-      await call(kind === 'reset' ? 'passwordSend' : 'loginSend', loginTarget());
+    loginResend: async () => {
+      await call('loginSend', { email: loginEmail });
       notify('若帳號資料相符，驗證碼已重新寄出。');
     },
-    changePassword: () => {
-      loginAccount = state.data.user.accountName;
-      loginEmail = state.data.user.email;
-      showLogin('reset');
-    },
+    approveUnitTransfer: id => reviewTransfer(id, true),
+    rejectUnitTransfer: id => reviewTransfer(id, false),
     approveEmailChange: id => reviewEmail(id, true),
     rejectEmailChange: id => reviewEmail(id, false),
     loginChange: () => { showLogin(); },

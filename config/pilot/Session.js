@@ -1,9 +1,6 @@
-// 名單成員以單位名稱搭配密碼或信箱驗證碼登入。網頁部署允許匿名開啟並以擁有者身分執行，因此不依賴瀏覽器的 Google 登入狀態，
+// 名單成員以個人登記信箱的驗證碼登入。網頁部署允許匿名開啟並以擁有者身分執行，因此不依賴瀏覽器的 Google 登入狀態，
 // 手機同時登入多個 Google 帳號或瀏覽器阻擋跨網站資料時也能使用。每次業務操作仍依名單核對角色與單位。
 const mailLogin_ = { codeSeconds: 600, resendSeconds: 60, attempts: 5, sessionDays: 30 };
-const passwordCost_ = 12;
-const missingPasswordHash_ = '$2b$12$fkHu2Fdyn0Km10SYLLYje.5QxUNQxbw5J49pQKSschQOoNBfjUBt2';
-
 function loginDigest_(value) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, value)
     .map(byte => (byte & 255).toString(16).padStart(2, '0')).join('');
@@ -12,22 +9,6 @@ function loginDigest_(value) {
 function loginCode_() {
   const random = parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16);
   return String(random % 1000000).padStart(6, '0');
-}
-
-// 單位同時有多個帳號時，須用已登記信箱識別本人；沒有匹配時仍回應相同訊息。
-function mailAccountUser_(data, input) {
-  const address = input?.email ? FEM.email(input.email) : '';
-  const account = input?.account ? FEM.accountKey(FEM.label(input.account, '單位帳號', 120)) : '';
-  FEM.ensure(account || address, '請輸入單位帳號。');
-  const matches = data.Users.filter(user => user.active && (!account || FEM.accountKey(FEM.accountName(data, user)) === account) &&
-    (!address || user.email === address) && (!user.unitId || data.Units.some(unit => unit.id === user.unitId && unit.active)));
-  return matches.length === 1 ? matches[0] : null;
-}
-
-function mailCodeKey_(purpose, input) {
-  return input?.account
-    ? purpose + '-code:' + loginDigest_(FEM.accountKey(input.account) + '|' + String(input.email || '').trim().toLowerCase())
-    : purpose + '-code:' + FEM.email(input?.email);
 }
 
 function sendAccountCode_(config, key, address, subject, record = {}) {
@@ -67,10 +48,13 @@ function verifyAccountCode_(key, value) {
   return pending;
 }
 
-function mailLoginSend_(config, input, purpose = 'login') {
+function mailLoginSend_(config, input) {
+  const address = FEM.email(input?.email);
   return lock_(() => {
-    const user = mailAccountUser_(read_(config), input);
-    sendAccountCode_(config, mailCodeKey_(purpose, input), user?.email, purpose === 'login' ? '登入驗證碼' : '密碼重設驗證碼',
+    const data = read_(config);
+    const user = data.Users.find(entry => entry.active && entry.email === address &&
+      (!entry.unitId || data.Units.some(unit => unit.id === entry.unitId && unit.active)));
+    sendAccountCode_(config, 'login-code:' + address, user?.email, '登入驗證碼',
       { email: user?.email, epoch: user?.authEpoch || '' });
     return true;
   });
@@ -78,79 +62,19 @@ function mailLoginSend_(config, input, purpose = 'login') {
 
 function mailLoginVerify_(config, input) {
   return lock_(() => {
-    const key = mailCodeKey_('login', input);
+    const key = 'login-code:' + FEM.email(input?.email);
     const pending = verifyAccountCode_(key, input?.code);
-    const data = read_(config);
-    const matched = mailAccountUser_(data, input);
-    FEM.ensure(matched?.email === pending.email, '驗證碼已失效，請重新寄送。');
-    FEM.authorize(data, pending, FEM.roles);
-    CacheService.getScriptCache().remove(key);
-    return mailNewSession_(pending.email, pending.epoch);
-  });
-}
-
-function validatePassword_(value) {
-  FEM.ensure(typeof value === 'string' && [...value].length >= 12 && value.length <= 72 && !bcrypt.truncates(value),
-    '密碼須至少 12 字元，且不得超過 72 個 UTF-8 位元組。');
-  return value;
-}
-
-function mailPasswordLogin_(config, input) {
-  const rejected = '帳號或密碼有誤。若同一單位有多人，請加填已登記的信箱。';
-  const value = input?.password;
-  FEM.ensure(typeof value === 'string' && value.length <= 72 && !bcrypt.truncates(value), rejected);
-  const account = FEM.accountKey(FEM.label(input?.account, '單位帳號', 120));
-  const cache = CacheService.getScriptCache();
-  const challenge = lock_(() => {
-    const data = read_(config);
-    const user = mailAccountUser_(data, input);
-    const key = 'password-attempts:' + loginDigest_(user?.email || account);
-    const tries = Number(cache.get(key)) || 0;
-    FEM.ensure(tries < mailLogin_.attempts, '密碼嘗試次數過多，請稍後再試，或改用信箱驗證碼登入。');
-    cache.put(key, String(tries + 1), mailLogin_.codeSeconds);
-    return { key, email: user?.email, epoch: user?.authEpoch || '', hash: data.Credentials.find(row => row.email === user?.email)?.passwordHash };
-  });
-  const matches = bcrypt.compareSync(value, challenge.hash || missingPasswordHash_);
-  FEM.ensure(challenge.hash && matches, rejected);
-  return lock_(() => {
-    const data = read_(config);
-    const user = FEM.authorize(data, challenge, FEM.roles);
-    FEM.ensure(data.Credentials.some(row => row.email === user.email && row.passwordHash === challenge.hash), rejected);
-    cache.remove(challenge.key);
-    return mailNewSession_(user.email, challenge.epoch);
-  });
-}
-
-function mailPasswordReset_(config, input) {
-  const value = validatePassword_(input?.password);
-  const key = mailCodeKey_('password', input);
-  const pending = lock_(() => {
-    const pending = verifyAccountCode_(key, input?.code);
-    const data = read_(config);
-    const matched = mailAccountUser_(data, input);
-    FEM.ensure(matched?.email === pending.email, '驗證碼已失效，請重新寄送。');
-    FEM.authorize(data, pending, FEM.roles);
-    CacheService.getScriptCache().remove(key);
-    return pending;
-  });
-  bcrypt.setRandomFallback(length => {
-    let hex = '';
-    while (hex.length < length * 2) hex += Utilities.getUuid().slice(0, 8);
-    return Array.from({ length }, (_, index) => parseInt(hex.slice(index * 2, index * 2 + 2), 16));
-  });
-  const passwordHash = bcrypt.hashSync(value, passwordCost_);
-  return lock_(() => {
     const runtime = runtime_(config);
     const before = runtime.read();
-    const data = JSON.parse(JSON.stringify(before));
-    const user = FEM.authorize(data, pending, FEM.roles);
-    user.authEpoch = runtime.id();
-    const existing = data.Credentials.find(row => row.email === user.email);
-    if (existing) existing.passwordHash = passwordHash;
-    else data.Credentials.push({ email: user.email, passwordHash });
-    FEM.audit(data, { user, id: runtime.id, now: runtime.now() }, 'RESET_PASSWORD', user.email);
-    runtime.write(before, data);
-    return true;
+    const user = FEM.authorize(before, pending, FEM.roles);
+    // 舊名單首次驗證登入時配置永久帳號 ID。後續改信箱或調任沿用同一個 ID。
+    if (!user.accountId) {
+      const data = JSON.parse(JSON.stringify(before));
+      data.Users.find(entry => entry.email === user.email).accountId = runtime.id();
+      runtime.write(before, data);
+    }
+    CacheService.getScriptCache().remove(key);
+    return mailNewSession_(user.email, pending.epoch);
   });
 }
 
