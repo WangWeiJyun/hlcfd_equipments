@@ -252,15 +252,16 @@ try {
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
-  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
+  const liftDetail = liftRow.locator('td[data-level="3"] .kit-item-list li');
+  assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6']);
   // 組合內容選有耗材的器材時，主件、耗材分開兩個數量；可改為全套。
   await liftRow.getByRole('button', { name: '＋ 器材' }).click();
   const stretcherItem = liftRow.locator('.set-list .part-row').last();
   await stretcherItem.locator('select').selectOption({ label: '模擬軟式擔架' });
   await liftRow.getByLabel('模擬軟式擔架｜耗材：模擬固定帶每組數量').fill('3');
-  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架｜主件：模擬擔架本體 2、模擬軟式擔架｜耗材：模擬固定帶 6');
+  assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6', '模擬軟式擔架｜主件：模擬擔架本體 ×2', '模擬軟式擔架｜耗材：模擬固定帶 ×6']);
   await liftRow.getByRole('button', { name: '改為全套（同一數量）' }).click();
-  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架 6');
+  assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6', '模擬軟式擔架 ×6']);
   await liftRow.locator('.set-list .part-row').last().getByRole('button', { name: '移除' }).click();
   // 器材列可用右鍵（手機長按、或「⋯」按鈕）選單併入組合；每組數量依各級數量÷組合組數換算。
   await pickGroups(kitGrid, 'group-carabiner');
@@ -292,9 +293,10 @@ try {
   assert.equal(await kitCard.locator('input, select, [data-row-drag]').count(), 0);
   assert.equal(await kitCard.getByRole('button', { name: '刪除' }).count(), 0);
   const viewSet = page.locator('tr.set-row', { hasText: '提拉組合' });
-  await viewSet.getByText('每組：繩索救援滑輪 ×3').waitFor();
+  await viewSet.locator('.set-items li').getByText('繩索救援滑輪').waitFor();
+  assert.deepEqual(await viewSet.locator('.set-items .kit-item-quantity').allTextContents(), ['×3']);
   assert.equal(await viewSet.locator('.tag', { hasText: '擇一' }).count(), 0);
-  assert.equal((await viewSet.locator('td[data-level="3"]').innerText()).replace(/\s+/g, ' '), '2 組 繩索救援滑輪 6');
+  assert.equal((await viewSet.locator('td[data-level="3"]').innerText()).replace(/\s+/g, ' '), '2 組 繩索救援滑輪 ×6');
   assert.equal(await page.locator('tr.option-row').count(), 0);
   assert.match(await page.locator('tr[data-group="group-rope"] td[data-level="3"]').innerText(), /^4 條/);
   await page.locator('details.kit-grid-card > summary').click();
@@ -336,12 +338,13 @@ try {
   await optionForm.getByRole('button', { name: '儲存選項' }).click();
   await status('組合選項已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });
-  assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
+  const optionLevel = optionRow.locator('[data-level="3"] .kit-item-list li');
+  assert.deepEqual(await optionLevel.allTextContents(), ['繩索救援滑輪 ×4', '繩索救援鉤環 ×4']);
   assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), false);
   await page.locator('tr.choice-row [data-row-toggle]').click();
   assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), true);
   await page.locator('tr.choice-row [name="q3"]').fill('3');
-  assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 6、繩索救援鉤環 6');
+  assert.deepEqual(await optionLevel.allTextContents(), ['繩索救援滑輪 ×6', '繩索救援鉤環 ×6']);
   await page.locator('tr.choice-row [name="q3"]').fill('2');
   const order = () => page.locator('form[id^="grid-"] tr[data-row]').evaluateAll(rows => rows.map(row => row.dataset.group || 'choice'));
   assert.deepEqual(await order(), ['group-rope', 'choice']);
@@ -360,7 +363,7 @@ try {
   await kitCard.getByRole('button', { name: '取消', exact: true }).click();
   await page.locator('tr.choice-row .tag', { hasText: '擇一' }).waitFor();
   assert.equal(await kitCard.locator('input, select').count(), 0);
-  assert.equal(await page.locator('tr.option-row', { hasText: '選項二' }).locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
+  assert.deepEqual(await optionLevel.allTextContents(), ['繩索救援滑輪 ×4', '繩索救援鉤環 ×4']);
   // 有耗材的器材：一個群組設定主件與耗材，器材另填主件與耗材單價。
   await nav('器材主清冊');
   await page.getByRole('button', { name: '＋ 新增器材' }).click();
@@ -1532,6 +1535,62 @@ try {
       noPageOverflow: document.documentElement.scrollWidth <= window.innerWidth };
   });
   assert.deepEqual(frozen, { top: 0, corner: 0, left: 0, scrolled: true, noPageOverflow: true });
+  // 窄螢幕上的組合逐項列出主件、各耗材和數量；編輯控制不跨進等級欄。
+  const mobileKit = await fixture('saveKit', { name: '模擬手機組合', active: true });
+  await fixture('saveKitLayout', { kitId: mobileKit.id, parts: [{
+    name: '模擬保護套組', q1: 2, q2: 3, q3: 0, items: [
+      { groupId: cornerGuard.id, scope: 'BASE', quantity: 1 },
+      { groupId: cornerGuard.id, scope: 'REFILL', quantity: 2 },
+      { groupId: cornerGuard.id, scope: 'REFILL:2', quantity: 3 },
+      { groupId: 'group-carabiner', quantity: 5 }
+    ]
+  }] });
+  const kitPhone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    storageState: await issuePage.context().storageState() });
+  kitPhone.setDefaultTimeout(8000);
+  kitPhone.on('pageerror', error => errors.push(error.message));
+  await kitPhone.goto(url);
+  await kitPhone.getByRole('navigation').getByRole('button', { name: '系統分級' }).click();
+  const mobileCard = kitPhone.locator('details[data-kit="' + mobileKit.id + '"]');
+  const mobileSet = mobileCard.locator('tr[data-set]').first();
+  await mobileSet.waitFor();
+  const setQuantities = (scope, selector) => scope.locator(selector + ' .kit-item-quantity').allTextContents();
+  const secondLevel = '[data-level="2"]';
+  assert.deepEqual(await setQuantities(mobileSet, '.set-items'), ['×1', '×2', '×3', '×5']);
+  assert.deepEqual(await setQuantities(mobileSet, secondLevel), ['×3', '×6', '×9', '×15']);
+  assert.equal(await mobileSet.locator('[data-level="3"] .kit-item-list').count(), 0);
+  await mobileCard.getByRole('button', { name: '編輯', exact: true }).click();
+  await mobileSet.locator('[data-row-toggle]').click();
+  const editorFits = fieldset => fieldset.evaluate(node => {
+    const fieldBounds = node.getBoundingClientRect();
+    const column = node.closest('th').getBoundingClientRect();
+    const controls = [...node.querySelectorAll('input, select, button')].filter(field => field.getClientRects().length);
+    return fieldBounds.right <= column.right && document.documentElement.scrollWidth <= innerWidth &&
+      controls.every(field => {
+        const bounds = field.getBoundingClientRect();
+        return bounds.left >= fieldBounds.left && bounds.right <= fieldBounds.right && bounds.height >= 44 &&
+          (!field.matches('input, select') || getComputedStyle(field).fontSize === '16px');
+      });
+  });
+  for (const width of [320, 390]) {
+    await kitPhone.setViewportSize({ width, height: 844 });
+    await mobileCard.getByRole('button', { name: '＋ 加入組合', exact: true }).click();
+    const newSet = mobileCard.locator('tr[data-set]').last();
+    assert.equal(await editorFits(newSet.locator('fieldset')), true);
+    await newSet.locator('[name="setGroup"]').selectOption(cornerGuard.id);
+    assert.equal(await editorFits(newSet.locator('fieldset')), true);
+    assert.equal(await editorFits(mobileSet.locator('fieldset')), true);
+    await newSet.locator('[data-remove-row]').click();
+  }
+  await mobileSet.getByLabel(/模擬貼膜捲每組數量/).fill('4');
+  await mobileSet.getByLabel('第二級套數').fill('2');
+  assert.deepEqual(await setQuantities(mobileSet, secondLevel), ['×2', '×8', '×6', '×10']);
+  await mobileSet.locator('[data-row-toggle]').click();
+  assert.deepEqual(await setQuantities(mobileSet, '.set-items'), ['×1', '×4', '×3', '×5']);
+  await mobileCard.getByRole('button', { name: '儲存大清冊' }).click();
+  await kitPhone.getByRole('status').getByText('大清冊已儲存。').waitFor();
+  assert.deepEqual(await setQuantities(mobileSet, secondLevel), ['×2', '×8', '×6', '×10']);
+  await kitPhone.close();
   const targetCard = issuePage.locator('details[data-kit="' + copyTarget.id + '"]');
   await targetCard.getByRole('button', { name: '編輯', exact: true }).click();
   assert.deepEqual(await widths(), mobileWidths);
