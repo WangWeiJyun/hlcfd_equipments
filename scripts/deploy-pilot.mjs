@@ -21,6 +21,7 @@ export function pilotSource() {
   manifest.webapp = { access: 'ANYONE_ANONYMOUS', executeAs: 'USER_DEPLOYING' };
   const files = Object.fromEntries(['Index.html', 'Styles.html', 'MapData.html', 'Client.html', 'Code.js', 'Domain.js', 'Application.js']
     .map(name => [name, read(join(app, name))]));
+  files['Bcrypt.js'] = read(join(pilot, 'Bcrypt.js'));
   files['Session.js'] = read(join(pilot, 'Session.js'));
   files['appsscript.json'] = JSON.stringify(manifest);
   return files;

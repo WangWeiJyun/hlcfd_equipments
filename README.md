@@ -24,7 +24,7 @@
 
 個人 Gmail 可在 Codespaces 以 `npm run setup:personal-dev -- 你的Gmail地址` 建立限擁有者使用的 Google 開發環境。[個人 Gmail 設定](docs/environment.md#個人-gmail-的-dev-設定)
 
-已完成個人 DEV 初始化後，在原 Codespace 以 `npm run deploy:pilot -- 你的Gmail地址` 發布教官團與分隊的固定試用網址。擁有者管理名單，成員以名單上的信箱收驗證碼登入，手機也可使用；後續更新沿用同一個網址。[試用版發布、帳號與回復](docs/environment.md#教官團與分隊的-gmail-試用版)
+已完成個人 DEV 初始化後，在原 Codespace 以 `npm run deploy:pilot -- 你的Gmail地址` 發布教官團與分隊的固定試用網址。擁有者管理名單，成員用單位名稱搭配密碼或信箱驗證碼登入，手機也可使用；後續更新沿用同一個網址。[試用版發布、帳號與回復](docs/environment.md#教官團與分隊的-gmail-試用版)
 
 完成一次性設定後，可在 GitHub 網頁或手機 App 執行 **Actions → Deploy personal DEV** 更新同一個網址，不必開啟 Codespace。[從 GitHub 部署個人 DEV](docs/environment.md#從-github-部署個人-dev手機可用)
 

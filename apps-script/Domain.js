@@ -2,7 +2,8 @@ const FEM = (() => {
   const schema = {
     Units: ['id', 'name', 'active', 'staffQuota', 'staffActual', 'parentId', 'lat', 'lng'],
     // pending：自行申請、等待管理員核准的帳號（此時 active 為 false，不能登入）。
-    Users: ['email', 'role', 'unitId', 'active', 'pending'],
+    Users: ['email', 'role', 'unitId', 'active', 'pending', 'accountUnitId', 'pendingEmail', 'authEpoch'],
+    Credentials: ['email', 'passwordHash'],
     // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery），第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'],
     // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一器材的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
@@ -35,7 +36,7 @@ const FEM = (() => {
     Settings: ['key', 'value']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Users: ['pending'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
+  const addedColumns = { Users: ['pending', 'accountUnitId', 'pendingEmail', 'authEpoch'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Stocks: ['size', 'color', 'scope'], PlanItems: ['scope', 'spare', 'distribution', 'spareMode'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -62,7 +63,7 @@ const FEM = (() => {
     ensure(list.every(item => variantKinds.includes(item)), '分類設定有誤。');
     return variantKinds.filter(item => list.includes(item)).join('、');
   }
-  const addedTables = ['Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes', 'Settings'];
+  const addedTables = ['Credentials', 'Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes', 'Settings'];
   // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
   // 最新數量的來源：調查回報、需求填報、配發，以及系統管理員直接修正（ADMIN）。
   const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION', 'ADMIN'];
@@ -133,8 +134,15 @@ const FEM = (() => {
 
   function authorize(data, identity, allowed) {
     ensure(identity, '無法辨識登入身分，請使用已授權的 Google 帳號。');
-    const user = data.Users.find(entry => entry.email === identity.trim().toLowerCase() && entry.active);
-    ensure(user && allowed.includes(user.role), '此帳號無權限執行這項操作。');
+    const address = typeof identity === 'string' ? identity.trim().toLowerCase() : identity.email;
+    const user = data.Users.find(entry => entry.email === address);
+    if (typeof identity !== 'string' && (!user || (user.authEpoch || '') !== identity.epoch)) {
+      const error = new Error('登入已失效，請重新登入。');
+      error.name = 'BusinessError';
+      error.login = true;
+      throw error;
+    }
+    ensure(user?.active && allowed.includes(user.role), '此帳號無權限執行這項操作。');
     if (user.role === 'UNIT') ensure(row(data.Units, user.unitId, '填報單位').active, '填報單位已停用。');
     return user;
   }
@@ -432,7 +440,7 @@ const FEM = (() => {
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const entry = row(data[table], input.id, fields[table]);
     const references = {
-      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId'], ['器材現況', data.Stocks, 'unitId']],
+      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['帳號登入單位', data.Users, 'accountUnitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId'], ['器材現況', data.Stocks, 'unitId']],
       Groups: [['品項', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['組合選項', data.KitOptionItems, 'groupId'],
         ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId'], ['器材現況', data.Stocks, 'groupId']],
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
@@ -697,15 +705,21 @@ const FEM = (() => {
     const address = email(input.email);
     ensure(roles.includes(input.role), '角色有誤。');
     const enabled = active(input.active);
+    const previous = data.Users.find(user => user.email === address);
     const unitId = input.role === 'UNIT' ? row(data.Units, input.unitId, '填報單位').id : '';
+    const accountId = input.accountUnitId ?? previous?.accountUnitId ?? '';
+    const accountUnitId = unitId || (accountId ? row(data.Units, accountId, '帳號單位').id : '');
+    ensure(previous || !data.Users.some(user => user.pendingEmail === address), '此信箱已有待核准的變更申請。');
     ensure(address !== context.user.email || (enabled && input.role === 'ADMIN'), '目前登入的管理員必須保持啟用。');
     // 管理員儲存帳號即視為已處理申請，清除待審核。
-    const entry = { email: address, role: input.role, unitId, active: enabled, pending: false };
+    const entry = { email: address, role: input.role, unitId, active: enabled, pending: false, accountUnitId,
+      pendingEmail: previous?.pendingEmail || '', authEpoch: !previous || previous.active !== enabled ? context.id() : previous.authEpoch || '' };
     const index = data.Users.findIndex(user => user.email === address);
     if (index < 0) data.Users.push(entry);
     else data.Users[index] = entry;
     audit(data, context, 'SAVE_USER', address);
-    return entry;
+    const { authEpoch, ...result } = entry;
+    return result;
   }
 
   // 只移除名單列；歷史紀錄的建立者與異動帳號保留原文字。
@@ -715,6 +729,7 @@ const FEM = (() => {
     const index = data.Users.findIndex(user => user.email === address);
     ensure(index >= 0, '查無此帳號。');
     data.Users.splice(index, 1);
+    data.Credentials = data.Credentials.filter(entry => entry.email !== address);
     audit(data, context, 'DELETE_USER', address);
     return { email: address };
   }
@@ -1378,6 +1393,38 @@ const FEM = (() => {
   // ── 自行申請帳號：選擇身分別（現有單位，或自行輸入新單位名稱），以信箱驗證碼確認後建立分隊填報帳號 ──
   // 自行申請只能取得「單位填報人」角色；其他角色仍由管理員設定。
   const unitKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, '');
+  const accountKey = name => unitKey(name).toLowerCase();
+  const staffAccountNames = { ADMIN: '系統管理員', INSTRUCTOR: '教官團', PROCUREMENT: '採購承辦人', VIEWER: '唯讀查詢人' };
+  function accountName(data, user) {
+    const unit = data.Units.find(entry => entry.id === (user.unitId || user.accountUnitId));
+    return unit?.name || staffAccountNames[user.role] || '';
+  }
+
+  function checkNewEmail(data, user, value) {
+    const address = email(value);
+    ensure(address !== user.email, '請輸入與目前不同的信箱。');
+    ensure(!data.Users.some(entry => entry.email === address || (entry !== user && entry.pendingEmail === address)), '此信箱已有帳號或變更申請。');
+    return address;
+  }
+
+  function reviewAccountEmail(data, context, input) {
+    ensure(context.user.role === 'ADMIN', '只有管理員可審核信箱變更。');
+    const user = data.Users.find(entry => entry.email === email(input.email));
+    ensure(user?.pendingEmail && user.pendingEmail === email(input.newEmail), '信箱變更申請已異動，請重新整理。');
+    const previous = user.email;
+    const relogin = context.user.email === previous;
+    const reviewer = { ...context, user: { ...context.user } };
+    if (active(input.approve)) {
+      ensure(user.active, '請先啟用此帳號，再核准信箱變更。');
+      user.email = checkNewEmail(data, user, user.pendingEmail);
+      user.authEpoch = context.id();
+      const credential = data.Credentials.find(entry => entry.email === previous);
+      if (credential) credential.email = user.email;
+    }
+    user.pendingEmail = '';
+    audit(data, reviewer, input.approve ? 'APPROVE_ACCOUNT_EMAIL' : 'REJECT_ACCOUNT_EMAIL', previous);
+    return { relogin: input.approve && relogin };
+  }
   function signupUnit(data, input) {
     if (input.unitId) {
       const unit = row(data.Units, input.unitId, '單位');
@@ -1408,12 +1455,13 @@ const FEM = (() => {
     user.active = true;
     user.pending = false;
     audit(data, context, 'APPROVE_USER', address);
-    return user;
+    const { authEpoch, ...result } = user;
+    return result;
   }
   function signupCheck(data, input) {
     const address = email(input.email);
     ensure(!data.Users.some(user => user.email === address && user.pending === true), '此信箱的申請正在等待管理員核准，核准後即可登入。');
-    ensure(!data.Users.some(user => user.email === address), '此信箱已有帳號，請直接登入；帳號停用時請聯絡管理員。');
+    ensure(!data.Users.some(user => user.email === address || user.pendingEmail === address), '此信箱已有帳號，請直接登入；帳號停用時請聯絡管理員。');
     return { email: address, unitName: signupUnit(data, input).name };
   }
   function signup(data, context, input) {
@@ -1427,10 +1475,10 @@ const FEM = (() => {
     }
     // 需經核准時先建立待審核（停用）帳號，管理員核准後才能登入。
     const pending = signupApproval(data);
-    const user = { email: address, role: 'UNIT', unitId: unit.id, active: !pending, pending };
+    const user = { email: address, role: 'UNIT', unitId: unit.id, active: !pending, pending, authEpoch: context.id() };
     data.Users.push(user);
     audit(data, context, 'SIGNUP', address);
-    return { email: address, unitId: unit.id, unitName: unit.name, newUnit: created, pending };
+    return { email: address, unitId: unit.id, unitName: unit.name, newUnit: created, pending, epoch: user.authEpoch };
   }
 
   function setStockTotal(data, context, unitId, groupId, length, quantity, source, size = '', scope = '') {
@@ -1794,6 +1842,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, accountName, accountKey, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();

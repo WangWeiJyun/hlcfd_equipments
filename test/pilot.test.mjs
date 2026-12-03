@@ -261,3 +261,134 @@ test('外部網頁入口以 POST 呼叫，只在信箱驗證碼登入的部署�
   }
   assert.ok(pilotSource()['Code.js'].includes('function doPost('));
 });
+
+test('單位帳號可設密碼、驗證碼登入、重設密碼及申請換信箱，沿用原有角色與範圍', () => {
+  const files = pilotSource();
+  const cache = new Map(), properties = new Map(), mail = [];
+  let data = FEM.empty();
+  FEM.seed(data, new Date().toISOString(), randomUUID);
+  const adminAddress = 'admin@example.invalid';
+  const oldAddress = 'unit@example.invalid';
+  const newAddress = 'new-unit@example.invalid';
+  const password = '模擬帳號用的密碼-9814';
+  data.Users.push({ email: adminAddress, role: 'ADMIN', unitId: '', active: true });
+  const runtime = {
+    environment: 'DEV',
+    lock: fn => fn(),
+    id: randomUUID,
+    now: () => new Date().toISOString(),
+    read: () => structuredClone(data),
+    write: (_before, next) => { data = structuredClone(next); },
+    byteLength: Buffer.byteLength
+  };
+  const sources = ['Domain.js', 'Application.js', 'Bcrypt.js', 'Session.js', 'Code.js'];
+  const api = runInNewContext(sources.map(name => files[name]).join('\n') + `
+    config_ = () => ({ environment: runtime.environment });
+    lock_ = runtime.lock;
+    read_ = runtime.read;
+    runtime_ = () => runtime;
+    api
+  `, {
+    runtime, console,
+    CacheService: { getScriptCache: () => ({ put: (k, v) => cache.set(k, v), get: k => cache.get(k) ?? null, remove: k => cache.delete(k) }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperties: () => Object.fromEntries(properties), getProperty: k => properties.get(k) ?? null,
+      setProperty: (k, v) => properties.set(k, v), deleteProperty: k => properties.delete(k) }) },
+    MailApp: { getRemainingDailyQuota: () => 100, sendEmail: message => mail.push(message) },
+    Utilities: { getUuid: randomUUID, DigestAlgorithm: { SHA_256: 'sha256' },
+      computeDigest: (_algorithm, value) => [...createHash('sha256').update(value).digest()] }
+  });
+  const ok = (action, input, token) => {
+    const result = api(action, input, token);
+    assert.equal(result.ok, true, result.error);
+    return result.value;
+  };
+  const code = (address = mail.at(-1).to) => /([0-9]{6})$/.exec(mail.findLast(message => message.to === address).subject)[1];
+  const anotherCode = right => right === '000000' ? '111111' : '000000';
+  const account = { account: '模擬 東區分隊' };
+  const signin = target => {
+    ok('loginSend', target);
+    return ok('loginVerify', { ...target, code: code() });
+  };
+  const unitToken = signin(account);
+  assert.equal(mail.at(-1).to, oldAddress);
+  assert.equal(ok('dashboard', {}, unitToken).user.accountName, '模擬東區分隊');
+  const adminToken = signin({ account: '系統管理員' });
+  const unit = ok('saveCatalog', { table: 'Units', name: '新設模擬分隊', active: true }, adminToken);
+  assert.equal(unit.name, '新設模擬分隊');
+  assert.equal(api('saveCatalog', { table: 'Units', name: '未授權分隊', active: true }, unitToken).ok, false);
+  ok('passwordSend', account);
+  assert.match(mail.at(-1).subject, /密碼重設/);
+  const resetCode = code(oldAddress);
+  assert.match(api('passwordReset', { ...account, code: resetCode, password: '太短' }).error, /至少 12 字元/);
+  assert.match(api('passwordReset', { ...account, code: anotherCode(resetCode), password }).error, /驗證碼錯誤/);
+  ok('passwordReset', { ...account, code: resetCode, password });
+  assert.equal(api('dashboard', {}, unitToken).login, true);
+  assert.match(data.Credentials[0].passwordHash, /^\$2b\$12\$/);
+  assert.match(api('passwordReset', { ...account, code: resetCode, password }).error, /已失效/);
+  assert.match(api('passwordLogin', { ...account, password: 'wrong-password' }).error, /帳號或密碼有誤/);
+  const session = ok('passwordLogin', { ...account, password });
+
+  // 同一單位既有多人時，登入帳號名稱不變，登記信箱用來識別對象。
+  ok('saveUser', { email: 'second@example.invalid', role: 'UNIT', unitId: 'unit-east', active: true }, adminToken);
+  cache.clear();
+  const before = mail.length;
+  ok('loginSend', account);
+  assert.equal(mail.length, before);
+  const target = { ...account, email: oldAddress };
+  assert.equal(ok('dashboard', {}, signin(target)).user.email, oldAddress);
+  assert.match(api('passwordLogin', { ...account, password }).error, /帳號或密碼有誤/);
+
+  const review = { email: oldAddress, newEmail: newAddress };
+  ok('emailChangeSend', { newEmail: newAddress }, session);
+  const verify = { newEmail: newAddress, currentCode: code(oldAddress), newCode: code(newAddress) };
+  assert.match(api('emailChangeVerify', { ...verify, newCode: anotherCode(verify.newCode) }, session).error, /驗證碼錯誤/);
+  ok('emailChangeVerify', verify, session);
+  const current = ok('dashboard', {}, session);
+  assert.equal(current.user.email, oldAddress);
+  assert.equal(current.user.pendingEmail, newAddress);
+  assert.equal(current.users.length, 0);
+  assert.equal(ok('dashboard', {}, adminToken).users.find(user => user.email === oldAddress).pendingEmail, newAddress);
+  assert.match(api('reviewAccountEmail', { ...review, approve: true }, session).error, /無權/);
+
+  const backup = JSON.parse(ok('exportBackup', {}, adminToken).content);
+  assert.deepEqual(backup.data.Credentials, []);
+  assert.ok(backup.data.Users.every(user => !user.pendingEmail && !user.authEpoch));
+  assert.doesNotMatch(JSON.stringify(ok('dashboard', {}, adminToken)), /passwordHash|authEpoch/);
+  assert.match(api('saveUser', { email: newAddress, role: 'UNIT', unitId: unit.id, active: true }, adminToken).error, /變更申請/);
+
+  ok('reviewAccountEmail', { ...review, approve: false }, adminToken);
+  assert.equal(ok('dashboard', {}, session).user.pendingEmail, '');
+  cache.clear();
+  ok('emailChangeSend', { newEmail: newAddress }, session);
+  ok('emailChangeVerify', { ...verify, currentCode: code(oldAddress), newCode: code(newAddress) }, session);
+  ok('reviewAccountEmail', { ...review, approve: true }, adminToken);
+  assert.equal(api('dashboard', {}, session).login, true);
+  assert.match(api('passwordLogin', { ...target, password }).error, /帳號或密碼有誤/);
+  assert.equal(data.Credentials[0].email, newAddress);
+  const updated = ok('passwordLogin', { ...target, email: newAddress, password });
+  const user = ok('dashboard', {}, updated).user;
+  assert.equal(user.email, newAddress);
+  assert.equal(user.unitId, 'unit-east');
+  assert.equal(user.role, 'UNIT');
+  assert.equal(user.accountName, '模擬東區分隊');
+  const audit = ok('dashboard', {}, adminToken).audit;
+  for (const action of ['RESET_PASSWORD', 'REQUEST_ACCOUNT_EMAIL', 'REJECT_ACCOUNT_EMAIL', 'APPROVE_ACCOUNT_EMAIL']) {
+    assert.ok(audit.some(entry => entry.action === action));
+  }
+
+  ok('saveSettings', { signupApproval: false }, adminToken);
+  const applicant = { email: 'new-member@example.invalid', unitId: unit.id };
+  ok('signupSend', applicant);
+  const newSession = ok('signupVerify', { email: applicant.email, code: code(applicant.email) });
+  assert.equal(ok('dashboard', {}, newSession).user.accountName, unit.name);
+
+  data = FEM.empty();
+  data.Users.push({ email: adminAddress, role: 'ADMIN', unitId: '', active: true });
+  const exposed = structuredClone(backup);
+  exposed.data.Credentials.push({ email: oldAddress, passwordHash: 'fake-hash' });
+  assert.match(api('restoreBackup', { content: JSON.stringify(exposed) }, adminToken).error, /不得包含密碼憑證/);
+  ok('restoreBackup', { content: JSON.stringify(backup) }, adminToken);
+  assert.equal(ok('dashboard', {}, adminToken).user.role, 'ADMIN');
+  assert.equal(data.Credentials.length, 0);
+});
