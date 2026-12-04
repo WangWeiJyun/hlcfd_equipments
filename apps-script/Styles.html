@@ -21,7 +21,7 @@
   --label: #1f4f8f; --label-bg: #e6eefb;
   --kind: #5b3f99; --kind-bg: #eee8fb;
   --l1: #1f7a46; --l1-bg: #eaf6ee;
-  --l2: #9a6a00; --l2-bg: #fdf4de;
+  --l2: #855b00; --l2-bg: #fdf4de;
   --l3: #b0362c; --l3-bg: #fcebe9;
   --module: var(--accent);
   --radius: 12px;
@@ -88,7 +88,13 @@ main { width: 100%; max-width: 1440px; margin-inline: auto; padding: 1rem clamp(
 #demo-switch select { width: auto; padding: .25rem .5rem; min-height: 32px; }
 
 /* 頁首：模組色條＋標題，壓縮高度讓資料更早出現在畫面中。 */
-.header { clear: both; display: flex; align-items: center; gap: .8rem; padding: .9rem 0 1rem; }
+.header { clear: both; display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .9rem 0 1rem; }
+.header-text { flex: 1 1 18rem; min-width: 0; }
+/* 頁面動作與「使用說明」放在標題右側，篩選列只留搜尋與標籤。 */
+.header-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; margin-left: auto; }
+.guide-panel { margin: -.4rem 0 1rem; }
+.guide-panel > p { max-width: 80ch; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); font-size: .86rem; }
+.guide-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .module-mark { flex: none; width: 6px; align-self: stretch; min-height: 2.6rem; border-radius: 3px; background: var(--module); }
 h1 { font-size: clamp(1.35rem, 3vw, 1.7rem); letter-spacing: .04em; line-height: 1.25; color: var(--ink); }
 h2 { font-size: 1.05rem; color: var(--ink); }
@@ -144,13 +150,13 @@ summary::before, .row-caret::before { content: ''; display: inline-block; flex: 
   border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-.1em) rotate(-45deg); transition: transform .15s; vertical-align: middle; }
 details[open] > summary::before, .row-toggle[aria-expanded="true"] .row-caret::before { transform: translateY(-.25em) rotate(45deg); }
 @media (prefers-reduced-motion: reduce) { summary::before, .row-caret::before { transition: none; } }
-details.guide { font-size: .86rem; color: var(--muted); max-width: 70ch; }
-details.guide > summary { cursor: pointer; display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .7rem; border: 1px solid var(--border); border-radius: 99px; background: #fff; color: var(--accent); font-weight: 600; }
-details.guide[open] > summary { margin-bottom: .5rem; }
-details.guide > p { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: .7rem .9rem; }
 
 /* 表格：短欄不換行，長文字欄（備註、標籤）才換行；中文不在字與字之間斷行。 */
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* 長清冊分段顯示：表格下方列出已顯示筆數與「再顯示」「全部顯示」。 */
+.table-more { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem 0 0; color: var(--muted); font-size: .9rem; }
+.table-more span { margin-right: auto; }
+.search-active .table-more { display: none; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { color: #3f5553; background: #f3f7f6; font-weight: 650; white-space: nowrap; font-size: .84rem; }
@@ -163,8 +169,7 @@ th { color: #3f5553; background: #f3f7f6; font-weight: 650; white-space: nowrap;
 .item-spec { display: block; color: var(--muted); font-size: .78rem; font-weight: 400; }
 td > .item-spec, th .item-spec { display: block; }
 .item-chips { display: flex; flex-wrap: wrap; gap: .2rem .3rem; margin-top: .2rem; }
-.item-chips .tag, .item-chips .color-chip, .item-chips .size-chip { font-size: .72rem; }
-.note-line { display: block; color: #6b5a2e; font-size: .76rem; font-weight: 400; max-width: 34rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-chips .tag, .item-chips .color-chip, .item-chips .size-chip { font-size: .75rem; }
 td.num, th.num { text-align: right; white-space: nowrap; }
 td.actions { white-space: nowrap; width: 1%; }
 tbody tr:last-child td { border-bottom: 0; }
@@ -243,7 +248,6 @@ td .buttons { flex-wrap: nowrap; }
 .tag.cat-durable { background: #dcf1ec; color: #155e52; }
 .tag.cat-consumable { background: #fde9d9; color: #8a4510; }
 .inherited-tags .tag { opacity: .65; }
-.need-short { color: var(--danger); font-weight: 650; }
 
 /* 浮動提示與讀取進度條：不推擠版面。 */
 #notice { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 2rem)); padding: .7rem 1rem; border-radius: 10px; border: 1px solid #b4d8c5; background: #e8f5ee; color: #14402f; box-shadow: 0 8px 24px rgba(16, 40, 36, .18); z-index: 40; font-weight: 600; }
@@ -265,7 +269,6 @@ body.loading { cursor: progress; }
 .tag-option input { width: auto; min-height: auto; accent-color: var(--label); }
 .tag-option:has(input:checked) { background: var(--label-bg); border-color: #9db8e3; color: var(--label); font-weight: 600; }
 .tag-new { width: 14rem; max-width: 100%; min-height: 34px; border-radius: 99px; border-style: dashed; padding: .25rem .75rem; font-size: .84rem; }
-.check-section { display: grid; gap: .25rem; margin-bottom: .35rem; }
 .tag-filter { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
 .filter-chip { border: 1px solid #c3d3d0; border-radius: 99px; background: #fff; padding: .25rem .75rem; min-height: 32px; font-size: .84rem; color: #21413c; }
 .filter-chip[aria-pressed="true"] { background: var(--label); border-color: var(--label); color: #fff; }
@@ -289,24 +292,16 @@ tr.edit-row > td { padding: .5rem 0; background: transparent; }
 .editor-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: .75rem; align-items: start; }
 .edit-actions { justify-content: flex-end; gap: .6rem; }
 .edit-actions label.inline { margin-right: auto; }
-.cell-stack { display: grid; gap: .3rem; min-width: 150px; }
 
 /* 拖拉分組 */
 .zone { min-width: 0; border: 1px dashed #b9cbc7; border-radius: 10px; padding: .65rem; background: #fbfdfc; transition: background .12s, border-color .12s; }
 .zone[data-group=""] { background: var(--warn-bg); border-color: #e6c27a; }
 .zone h3 { margin: 0 0 .25rem; font-size: .95rem; display: flex; align-items: center; gap: .4rem; }
 .zone .help { margin: 0 0 .45rem; font-size: .8rem; }
-.zone.idle { opacity: .7; }
 .zone.over { background: var(--accent-soft); border-color: var(--accent); border-style: solid; }
 .chips { display: grid; gap: .35rem; }
 .chip { display: flex; align-items: center; gap: .45rem; padding: .25rem .5rem .25rem .25rem; border: 1px solid #d3dfdc; border-radius: 8px; background: #fff; font-size: .86rem; min-width: 0; }
 .chip span { min-width: 0; overflow-wrap: anywhere; }
-.chip-text { display: grid; line-height: 1.35; }
-.chip-text b { font-weight: 650; }
-.chip-text small { color: var(--muted); font-size: .78rem; }
-button.chip-edit { border: 0; background: none; padding: .1rem .2rem; margin: -.1rem -.2rem; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: 6px; min-width: 0; flex: 1; }
-button.chip-edit:hover { background: var(--accent-soft); }
-button.chip-edit:hover b { text-decoration: underline; text-decoration-color: var(--module); }
 .chip.dragging { opacity: .35; }
 .handle { flex: none; width: 34px; height: 34px; border: 0; border-radius: 6px; background: #eef4f2; color: #435957; cursor: grab; touch-action: none; font-size: 1.05rem; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .handle:active { cursor: grabbing; }
@@ -342,9 +337,6 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .item-order .btn { min-width: 32px; padding: .2rem .4rem; }
 .item-handle { width: 30px; height: 32px; font-size: .95rem; }
 .part-row.row-dragging { opacity: .85; outline: 2px dashed var(--kind); outline-offset: 2px; border-radius: 6px; background: var(--kind-bg); }
-.kit-card { border: 1px solid var(--border); border-radius: 10px; padding: .7rem; display: grid; gap: .5rem; }
-.option-line { margin-top: .35rem; padding-left: .6rem; border-left: 3px solid #cddbd8; font-size: .86rem; color: #314644; }
-.option-line .btn { margin-left: .25rem; }
 .kit-grid-card > form { grid-template-columns: minmax(0, 1fr); }
 .kit-grid-scroll { max-height: min(68vh, 42rem); overflow: auto; scrollbar-gutter: stable; scroll-padding-top: 2.5rem; }
 .grid-table { table-layout: fixed; min-width: 38rem; border-collapse: separate; border-spacing: 0; }
@@ -379,8 +371,6 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .group-picker[open] > summary { background: var(--accent-soft); }
 .group-picker-body { margin-top: .5rem; max-width: 760px; max-height: min(70vh, 560px); display: flex; flex-direction: column; gap: .6rem;
   padding: .8rem; background: #fff; border: 1px solid #d5dedc; border-radius: 12px; box-shadow: 0 8px 24px rgba(15, 40, 38, .12); }
-.group-picker-tools { display: flex; gap: .5rem; align-items: center; }
-.group-picker-tools input { flex: 1; min-width: 0; }
 .group-picker-list { overflow: auto; display: grid; gap: .5rem; }
 .group-picker-list .tag-picker { margin: 0; }
 .group-picker .pick-added { display: block; color: var(--module, #6a4fb3); font-size: .78rem; }
@@ -410,7 +400,6 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .grid-table tr.editable:not(.collapsed) .level-value { display: none; }
 .grid-table tr.editable.collapsed td[data-level] { cursor: pointer; }
 .grid-table tr.editable.collapsed td[data-level]:hover .level-value { text-decoration: underline dotted; }
-.grid-table tr.option-row.collapsed .buttons, .grid-table tr.add-option-row.collapsed { display: none; }
 .grid-table tr.editable:not(.collapsed) th { background: color-mix(in srgb, var(--module) 5%, #fff); }
 .grid-table .row-body { margin-top: .35rem; }
 .row-all { display: inline-flex; gap: .3rem; margin-left: auto; }
@@ -418,7 +407,7 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .grid-table tr.price-row th, .grid-table tr.price-row td { border-top: 2px solid var(--border); vertical-align: top; white-space: normal; }
 .grid-table tr.price-row th small { display: block; color: var(--muted); font-weight: 400; font-size: .76rem; }
 .price-range { display: block; font-size: .95rem; color: var(--ink); }
-.price-note { display: block; color: var(--warn); font-size: .74rem; }
+.price-note { display: block; color: var(--warn); font-size: .75rem; }
 /* 等級定義：標題下方一列，說明各級代表的能力。 */
 .grid-table tr.level-def th, .grid-table tr.level-def td { font-size: .82rem; font-weight: 400; white-space: pre-wrap; vertical-align: top; text-align: left; color: #314644; border-bottom: 2px solid var(--border); }
 .grid-table tr.level-def th { font-weight: 650; color: var(--ink); }
@@ -445,6 +434,13 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .kit-item-quantity { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .set-items-edit { margin: .2rem 0 .3rem; padding: .4rem .5rem; border: 1px dashed var(--border); border-radius: 8px; font-weight: 400; }
 .set-items-edit legend { font-size: .78rem; padding: 0 .25rem; }
+/* 組合與擇一組合的選項區塊：一個區塊是組合的每組內容，兩個以上時各區塊有選項名稱、備註與啟用。 */
+.option-blocks { display: grid; gap: .45rem; }
+.option-head { display: grid; gap: .35rem; margin-bottom: .4rem; }
+.option-head > label { font-size: .78rem; gap: .15rem; min-width: 0; }
+.option-head input:not([type="checkbox"]) { font-size: .85rem; min-height: 32px; padding: .2rem .35rem; }
+.option-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; }
+.grid-table .option-detail-name { display: block; margin-top: .25rem; color: var(--muted); font-weight: 650; }
 .set-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin-bottom: .35rem; }
 /* 每組的器材選單獨占一行，數量與操作空間不足時在欄內換行。 */
 .set-list .part-row { display: flex; flex-wrap: wrap; gap: .3rem; align-items: end; }
@@ -465,7 +461,6 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .owned-standard { white-space: nowrap; color: var(--muted); font-size: .88rem; }
 .owned-grid input { min-height: 36px; text-align: right; }
 .owned-need { white-space: nowrap; color: var(--accent); }
-.option-editor { border-top: 1px solid var(--border); margin-top: .8rem; padding-top: .8rem; display: grid; gap: .6rem; }
 .group-table td:first-child { min-width: 7em; }
 /* 器材列展開品項：名稱下方「品項 N」按鈕，收合為 ›、展開為 ⌄；品項區即拖曳放置區。 */
 .model-fold { display: flex; flex: none; width: 4.8rem; align-items: center; gap: .3rem; min-height: 32px; padding: .1rem .5rem .1rem .3rem; border: 1px solid var(--border); border-radius: 999px; background: var(--paper); color: var(--accent); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
@@ -571,7 +566,7 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .lv-1 { background: var(--l1); color: #fff; }
 .lv-2 { background: #e2a400; color: #2b2100; }
 .lv-3 { background: var(--l3); color: #fff; }
-.lv-0 { background: #eef1f0; color: #9aa6a4; }
+.lv-0 { background: #eef1f0; color: #5d6f6c; }
 .rec-board-wrap { overflow: auto; max-height: 75vh; border: 1px solid var(--border); border-radius: 10px; }
 .rec-board { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max(100%, calc(10rem + var(--kits, 1) * var(--kit-column-width, 7.5rem))); font-size: .9rem; }
 .rec-board .unit-col { width: 10rem; }
@@ -647,7 +642,7 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .map-info { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: center; padding: .5rem .7rem; border-left: 5px solid var(--brigade); border-radius: 8px; background: #f6f9f8; }
 .map-info small { flex-basis: 100%; color: var(--muted); }
 .map-hint { margin: 0; padding: .45rem .7rem; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-.map-credit { margin: 0; color: var(--muted); font-size: .74rem; }
+.map-credit { margin: 0; color: var(--muted); font-size: .75rem; }
 .map-side { max-height: calc(78vh + 120px); overflow: auto; }
 .map-brigade { margin-bottom: .7rem; }
 .map-brigade h3 { margin: 0 0 .25rem; padding-left: .5rem; border-left: 4px solid var(--brigade); color: color-mix(in srgb, var(--brigade) 85%, #000); font-size: .9rem; }
@@ -656,7 +651,7 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .map-unit { flex: 1; display: flex; align-items: center; gap: .45rem; padding: .25rem .35rem; border: 0; border-radius: 6px; background: none; text-align: left; font: inherit; font-size: .88rem; cursor: pointer; color: var(--ink); }
 .map-unit:hover:not(:disabled) { background: #eef4f2; }
 .map-unit:disabled { cursor: default; color: var(--muted); }
-.map-unit small { color: var(--warn); font-size: .74rem; }
+.map-unit small { color: var(--warn); font-size: .75rem; }
 .map-brigade .link-button { font-size: .76rem; }
 
 /* 器材現況與採購缺額：篩選列、檢視切換、缺額以紅色強調。 */
@@ -701,7 +696,8 @@ b.short { color: var(--danger); }
 .edit-count { color: var(--muted); font-size: .88rem; }
 .edit-count.pending { color: var(--warn); font-weight: 650; }
 /* 展開的品項清單 */
-.sheet-input { box-sizing: border-box; width: 100%; min-height: 40px; padding: .3rem .45rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; }
+/* contain：寬度由欄寬決定，高度由 min-height 決定，瀏覽器不必逐一量測數千個輸入欄的內容，展開或重畫整張表快數倍。 */
+.sheet-input { contain: size style paint; box-sizing: border-box; width: 100%; min-height: 40px; padding: .3rem .45rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; }
 .sheet-input:hover { border-color: var(--border); background: var(--paper); }
 .sheet-input:focus { border-color: var(--accent); background: var(--paper); outline: 2px solid var(--accent-soft); outline-offset: 0; }
 .sheet-input[aria-invalid="true"] { border-color: var(--danger); background: var(--danger-bg); }
@@ -721,7 +717,7 @@ select.sheet-input { border-color: var(--border); }
 .stock-board td[data-state="short"] { background: var(--danger-bg); color: var(--danger); font-weight: 700; }
 .stock-board td[data-state="ok"] { background: var(--ok-bg); color: var(--ok); }
 .stock-board td[data-state="unknown"] { background: #f6f3ea; color: var(--warn); font-size: .78rem; }
-.stock-board td[data-state="none"] { color: #b6c0be; }
+.stock-board td[data-state="none"] { color: #5d6f6c; }
 .stock-board td[data-state="spare"] { background: var(--label-bg); color: var(--label); font-weight: 650; }
 .stock-board td small.spare-note, .spare-note { display: block; color: var(--label); font-weight: 650; }
 b.spare { color: var(--label); }
@@ -804,7 +800,7 @@ b.spare { color: var(--label); }
   .brand, .identity { display: none; }
   nav { display: flex; overflow-x: auto; scrollbar-width: none; gap: .1rem; scroll-snap-type: x proximity; }
   nav::-webkit-scrollbar { display: none; }
-  nav button { flex: 1 0 4.4rem; flex-direction: column; justify-content: center; gap: .15rem; min-height: 54px; padding: .3rem .2rem; font-size: .7rem; border-radius: 10px; text-align: center; scroll-snap-align: start; white-space: nowrap; }
+  nav button { flex: 1 0 4.4rem; flex-direction: column; justify-content: center; gap: .15rem; min-height: 54px; padding: .3rem .2rem; font-size: .75rem; border-radius: 10px; text-align: center; scroll-snap-align: start; white-space: nowrap; }
   nav button .nav-icon { width: 22px; height: 22px; }
   nav button[aria-current="page"] { background: rgba(255, 255, 255, .14); }
   nav button[aria-current="page"]::before { left: 25%; right: 25%; top: 0; bottom: auto; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
@@ -815,6 +811,7 @@ b.spare { color: var(--label); }
   .account-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9.5rem; }
   #demo-switch { float: none; margin-top: .4rem; }
   .header { padding: .6rem 0 .7rem; gap: .6rem; }
+  .header-tools { flex-basis: 100%; justify-content: flex-start; }
   .header p { font-size: .8rem; }
   .module-mark { min-height: 2.1rem; width: 5px; }
   h1 { font-size: 1.3rem; }
@@ -850,7 +847,7 @@ b.spare { color: var(--label); }
     padding: .55rem .75rem; margin-bottom: .5rem; background: #fff; box-shadow: var(--shadow); }
   .data-table:not(:where(.purchase-detail, .sheet-table)) tbody tr:hover td { background: transparent; }
   .data-table:not(:where(.purchase-detail, .sheet-table)) td { display: inline-flex; align-items: baseline; gap: .35rem; padding: .1rem 0; border: 0; white-space: normal; min-width: 0; max-width: 100%; }
-  .data-table:not(:where(.purchase-detail, .sheet-table)) td > .cell-label { display: inline; color: var(--muted); font-size: .72rem; font-weight: 600; white-space: nowrap; }
+  .data-table:not(:where(.purchase-detail, .sheet-table)) td > .cell-label { display: inline; color: var(--muted); font-size: .75rem; font-weight: 600; white-space: nowrap; }
   .data-table:not(:where(.purchase-detail, .sheet-table)) td:first-child { flex: 1 1 100%; display: block; font-size: .98rem; font-weight: 650; padding-bottom: .15rem; }
   .data-table:not(:where(.purchase-detail, .sheet-table)) td:first-child > .cell-label, .data-table:not(:where(.purchase-detail, .sheet-table)) td.actions > .cell-label { display: none; }
   .data-table:not(:where(.purchase-detail, .sheet-table)) td.blank { display: none; }
@@ -862,7 +859,6 @@ b.spare { color: var(--label); }
   .data-table:not(:where(.purchase-detail, .sheet-table)) tr.section-row th { display: block; border-radius: 8px; margin: .6rem 0 .4rem; }
   .data-table:not(:where(.purchase-detail, .sheet-table)) tr.edit-row > td { padding: 0 0 .55rem; border: 0; }
   .item-cell { min-width: 0; max-width: none; }
-  .note-line { max-width: 100%; }
   .unit-table tr[data-depth="1"] { margin-left: 1.1rem; width: calc(100% - 1.1rem); }
   .unit-table tr[data-depth="2"] { margin-left: 2.2rem; width: calc(100% - 2.2rem); }
   .unit-table .unit-name { padding-left: 0; }
@@ -889,6 +885,7 @@ b.spare { color: var(--label); }
   .item-handle { display: none; }
   .set-list .item-qty { flex-basis: 100%; }
   .set-list .part-row select, .set-list .part-row input { font-size: 16px; min-height: 44px; }
+  .option-head input:not([type="checkbox"]) { font-size: 16px; min-height: 44px; }
   .kit-grid-card .part-row .btn, .kit-grid-card .set-items-edit > .btn { min-height: 44px; }
   .kit-grid-card .item-order .btn { min-width: 44px; }
   .kit-grid-card .item-tools .link-button { min-height: 44px; }
@@ -944,5 +941,14 @@ b.spare { color: var(--label); }
 /* 使用者設定減少動態效果時，關閉動畫與平滑捲動。 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+/* 手機與觸控螢幕：按鈕、輸入欄、下拉選單、收合標題與勾選項的點擊範圍至少 44px（docs/ux-guidelines.md「觸控目標」）。
+   這是最低標準，用 !important 蓋過各處為桌機精簡而設的較小高度；勾選框本身放大到 22px，點整個標籤也能勾選。 */
+@media (max-width: 720px), (pointer: coarse) {
+  .btn, button.filter-chip, button.secondary, .chip, .handle, .link-button, .model-fold, .map-unit, summary, select, textarea,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="color"]),
+  label.inline, label.tag-option, label.unit-check, label.brigade-head { min-height: 44px !important; }
+  summary, label.tag-option, label.unit-check, label.brigade-head { display: flex; align-items: center; }
+  input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; flex: none; }
 }
 </style>

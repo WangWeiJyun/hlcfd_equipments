@@ -66,6 +66,7 @@ function createFEMApp_() {
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser, reviewAccountEmail: FEM.reviewAccountEmail,
     requestUnitTransfer: FEM.requestUnitTransfer, reviewUnitTransfer: FEM.reviewUnitTransfer };
+  const readOnly = new Set(['dashboard', 'exportPlan', 'viewPhoto']);
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {
@@ -280,6 +281,9 @@ function createFEMApp_() {
   function upgradeTables(data) {
     if (!data || typeof data !== 'object') return;
     for (const table of FEM.addedTables) if (!(table in data)) data[table] = [];
+    for (const [table, columns] of Object.entries(FEM.retiredColumns)) {
+      if (Array.isArray(data[table])) data[table] = data[table].map(entry => entry && typeof entry === 'object' && columns.some(column => column in entry) ? FEM.adoptRetired(table, entry) : entry);
+    }
     for (const [table, columns] of Object.entries(FEM.addedColumns)) {
       for (const entry of Array.isArray(data?.[table]) ? data[table] : []) {
         for (const column of columns) if (entry && typeof entry === 'object' && !(column in entry)) entry[column] = '';
@@ -290,7 +294,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode', 'accountUnitId', 'pendingEmail', 'authEpoch', 'fromUnitId', 'fromUnitName', 'reviewedAt', 'reviewedBy'];
+      'baseName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode', 'accountUnitId', 'pendingEmail', 'authEpoch', 'fromUnitId', 'fromUnitName', 'reviewedAt', 'reviewedBy'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -402,10 +406,10 @@ function createFEMApp_() {
     // 只買耗材或只買主件僅限設定主件與耗材名稱的器材。
     const scopeOk = entry => !entry.scope || (entry.groupId && FEM.scopesOf(maps.Groups.get(entry.groupId)).includes(entry.scope));
     for (const group of data.Groups) {
-      FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40 &&
-        group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份器材的主件與耗材名稱有誤。');
       const list = FEM.consumablesOf(group);
-      FEM.ensure(!group.consumables || (list.length && list.length <= 10 && list[0].scope === 'REFILL' && list[0].name === group.refillName &&
+      FEM.ensure((group.baseName === '') === !group.consumables && group.baseName.length <= 40, '備份器材的主件與耗材名稱有誤。');
+      FEM.ensure(!group.consumables || (list.length && list.length <= 10 && list[0].scope === 'REFILL' &&
+        (list[0].measure === undefined || (typeof list[0].measure === 'string' && list[0].measure.length <= 20)) &&
         list.every(item => FEM.isRefill(item.scope) && typeof item.name === 'string' && item.name && item.name.length <= 40 && typeof item.battery === 'boolean' &&
           (item.accessory === undefined || (typeof item.accessory === 'boolean' && !(item.accessory && item.battery)))) &&
         new Set(list.map(item => item.scope)).size === list.length), '備份器材的耗材清單有誤。');
@@ -594,6 +598,26 @@ function createFEMApp_() {
   function structuredCopy(data) {
     return JSON.parse(JSON.stringify(data));
   }
+  // 異動時只複製用到的資料表：多數操作只讀寫幾張表，不必每次複製整份資料（數萬列）。
+  // settle 回傳一般物件：用到的表為複本，沒用到的表沿用讀取時的同一個陣列，寫入時據此略過未變動的表。
+  function copyOnRead(before) {
+    const copies = {};
+    const own = name => typeof name === 'string' && Object.prototype.hasOwnProperty.call(before, name);
+    const data = new Proxy(copies, {
+      get(target, name) {
+        if (!(name in target) && own(name)) target[name] = structuredCopy(before[name]);
+        return target[name];
+      },
+      has: (target, name) => name in target || own(name),
+      ownKeys: target => [...new Set([...Reflect.ownKeys(before), ...Reflect.ownKeys(target)])],
+      getOwnPropertyDescriptor(target, name) {
+        if (!(name in target) && !own(name)) return undefined;
+        return { value: data[name], writable: true, enumerable: true, configurable: true };
+      }
+    });
+    const settle = value => value === data ? { ...before, ...copies } : value;
+    return { data, settle };
+  }
 
   // reply 由呼叫端提供時，異動成功後一併放入更新後的畫面資料，前端不必再讀一次整份試算表。
   function dispatch(runtime, identity, action, input = {}, reply = {}) {
@@ -602,8 +626,12 @@ function createFEMApp_() {
     // viewAs：管理員切換的角色視角，不屬於各操作的輸入內容。
     const { viewAs, ...payload } = input;
     input = payload;
-    return runtime.lock(() => {
-      const before = runtime.read();
+    // 只讀取的操作不必等候指令碼鎖：Sheets 的批次讀取與批次寫入都是整批生效，讀到的是寫入前或寫入後的完整資料。
+    // 多人同時開啟畫面時不再排隊，也不會因等候逾時而出現「系統忙碌中」。
+    const guarded = readOnly.has(action) ? task => task() : runtime.lock;
+    return guarded(() => {
+      // 完整備份與還原讀整張稽核紀錄，其他操作只讀最近一段。
+      const before = runtime.read(action === 'exportBackup' || action === 'restoreBackup' ? { full: true } : undefined);
       const user = FEM.authorize(before, identity, actions[action], viewAs);
       const context = { user, now: runtime.now(), id: runtime.id };
       if (action === 'dashboard') return dashboard(before, user, runtime.environment);
@@ -625,10 +653,11 @@ function createFEMApp_() {
           return { id: photo.id, name: photo.name, base64: runtime.encode(photoBytes(runtime, photo)) };
         });
       }
-      const data = structuredCopy(before);
-      const result = change(runtime, before, data, context, action, input);
+      const { data, settle } = copyOnRead(before);
+      const result = change({ ...runtime, write: (base, after) => runtime.write(base, settle(after)) }, before, data, context, action, input);
+      const after = settle(data);
       try {
-        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles, viewAs), runtime.environment);
+        reply.board = dashboard(after, FEM.authorize(after, identity, readRoles, viewAs), runtime.environment);
       } catch (error) {
         // 例如管理員停用自己的帳號：異動已完成，畫面資料改由前端重新讀取並顯示權限訊息。
         if (error.name !== 'BusinessError') throw error;
@@ -684,5 +713,35 @@ function createFEMApp_() {
   function adminEmails(runtime) {
     return runtime.read().Users.filter(user => user.role === 'ADMIN' && user.active).map(user => user.email);
   }
-  return { dispatch, signupUnits, signupCheck, register, adminEmails };
+  // 傳輸格式：畫面資料（board）每一項附上內容摘要，前端已有相同摘要的項目不再傳送；
+  // 同欄位的物件陣列改以欄名＋值陣列傳送，省去重複的欄名。前端的 unpackBoard 還原。
+  function packRows(list) {
+    if (!Array.isArray(list) || list.length < 2 || !list.every(entry => entry && typeof entry === 'object' && !Array.isArray(entry))) return list;
+    const columns = Object.keys(list[0]);
+    const same = list.every(entry => {
+      const keys = Object.keys(entry);
+      return keys.length === columns.length && keys.every((key, index) => key === columns[index] && entry[key] !== undefined);
+    });
+    return same ? { $columns: columns, $rows: list.map(entry => columns.map(key => entry[key])) } : list;
+  }
+  function transport(result, action, known, digest) {
+    const reply = { ...result };
+    const board = action === 'dashboard' && reply.ok ? reply.value : reply.board;
+    if (!board || typeof board !== 'object') return JSON.stringify(reply);
+    if (action === 'dashboard' && reply.ok) {
+      delete reply.value;
+      reply.boardValue = true;
+    }
+    const have = known && typeof known === 'object' ? known : {};
+    const parts = {};
+    const hashes = {};
+    for (const [key, value] of Object.entries(board)) {
+      const content = JSON.stringify(value === undefined ? null : value);
+      hashes[key] = digest(content);
+      if (have[key] !== hashes[key]) parts[key] = packRows(value);
+    }
+    reply.board = { hashes, parts };
+    return JSON.stringify(reply);
+  }
+  return { dispatch, signupUnits, signupCheck, register, adminEmails, transport };
 }

@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { demoEnvironment, demoRoles, memoryEnvironment } from './model.mjs';
+import { FEMApp, demoEnvironment, demoRoles, memoryEnvironment } from './model.mjs';
 
 const read = file => readFileSync(new URL('../apps-script/' + file, import.meta.url), 'utf8');
 const page = () => read('Index.html').replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1">').replace('<?!= styles ?>', () => read('Styles.html')).replace('<?!= client ?>', () => read('MapData.html') + read('Client.html'));
@@ -15,9 +15,9 @@ export function previewServer({ fresh = false } = {}) {
   }, idle);
   cleanup.unref();
 
-  function respond(response, status, body, type = 'application/json; charset=utf-8') {
+  function respond(response, status, body, type = 'application/json; charset=utf-8', raw = false) {
     response.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-    response.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
+    response.end(type.startsWith('application/json') && !raw ? JSON.stringify(body) : body);
   }
 
   const server = createServer(async (request, response) => {
@@ -64,11 +64,13 @@ export function previewServer({ fresh = false } = {}) {
         }
         chunks.push(chunk);
       }
-      const { name, input, role } = JSON.parse(Buffer.concat(chunks).toString());
+      const { name, input, role, known } = JSON.parse(Buffer.concat(chunks).toString());
       const identity = Object.prototype.hasOwnProperty.call(demoRoles, role) ? demoRoles[role] : demoRoles.ADMIN;
       const reply = {};
       const value = session.store.act(name, input, identity, reply);
-      respond(response, 200, { ok: true, value, board: reply.board });
+      const digest = content => createHash('md5').update(content).digest('base64');
+      if (!known || typeof known !== 'object') respond(response, 200, { ok: true, value, board: reply.board });
+      else respond(response, 200, FEMApp.transport({ ok: true, value, board: reply.board }, name, known, digest), 'application/json; charset=utf-8', true);
     } catch (error) {
       if (error.name === 'BusinessError' || error instanceof SyntaxError) {
         respond(response, 400, { ok: false, error: error.message });
