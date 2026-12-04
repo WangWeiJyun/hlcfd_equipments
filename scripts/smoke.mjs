@@ -1632,7 +1632,7 @@ try {
   const copySource = await fixture('saveKit', { name: '模擬組合來源', active: true });
   const copyTarget = await fixture('saveKit', { name: '模擬組合目標', active: true });
   const tapeGroup = await fixture('saveCatalog', { table: 'Groups', name: '模擬系統膠帶', measure: '台',
-    active: true, baseName: '模擬膠帶台', refillName: '模擬膠帶', refillMeasure: '捲' });
+    active: true, baseName: '模擬膠帶台', consumables: [{ name: '模擬膠帶', measure: '捲' }] });
   await fixture('saveKitLayout', { kitId: copySource.id, parts: [
     { name: '模擬行進組', q1: 1, q2: 2, q3: 3, items: [{ groupId: 'group-carabiner', quantity: 2 }] },
     { name: '模擬提拉組', q1: 0, q2: 1, q3: 2, basis: 'ACTUAL', perPeople: 3, note: '模擬備註', items: [{ groupId: 'group-pulley', quantity: 4 }] }

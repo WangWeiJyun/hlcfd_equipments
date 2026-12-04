@@ -14,6 +14,7 @@ function googleFixture() {
   let bound = '';
   let reads = 0;
   let lastRequests = [];
+  let lastRanges = [];
   const cache = new Map();
   const sheets = new Map([['Sheet1', { properties: { sheetId: 0, title: 'Sheet1' }, entries: [] }]]);
   const iter = items => {
@@ -29,7 +30,13 @@ function googleFixture() {
     const last = /![A-Z]+\d*:([A-Z]+)/.exec(range)?.[1];
     const columns = sheet.properties.gridProperties?.columnCount;
     if (last && columns && last.charCodeAt(0) - 64 > columns) throw new Error('Range exceeds grid limits');
-    const items = sheet.entries;
+    // 與 Sheets API 相同：可只讀部分列（例如 'Audit'!1:1、'Audit'!A102:E），結尾的空白列不回傳。
+    const rows = /!(?:[A-Z]+)?(\d+):(?:[A-Z]+)?(\d*)$/.exec(range);
+    let items = sheet.entries;
+    if (rows) {
+      items = items.slice(Number(rows[1]) - 1, rows[2] ? Number(rows[2]) : undefined);
+      while (items.length && !items.at(-1).some(value => value !== '')) items = items.slice(0, -1);
+    }
     const unformatted = request?.valueRenderOption === 'UNFORMATTED_VALUE';
     return { values: unformatted ? items : items.map(row => row.map(value => typeof value === 'number' ? String(value) : value)) };
   }
@@ -50,12 +57,12 @@ function googleFixture() {
       getFolders: () => iter([]),
       createFile: (_name, content) => { bound = content; }
     }) },
-    Utilities: { getUuid: randomUUID },
+    Utilities: { getUuid: randomUUID, newBlob: content => ({ getBytes: () => [...Buffer.from(content)] }) },
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key) ?? null, put: (key, value) => cache.set(key, value), remove: key => cache.delete(key) }) },
     Sheets: { Spreadsheets: {
       get: () => { reads++; return { sheets: structuredClone([...sheets.values()].map(({ properties }) => ({ properties }))) }; },
       Values: { get: (_id, range, request) => values(range, request),
-        batchGet: (_id, request) => { reads++; return { valueRanges: request.ranges.map(range => values(range, request)) }; } },
+        batchGet: (_id, request) => { reads++; lastRanges = request.ranges; return { valueRanges: request.ranges.map(range => values(range, request)) }; } },
       batchUpdate: ({ requests }) => {
         assert.equal(locked, true);
         lastRequests = requests;
@@ -103,7 +110,7 @@ function googleFixture() {
   // Deliberately load the Apps Script files in a different order from clasp.
   const code = ['Code.js', 'Application.js', 'Domain.js'].map(file => readFileSync(new URL('../apps-script/' + file, import.meta.url), 'utf8')).join('\n');
   const { initializeEnvironment, api } = runInNewContext(code + '\n({ initializeEnvironment, api })', context);
-  return { initializeEnvironment, api, sheets, properties, setEmail: value => { email = value; }, countBatches: () => batches, countReads: () => reads, lastRequests: () => lastRequests };
+  return { initializeEnvironment, api, sheets, properties, setEmail: value => { email = value; }, countBatches: () => batches, countReads: () => reads, lastRequests: () => lastRequests, lastRanges: () => lastRanges };
 }
 
 test('Apps Script 介接初始化、環境綁定、Sheets 類型、異動批次及實際入口角色檢查', () => {
@@ -180,9 +187,9 @@ test('舊試算表缺少器材標籤欄時照常讀取，寫入時自動補上�
   assert.match(api('dashboard').error, /欄位不符/);
   sheets.get('Units').entries[0] = ['id', 'name', 'active'];
   assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '主繩', measure: '條', active: true, tag: '繩索救援' }).ok, true);
-  assert.equal(groups.properties.gridProperties.columnCount, 14);
-  assert.equal(JSON.stringify(groups.entries[0]), JSON.stringify(['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking']));
-  assert.equal(JSON.stringify(groups.entries.find(row => row[0] === 'group-rope')), JSON.stringify(['group-rope', '主繩', '條', true, '繩索救援', '', '', '', '', '', '', '', '', '']));
+  assert.equal(groups.properties.gridProperties.columnCount, 12);
+  assert.equal(JSON.stringify(groups.entries[0]), JSON.stringify(['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'perPerson', 'personalSet', 'variants', 'consumables', 'ranking']));
+  assert.equal(JSON.stringify(groups.entries.find(row => row[0] === 'group-rope')), JSON.stringify(['group-rope', '主繩', '條', true, '繩索救援', '', '', '', '', '', '', '']));
   assert.equal(groups.entries.find(row => row[0] === 'group-fan')[4] ?? '', '');
   assert.equal(api('dashboard').value.groups.find(group => group.id === 'group-rope').tag, '繩索救援');
 });
@@ -248,7 +255,7 @@ test('寫入只送出變動的列：新增列只寫新列，修改只寫該列�
   const { api, initializeEnvironment, sheets, lastRequests } = googleFixture();
   initializeEnvironment();
   const sheetId = name => sheets.get(name).properties.sheetId;
-  const writes = name => lastRequests().filter(request => request.updateCells?.range?.sheetId === sheetId(name)).map(request => request.updateCells);
+  const writes = name => lastRequests().filter(request => request.updateCells?.range?.sheetId === sheetId(name) && request.updateCells.range.startRowIndex > 0).map(request => request.updateCells);
   const audit = sheets.get('Audit').entries.length;
   assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩', measure: '條', active: true }).ok, true);
   const [groupWrite] = writes('Groups');
@@ -270,7 +277,7 @@ test('寫入只送出變動的列：新增列只寫新列，修改只寫該列�
 
   // 有人在工作表中間清空一列：讀取時略過空白列，下次寫入整張重寫並清除原本的最後一列，資料不重複。
   const groups = sheets.get('Groups');
-  groups.entries.splice(2, 0, Array(14).fill(''));
+  groups.entries.splice(2, 0, Array(12).fill(''));
   const names = api('dashboard').value.groups.map(group => group.name);
   assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩二', measure: '條', active: true }).ok, true);
   assert.equal(writes('Groups')[0].range.startRowIndex, 1);
@@ -278,4 +285,58 @@ test('寫入只送出變動的列：新增列只寫新列，修改只寫該列�
   assert.equal(after.length, names.length);
   assert.equal(new Set(after).size, after.length);
   assert.equal(groups.entries.filter(row => row.some(value => value !== '')).length, names.length + 1);
+});
+
+test('稽核紀錄平時只讀最後一段並接在表尾，完整備份讀整張表', () => {
+  const { api, initializeEnvironment, sheets, lastRequests, lastRanges } = googleFixture();
+  initializeEnvironment();
+  const audit = sheets.get('Audit');
+  for (let index = 0; index < 300; index++) audit.entries.push(['audit-' + index, 'SAVE_DEMAND', 'x', demoRoles.UNIT, '2026-01-01T00:00:00.000Z']);
+  audit.properties.gridProperties.rowCount = audit.entries.length + 20;
+  assert.equal(api('dashboard').value.audit.length, 50);
+  assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩', measure: '條', active: true }).ok, true);
+  const write = lastRequests().find(request => request.updateCells?.range?.sheetId === audit.properties.sheetId && request.updateCells.range.startRowIndex > 0).updateCells;
+  assert.equal(write.range.startRowIndex, audit.entries.length - 1);
+  assert.equal(write.rows.length, 1);
+  assert.equal(audit.entries.at(-1)[1], 'SAVE_GROUPS');
+  assert.equal(audit.entries.at(-2)[0], 'audit-299');
+  const board = api('dashboard').value;
+  assert.ok(lastRanges().includes("'Audit'!A" + (audit.entries.length - 100 + 1) + ':E'));
+  assert.equal(board.audit[0].action, 'SAVE_GROUPS');
+  assert.equal(board.audit[1].id, 'audit-299');
+  const exported = api('exportBackup');
+  assert.equal(exported.ok, true, exported.error);
+  const backup = JSON.parse(exported.value.content);
+  assert.ok(lastRanges().includes("'Audit'"));
+  assert.equal(backup.data.Audit.length, audit.entries.length - 1);
+  // 有人手動刪掉大部分稽核列時，最後一段讀不到資料，改讀整張表。
+  audit.entries = audit.entries.slice(0, 5);
+  assert.equal(api('dashboard').value.audit.length, 4);
+  assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩二', measure: '條', active: true }).ok, true);
+  assert.equal(audit.entries.length, 6);
+});
+
+test('Groups 的 refillName、refillMeasure 已停用：舊表頭照常讀取並轉入耗材清單，下次寫入時改為目前欄位', () => {
+  const { api, initializeEnvironment, sheets } = googleFixture();
+  initializeEnvironment();
+  const groups = sheets.get('Groups');
+  const oldHeader = ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'];
+  const current = groups.entries[0];
+  groups.entries = [oldHeader, ...groups.entries.slice(1).map(row => {
+    const entry = Object.fromEntries(current.map((column, index) => [column, row[index] ?? '']));
+    return oldHeader.map(column => entry[column] ?? '');
+  })];
+  groups.properties.gridProperties.columnCount = oldHeader.length;
+  // 早期資料只有 refillName、refillMeasure，沒有耗材清單。
+  groups.entries.push(['group-tape', '模擬膠帶', '個', true, '', '', '膠帶台', '膠帶', '', '', '捲', '', '', '']);
+  const tape = api('dashboard').value.groups.find(group => group.id === 'group-tape');
+  assert.equal('refillName' in tape, false);
+  assert.deepEqual(JSON.parse(tape.consumables), [{ scope: 'REFILL', name: '膠帶', measure: '捲', battery: false }]);
+  assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩', measure: '條', active: true }).ok, true);
+  assert.deepEqual(groups.entries[0].slice(0, 12), current);
+  assert.ok(groups.entries.every(row => row.slice(12).every(value => value === '')));
+  const after = api('dashboard').value.groups;
+  assert.equal(after.length, 6);
+  assert.deepEqual(JSON.parse(after.find(group => group.id === 'group-tape').consumables)[0].name, '膠帶');
+  assert.equal(after.find(group => group.id === 'group-rope').name, '模擬主繩');
 });

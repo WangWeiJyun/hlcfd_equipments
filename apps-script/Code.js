@@ -216,10 +216,58 @@ function createTables_(config, sheets) {
   Sheets.Spreadsheets.batchUpdate({ requests }, config.spreadsheet);
 }
 
-// 讀取時記下各表在工作表上實際占用的列數；中間有空白列時，下次寫入改為整張重寫，讓資料列與工作表列重新對齊。
+// 讀取時記下各表在工作表上的位置：offset 為略過的資料列數（稽核紀錄只讀最後一段），used 為實際占用的資料列數，
+// gaps 表示中間有空白列，rewrite 表示表頭含停用欄位；後兩者下次寫入該表時整張改寫，讓資料列、欄位與工作表重新對齊。
 let sheetRows_ = {};
 
-function read_(config) {
+// 稽核紀錄只會新增，平時只讀最後 auditTail_ 列（畫面只顯示最近 50 筆）；完整備份與還原才讀整張表。
+const auditTail_ = 100;
+const auditKey_ = config => 'fem-audit-rows:' + config.binding;
+
+function auditRows_(config, value) {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (value === undefined) {
+      const raw = cache.get(auditKey_(config));
+      return raw ? Number(raw) : null;
+    }
+    if (value === null) cache.remove(auditKey_(config));
+    else cache.put(auditKey_(config), String(value), 21600);
+  } catch (error) {
+    console.error(error);
+  }
+  return null;
+}
+
+// 依欄名對應：欄位依架構順序排列（後來新增的欄位可缺少），已停用的欄位（FEM.retiredColumns）可夾在其中；
+// 架構欄位之後的其他欄位不讀取。
+function headerLayout_(name, header, columns) {
+  const retired = FEM.retiredColumns[name] || [];
+  const positions = [];
+  const legacy = {};
+  let width = 0;
+  for (let cell = 0; cell < header.length; cell++) {
+    if (positions.length < columns.length && header[cell] === columns[positions.length]) positions.push(cell);
+    else if (retired.includes(header[cell]) && !(header[cell] in legacy)) legacy[header[cell]] = cell;
+    else break;
+    width = cell + 1;
+  }
+  const required = columns.length - (FEM.addedColumns[name]?.length || 0);
+  FEM.ensure(positions.length >= required && (positions.length === columns.length || header.slice(width).every(cell => cell === '')),
+    '資料表欄位不符，請聯絡管理員。');
+  return { positions, legacy, width };
+}
+
+function tableRows_(name, columns, layout, values) {
+  const rows = values.map(entry => entry.slice(0, layout.width)).filter(entry => entry.some(value => value !== ''));
+  return { gaps: rows.length !== values.length, rows: rows.map(entry => {
+    const item = Object.fromEntries(columns.map((column, index) => [column, layout.positions[index] === undefined ? '' : entry[layout.positions[index]] ?? '']));
+    for (const [column, cell] of Object.entries(layout.legacy)) item[column] = entry[cell] ?? '';
+    return Object.keys(layout.legacy).length ? FEM.adoptRetired(name, item) : item;
+  }) };
+}
+
+function read_(config, options = {}) {
   return withBook_(config, existing => {
     sheetRows_ = {};
     // 後來新增的資料表在舊試算表可能尚未建立，視為空表，第一次寫入時再建立。
@@ -227,23 +275,34 @@ function read_(config) {
       FEM.ensure(existing[name] || FEM.addedTables.includes(name), '資料表欄位不符，請聯絡管理員。');
       return existing[name];
     });
-    // 讀整張工作表再截取已知欄位，避免舊試算表欄數少於目前架構時超出格線範圍。
-    // 環境綁定標記與資料表同一次讀取。
-    const ranges = ["'_FEM'!A1:B1", ...tables.map(([name]) => "'" + name + "'")];
+    // 讀整張工作表再依欄名對應，避免舊試算表欄數少於目前架構時超出格線範圍。
+    // 環境綁定標記與資料表同一次讀取；稽核紀錄另讀表頭與最後一段。
+    const known = options.full ? null : auditRows_(config);
+    const auditOffset = known === null ? 0 : Math.max(0, known - auditTail_);
+    const rangeOf = name => name === 'Audit' && auditOffset ? ["'Audit'!1:1", "'Audit'!A" + (auditOffset + 2) + ':E'] : ["'" + name + "'"];
+    const ranges = ["'_FEM'!A1:B1", ...tables.flatMap(([name]) => rangeOf(name))];
     const response = Sheets.Spreadsheets.Values.batchGet(config.spreadsheet, { ranges, valueRenderOption: 'UNFORMATTED_VALUE' });
     const marker = response.valueRanges?.[0]?.values || [];
     FEM.ensure(marker[0]?.[0] === 1 && marker[0]?.[1] === config.binding, '試算表屬於其他環境或資料庫版本不符。');
     const result = Object.fromEntries(Object.keys(FEM.schema).map(name => [name, []]));
-    return Object.assign(result, Object.fromEntries(tables.map(([name, columns], index) => {
-      const values = response.valueRanges?.[index + 1]?.values || [];
-      const header = (values[0] || []).slice(0, columns.length);
-      const required = columns.length - (FEM.addedColumns[name]?.length || 0);
-      FEM.ensure(header.length >= required && header.length <= columns.length && header.every((column, cell) => column === columns[cell]),
-        '資料表欄位不符，請聯絡管理員。');
-      const rows = values.slice(1).map(entry => entry.slice(0, header.length)).filter(entry => entry.some(value => value !== ''));
-      sheetRows_[name] = { used: Math.max(values.length - 1, 0), gaps: rows.length !== Math.max(values.length - 1, 0) };
-      return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
-    })));
+    let next = 1;
+    for (const [name, columns] of tables) {
+      const tail = name === 'Audit' && auditOffset > 0;
+      const head = response.valueRanges?.[next++]?.values || [];
+      const body = tail ? response.valueRanges?.[next++]?.values || [] : head.slice(1);
+      const layout = headerLayout_(name, head[0] || [], columns);
+      const { rows, gaps } = tableRows_(name, columns, layout, body);
+      const offset = tail ? auditOffset : 0;
+      sheetRows_[name] = { offset, used: offset + body.length, gaps, rewrite: Object.keys(layout.legacy).length ? layout.width : 0 };
+      result[name] = rows;
+    }
+    // 稽核紀錄的列數估計過時（例如有人手動刪列）而讀不到資料時，改讀整張表。
+    if (auditOffset && !result.Audit.length) {
+      auditRows_(config, null);
+      return read_(config, { full: true });
+    }
+    if (sheetRows_.Audit) auditRows_(config, sheetRows_.Audit.used);
+    return result;
   });
 }
 
@@ -251,8 +310,8 @@ function read_(config) {
 // 稽核紀錄等只新增列的表只送出新列，不再每次重寫整張表。
 function changedSpan_(before, after, columns, layout) {
   const cells = entry => JSON.stringify(columns.map(column => entry[column] ?? ''));
-  const end = Math.max(before.length, after.length, layout?.used || 0);
-  if (layout?.gaps) return { start: 0, end };
+  const end = Math.max(before.length, after.length, (layout?.used || 0) - (layout?.offset || 0));
+  if (layout?.gaps || layout?.rewrite) return { start: 0, end };
   let start = 0;
   while (start < before.length && start < after.length && cells(before[start]) === cells(after[start])) start++;
   if (before.length !== after.length) return { start, end };
@@ -279,8 +338,11 @@ function write_(config, before, data) {
       }
       const sheet = sheets[name];
       const grid = sheet.gridProperties;
-      const span = changedSpan_(before[name], data[name], columns, sheetRows_[name]);
-      const rowCount = span.end + 1;
+      const layout = sheetRows_[name] || { offset: 0, used: 0 };
+      const span = changedSpan_(before[name], data[name], columns, layout);
+      const rowCount = layout.offset + span.end + 1;
+      // 表頭含停用欄位時，連同停用欄位的位置一起改寫（多出的欄清空）。
+      const width = Math.max(columns.length, layout.rewrite || 0);
       if (rowCount > grid.rowCount) {
         requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'ROWS', length: rowCount - grid.rowCount } });
         grid.rowCount = rowCount;
@@ -290,17 +352,21 @@ function write_(config, before, data) {
         grid.columnCount = columns.length;
       }
       // 舊試算表可能缺少新增欄位的欄名，寫入資料時一併補齊。
-      requests.push({ updateCells: { start: { sheetId: sheet.sheetId, rowIndex: 0, columnIndex: 0 },
+      requests.push({ updateCells: { range: { sheetId: sheet.sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: width },
         rows: values_([Object.fromEntries(columns.map(column => [column, column]))], columns), fields: 'userEnteredValue' } });
       if (span.end > span.start) requests.push({ updateCells: {
-        range: { sheetId: sheet.sheetId, startRowIndex: span.start + 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: columns.length },
+        range: { sheetId: sheet.sheetId, startRowIndex: layout.offset + span.start + 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: width },
         rows: values_(data[name].slice(span.start, span.end), columns),
         fields: 'userEnteredValue'
       } });
     }
     // batchUpdate 全部成功或全部不套用，快取過時被拒絕後可安全重試。
     Sheets.Spreadsheets.batchUpdate({ requests }, config.spreadsheet);
-    for (const [name] of changes) sheetRows_[name] = { used: data[name].length, gaps: false };
+    for (const [name] of changes) {
+      const offset = sheetRows_[name]?.offset || 0;
+      sheetRows_[name] = { offset, used: offset + data[name].length, gaps: false, rewrite: 0 };
+    }
+    if (changes.some(([name]) => name === 'Audit')) auditRows_(config, sheetRows_.Audit.used);
     keepBook_(config, sheets);
   });
 }
@@ -317,7 +383,7 @@ function runtime_(config) {
   return {
     environment: config.environment,
     lock: lock_,
-    read: () => read_(config),
+    read: options => read_(config, options),
     write: (before, data) => write_(config, before, data),
     now: () => new Date().toISOString(),
     id: () => Utilities.getUuid(),

@@ -1141,9 +1141,9 @@
   function consumablesOf(group) {
     if (!group?.baseName) return [];
     if (group.consumables) {
-      try { const list = JSON.parse(group.consumables); if (Array.isArray(list) && list.length) return list; } catch { /* 改用舊欄位。 */ }
+      try { const list = JSON.parse(group.consumables); if (Array.isArray(list) && list.length) return list; } catch { /* 格式有誤時視為沒有耗材。 */ }
     }
-    return group.refillName ? [{ scope: 'REFILL', name: group.refillName, measure: group.refillMeasure || '', battery: false }] : [];
+    return [];
   }
   const isRefill = scope => /^REFILL(:\d+)?$/.test(scope || '');
   const consumableOf = (groupId, scope) => consumablesOf(groupOf(groupId)).find(item => item.scope === scope) || null;
@@ -1164,7 +1164,7 @@
   const scopeLabel = (groupId, scope) => {
     const group = groupOf(groupId);
     if (!group?.baseName) return '';
-    return isRefill(scope) ? '只買' + refillWord(groupId, scope) + '：' + (consumableOf(groupId, scope)?.name || group.refillName) : scope === 'BASE' ? '只買主件：' + group.baseName :
+    return isRefill(scope) ? '只買' + refillWord(groupId, scope) + '：' + (consumableOf(groupId, scope)?.name || '') : scope === 'BASE' ? '只買主件：' + group.baseName :
       '全套：' + group.baseName + '＋' + consumablesOf(group).map(item => item.name).join('＋');
   };
   const purchaseKey = (id, scope) => scope ? id + '|' + scope : id;
@@ -1259,7 +1259,7 @@
   // 編輯既有群組時全部取消代表不使用分類（NONE）；新增時未勾選則依計量單位自動判斷。
   const readVariants = (f, existing = true) => { const list = f.getAll('variants'); return list.length ? list : existing ? ['NONE'] : []; };
   const readRefill = f => {
-    if (!f.has('hasRefill')) return { baseName: '', refillName: '', refillMeasure: '', consumables: [] };
+    if (!f.has('hasRefill')) return { baseName: '', consumables: [] };
     const scopes = f.getAll('consumableScope');
     const measures = f.getAll('consumableMeasure');
     const batteries = f.getAll('consumableBattery');
@@ -1375,7 +1375,7 @@
   const kitPartName = (id, scope) => {
     const group = groupOf(id);
     if (!group?.baseName) return label(state.data.groups, id);
-    return group.name + '｜' + (isRefill(scope) ? refillWord(id, scope) + '：' + (consumableOf(id, scope)?.name || group.refillName) : scope === 'BASE' ? '主件：' + group.baseName : '全套（' + [group.baseName, ...consumablesOf(group).map(item => item.name)].join('＋') + '）');
+    return group.name + '｜' + (isRefill(scope) ? refillWord(id, scope) + '：' + (consumableOf(id, scope)?.name || '') : scope === 'BASE' ? '主件：' + group.baseName : '全套（' + [group.baseName, ...consumablesOf(group).map(item => item.name)].join('＋') + '）');
   };
   const refillTools = (id, scope) => scope ? '' : hasRefill(id)
     ? '<button type="button" class="link-button" data-split-refill>改為主件、' + partWords(id) + '分開設定數量</button>'

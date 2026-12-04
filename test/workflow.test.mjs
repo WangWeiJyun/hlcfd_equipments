@@ -496,8 +496,8 @@ test('一個品項可屬於多個器材，採購時指定群組，已採購的�
 
 test('有耗材的器材可分開採購全套、只買耗材或只買主件', () => {
   const { act } = fresh();
-  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', refillName: '' }, role.INSTRUCTOR), /同時填寫主件與耗材/);
-  const tape = act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', refillName: '膠帶' }, role.INSTRUCTOR);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', consumables: [] }, role.INSTRUCTOR), /同時填寫主件與耗材/);
+  const tape = act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', consumables: [{ name: '膠帶' }] }, role.INSTRUCTOR);
   const item = act('saveCatalog', { table: 'Equipment', groupIds: [tape.id], name: '封箱膠帶組', brand: '模擬戊牌', model: 'T-1', price: 300, basePrice: 220, refillPrice: 80, active: true }, role.INSTRUCTOR);
   assert.equal(item.refillPrice, 80);
   assert.throws(() => act('saveCatalog', { table: 'Equipment', groupIds: [tape.id], name: '封箱膠帶組', brand: '模擬戊牌', model: 'T-2', price: 1, refillPrice: -1, active: true }), /耗材參考單價/);
@@ -521,14 +521,14 @@ test('有耗材的器材可分開採購全套、只買耗材或只買主件', ()
   assert.equal(items.length, 3);
   assert.equal(items.find(entry => entry.scope === 'REFILL').itemLabel, '模擬戊牌 T-1（封箱膠帶組）（只買耗材：膠帶）');
   assert.match(act('exportPlan', { planId: plan.id }), /只買主件：膠帶台/);
-  assert.throws(() => act('saveCatalog', { table: 'Groups', id: tape.id, name: '模擬膠帶', measure: '個', active: true, baseName: '', refillName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: tape.id, name: '模擬膠帶', measure: '個', active: true, baseName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
   plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: item.id, quantity: 0, scope: 'BASE' });
   assert.equal(act('dashboard').items.filter(entry => entry.planId === plan.id).length, 2);
   // 備份還原保留主件、耗材設定與購買內容。
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   const restored = target.act('dashboard');
-  assert.equal(restored.groups.find(entry => entry.id === tape.id).refillName, '膠帶');
+  assert.equal(JSON.parse(restored.groups.find(entry => entry.id === tape.id).consumables)[0].name, '膠帶');
   assert.equal(restored.equipment.find(entry => entry.id === item.id).basePrice, 220);
   assert.equal(restored.items.filter(entry => entry.planId === plan.id && entry.scope === 'REFILL').length, 1);
 });
@@ -1263,7 +1263,7 @@ test('器材順序由教官團調整並保留於備份，禁止跨標籤移動',
 test('系統的主件與耗材各自計量，分項採購可只確認耗材', () => {
   const { act } = fresh();
   const group = act('saveCatalog', { table: 'Groups', name: '模擬膠帶組', measure: '台', active: true,
-    baseName: '膠帶台', refillName: '膠帶', refillMeasure: '捲' }, role.INSTRUCTOR);
+    baseName: '膠帶台', consumables: [{ name: '膠帶', measure: '捲' }] }, role.INSTRUCTOR);
   const equipment = act('saveCatalog', { table: 'Equipment', groupId: group.id, name: '模擬膠帶', price: 300,
     basePrice: 200, refillPrice: 50, active: true }, role.INSTRUCTOR);
   const kit = act('saveKit', { name: '模擬耗材系統', active: true }, role.INSTRUCTOR);
@@ -1273,7 +1273,7 @@ test('系統的主件與耗材各自計量，分項採購可只確認耗材', ()
   ] }, role.INSTRUCTOR);
   const refill = act('dashboard').kitParts.find(part => part.scope === 'REFILL');
   assert.throws(() => act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', scope: 'REFILL', q1: 1, q2: 1, q3: 1 }), /沒有設定耗材/);
-  assert.throws(() => act('saveCatalog', { table: 'Groups', id: group.id, name: group.name, measure: group.measure, active: true, baseName: '', refillName: '' }), /無法取消耗材設定/);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: group.id, name: group.name, measure: group.measure, active: true, baseName: '' }), /無法取消耗材設定/);
   act('saveDemand', { year, kitId: kit.id, unitId, quantity: 2, owned: { [refill.id]: 3 } }, role.PROCUREMENT);
   assert.ok(!act('dashboard').inventory.some(entry => entry.groupId === group.id && entry.current !== null));
 
@@ -1298,7 +1298,7 @@ test('全套列可改為主件、耗材兩列，原列與新列同一次儲存�
   act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: group.id, q1: 1, q2: 1, q3: 2 }] }, role.INSTRUCTOR);
   const full = act('dashboard').kitParts.find(part => part.kitId === kit.id);
   act('saveCatalog', { table: 'Groups', id: group.id, name: group.name, measure: group.measure, tags: '', active: true,
-    baseName: '貼膜台', refillName: '貼膜', refillMeasure: '捲' }, role.INSTRUCTOR);
+    baseName: '貼膜台', consumables: [{ name: '貼膜', measure: '捲' }] }, role.INSTRUCTOR);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ id: full.id, groupId: group.id, q1: 1, q2: 1, q3: 2 }], removed: [full.id] }), /同時儲存與刪除/);
   act('saveKitLayout', { kitId: kit.id, removed: [full.id], parts: [
     { groupId: group.id, scope: 'BASE', q1: 1, q2: 1, q3: 1 },
@@ -1315,7 +1315,7 @@ test('全套列可改為主件、耗材兩列，原列與新列同一次儲存�
 
 test('組合內容可指定只算主件或耗材，需要量分開計算', () => {
   const { act } = fresh();
-  const film = act('saveCatalog', { table: 'Groups', name: '模擬玻璃覆蓋貼膜', measure: '個', active: true, baseName: '底座', refillName: '貼膜捲', refillMeasure: '捲' }, role.INSTRUCTOR);
+  const film = act('saveCatalog', { table: 'Groups', name: '模擬玻璃覆蓋貼膜', measure: '個', active: true, baseName: '底座', consumables: [{ name: '貼膜捲', measure: '捲' }] }, role.INSTRUCTOR);
   const kit = act('saveKit', { name: '模擬破窗系統', active: true }, role.INSTRUCTOR);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ name: '模擬貼膜組', q1: 1, q2: 1, q3: 2, items: [{ groupId: 'group-rope', scope: 'REFILL', quantity: 1 }] }] }), /沒有設定耗材/);
   assert.throws(() => act('saveKitLayout', { kitId: kit.id, parts: [{ name: '模擬貼膜組', q1: 1, q2: 1, q3: 2, items: [
@@ -1338,7 +1338,7 @@ test('組合內容可指定只算主件或耗材，需要量分開計算', () =>
   pick(model.id, 'REFILL', 4, 150);
   assert.equal(act('confirmPlan', { planId: plan.id, version: plan.version }).status, 'CONFIRMED');
   // 已用於組合主件或耗材時不可取消耗材設定；備份保留內容的購買內容。
-  assert.throws(() => act('saveCatalog', { table: 'Groups', id: film.id, name: film.name, measure: film.measure, active: true, baseName: '', refillName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
+  assert.throws(() => act('saveCatalog', { table: 'Groups', id: film.id, name: film.name, measure: film.measure, active: true, baseName: '' }, role.INSTRUCTOR), /無法取消耗材設定/);
   const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
   target.act('restoreBackup', { content: act('exportBackup').content });
   assert.ok(target.act('dashboard').kitOptionItems.some(item => item.groupId === film.id && item.scope === 'REFILL' && item.quantity === 2));
@@ -1352,7 +1352,7 @@ test('一項器材可有多種耗材；電池耗材由品項以下拉清單指�
   const saw = act('saveCatalog', { table: 'Groups', name: '模擬軍刀鋸', measure: '支', active: true, baseName: '鋸機',
     consumables: [{ name: '鋸片', measure: '片' }, { name: '電池', measure: '顆', battery: true }] }, role.INSTRUCTOR);
   same(JSON.parse(saw.consumables).map(item => [item.scope, item.name, item.battery]), [['REFILL', '鋸片', false], ['REFILL:2', '電池', true]]);
-  assert.equal(saw.refillName, '鋸片');
+  assert.equal(JSON.parse(saw.consumables)[0].name, '鋸片');
   assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬重複耗材', measure: '支', active: true, baseName: '主機',
     consumables: [{ name: '電池', measure: '顆' }, { name: '電池', measure: '顆' }] }), /耗材名稱不可重複/);
   const drill = act('saveCatalog', { table: 'Groups', name: '模擬電鑽', measure: '支', active: true, baseName: '電鑽',
@@ -1808,4 +1808,19 @@ test('器材與品項可上傳照片，所有角色可檢視，刪除品項時�
   act('deleteCatalog', { table: 'Equipment', id: item.id }, role.INSTRUCTOR);
   assert.equal(act('dashboard').photos.some(photo => photo.equipmentId === item.id), false);
   assert.equal([...files.values()].filter(file => file.trashed).length, 2);
+});
+
+test('舊備份的器材仍有 refillName、refillMeasure 欄位時，還原後轉入耗材清單', () => {
+  const { act } = fresh();
+  const tape = act('saveCatalog', { table: 'Groups', name: '模擬膠帶', measure: '個', active: true, baseName: '膠帶台', consumables: [{ name: '膠帶', measure: '捲' }] }, role.INSTRUCTOR);
+  const backup = JSON.parse(act('exportBackup').content);
+  backup.data.Groups = backup.data.Groups.map(group => {
+    const { consumables, ...rest } = group;
+    return group.id === tape.id ? { ...rest, refillName: '膠帶', refillMeasure: '捲', consumables: '' } : { ...rest, refillName: '', refillMeasure: '', consumables };
+  });
+  const to = memoryEnvironment();
+  to.act('restoreBackup', { content: JSON.stringify(backup) });
+  const groups = to.act('dashboard').groups;
+  assert.deepEqual(JSON.parse(groups.find(group => group.id === tape.id).consumables), [{ scope: 'REFILL', name: '膠帶', measure: '捲', battery: false }]);
+  assert.ok(groups.every(group => !('refillName' in group) && !('refillMeasure' in group)));
 });

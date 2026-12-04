@@ -281,6 +281,9 @@ function createFEMApp_() {
   function upgradeTables(data) {
     if (!data || typeof data !== 'object') return;
     for (const table of FEM.addedTables) if (!(table in data)) data[table] = [];
+    for (const [table, columns] of Object.entries(FEM.retiredColumns)) {
+      if (Array.isArray(data[table])) data[table] = data[table].map(entry => entry && typeof entry === 'object' && columns.some(column => column in entry) ? FEM.adoptRetired(table, entry) : entry);
+    }
     for (const [table, columns] of Object.entries(FEM.addedColumns)) {
       for (const entry of Array.isArray(data?.[table]) ? data[table] : []) {
         for (const column of columns) if (entry && typeof entry === 'object' && !(column in entry)) entry[column] = '';
@@ -291,7 +294,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode', 'accountUnitId', 'pendingEmail', 'authEpoch', 'fromUnitId', 'fromUnitName', 'reviewedAt', 'reviewedBy'];
+      'baseName', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode', 'accountUnitId', 'pendingEmail', 'authEpoch', 'fromUnitId', 'fromUnitName', 'reviewedAt', 'reviewedBy'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -403,10 +406,10 @@ function createFEMApp_() {
     // 只買耗材或只買主件僅限設定主件與耗材名稱的器材。
     const scopeOk = entry => !entry.scope || (entry.groupId && FEM.scopesOf(maps.Groups.get(entry.groupId)).includes(entry.scope));
     for (const group of data.Groups) {
-      FEM.ensure((group.baseName === '') === (group.refillName === '') && group.baseName.length <= 40 && group.refillName.length <= 40 &&
-        group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份器材的主件與耗材名稱有誤。');
       const list = FEM.consumablesOf(group);
-      FEM.ensure(!group.consumables || (list.length && list.length <= 10 && list[0].scope === 'REFILL' && list[0].name === group.refillName &&
+      FEM.ensure((group.baseName === '') === !group.consumables && group.baseName.length <= 40, '備份器材的主件與耗材名稱有誤。');
+      FEM.ensure(!group.consumables || (list.length && list.length <= 10 && list[0].scope === 'REFILL' &&
+        (list[0].measure === undefined || (typeof list[0].measure === 'string' && list[0].measure.length <= 20)) &&
         list.every(item => FEM.isRefill(item.scope) && typeof item.name === 'string' && item.name && item.name.length <= 40 && typeof item.battery === 'boolean' &&
           (item.accessory === undefined || (typeof item.accessory === 'boolean' && !(item.accessory && item.battery)))) &&
         new Set(list.map(item => item.scope)).size === list.length), '備份器材的耗材清單有誤。');
@@ -607,7 +610,8 @@ function createFEMApp_() {
     // 多人同時開啟畫面時不再排隊，也不會因等候逾時而出現「系統忙碌中」。
     const guarded = readOnly.has(action) ? task => task() : runtime.lock;
     return guarded(() => {
-      const before = runtime.read();
+      // 完整備份與還原讀整張稽核紀錄，其他操作只讀最近一段。
+      const before = runtime.read(action === 'exportBackup' || action === 'restoreBackup' ? { full: true } : undefined);
       const user = FEM.authorize(before, identity, actions[action], viewAs);
       const context = { user, now: runtime.now(), id: runtime.id };
       if (action === 'dashboard') return dashboard(before, user, runtime.environment);
