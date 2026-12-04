@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 import { demoPdf } from './model.mjs';
 import { previewServer } from './preview.mjs';
 import { webPage } from './build-web.mjs';
+import { auditLayout } from './layout-audit.mjs';
 
 async function open(server) {
   server.listen(0, '127.0.0.1');
@@ -409,7 +410,7 @@ try {
   await catalogForm.locator('[name="consumableBattery"]').nth(1).selectOption('1');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.getByText('主件：鋸機；耗材：鋸片、電池（電池）', { exact: true }).waitFor();
+  await page.getByText('主件：鋸機；耗材：鋸片、電池', { exact: true }).waitFor();
   await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.getByRole('button', { name: '未設標籤' }).click();
   await catalogForm.getByLabel('模擬封箱膠帶').check();
@@ -1900,6 +1901,11 @@ try {
     body: JSON.stringify({ name: 'dashboard' })
   });
   assert.equal(forged.status, 401);
+  // 版面對齊稽核：建立含系統、組合、採購案與調查的模擬資料，逐一檢查所有角色、分頁與編輯表單。
+  const misaligned = await auditLayout(browser, url);
+  assert.equal(misaligned.length, 0, '版面對齊稽核發現不對齊：\n' + misaligned.join('\n'));
+  console.log('版面對齊稽核通過：' + misaligned.checked.length + ' 個畫面。');
+  if (process.env.FEM_AUDIT_LIST) console.log(misaligned.checked.join('\n'));
   assert.deepEqual(errors, []);
   console.log('Chromium 桌機與 390px 手機流程通過，含教官團、超量填報、採購、配發、PDF 與跨預覽備份還原。');
 } finally {
