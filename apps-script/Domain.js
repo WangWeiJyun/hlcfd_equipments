@@ -626,6 +626,34 @@ const FEM = (() => {
       update(data.KitOptions, option);
       data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== option.id).concat(items);
     }
+    // 組合與擇一組合在大清冊用同一種編輯方式：一次送出全部選項（只有一個時就是組合，選項名稱同組合名稱）。
+    // 新選項建立、既有選項更新，沒有列出的既有選項刪除（已用於需求或採購的選項不可刪除，改為停用）。
+    if (choice && input.options !== undefined) {
+      ensure(input.items === undefined && !entry.unitAddon, '組合內容格式有誤，請重新載入。');
+      const list = input.options;
+      ensure(Array.isArray(list) && list.length >= 1 && list.length <= 20, '「' + entry.name + '」須有 1 至 20 個選項。');
+      const existing = data.KitOptions.filter(item => item.partId === entry.id);
+      const multi = list.length > 1;
+      const saved = list.map((option, index) => {
+        const prior = option?.id ? existing.find(item => item.id === option.id) : null;
+        ensure(!option?.id || prior, '組合選項不屬於「' + entry.name + '」，請重新載入。');
+        const name = multi ? label(option.name, '「' + entry.name + '」第 ' + (index + 1) + ' 個選項的名稱') : entry.name;
+        const result = { id: prior?.id || context.id(), partId: entry.id, name, active: multi ? active(option.active ?? true) : true, note: noteOf(option, prior) };
+        return [result, optionItems(data, result, option.items, '「' + (multi ? entry.name + '｜' + name : entry.name) + '」每組內容')];
+      });
+      ensure(new Set(saved.map(([option]) => option.name)).size === saved.length, '「' + entry.name + '」的選項名稱不可重複。');
+      ensure(saved.some(([option]) => option.active), '「' + entry.name + '」至少要有一個啟用的選項。');
+      for (const prior of existing.filter(item => !saved.some(([option]) => option.id === item.id))) {
+        try { deleteCatalog(data, context, { table: 'KitOptions', id: prior.id }); } catch (error) {
+          if (error.name !== 'BusinessError') throw error;
+          ensure(false, '「' + entry.name + '」的選項「' + prior.name + '」' + error.message.replace(/^組合選項/, ''));
+        }
+      }
+      for (const [option, items] of saved) {
+        update(data.KitOptions, option);
+        data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== option.id).concat(items);
+      }
+    }
     return entry;
   }
 

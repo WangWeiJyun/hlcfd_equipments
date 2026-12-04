@@ -291,6 +291,33 @@ test('以長度計量的器材可設每條長度與顏色代號，採購需要�
   assert.equal(target.act('dashboard').kitParts.find(part => part.length === 50).colorCoded, true);
 });
 
+test('組合與擇一組合在大清冊一次儲存全部選項：新組合可直接加替代選項，未列出的選項刪除，已使用的不可刪除', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬提拉系統', active: true }, role.INSTRUCTOR);
+  const power = [{ groupId: 'group-pulley', quantity: 1 }];
+  const manual = [{ groupId: 'group-pulley', quantity: 2 }, { groupId: 'group-carabiner', quantity: 4 }];
+  // 尚未儲存的新組合可一次帶兩個選項（擇一）。
+  act('saveKitLayout', { kitId: kit.id, parts: [{ name: '提拉組合', q1: 1, q2: 1, q3: 2, options: [{ name: '電動上升器組', items: power }, { name: '手動滑輪組', items: manual }] }] }, role.INSTRUCTOR);
+  let board = act('dashboard');
+  const part = board.kitParts.find(entry => entry.kitId === kit.id);
+  const options = board.kitOptions.filter(option => option.partId === part.id);
+  same(options.map(option => option.name), ['電動上升器組', '手動滑輪組']);
+  const layout = list => ({ kitId: kit.id, parts: [{ id: part.id, name: '提拉組合', q1: 1, q2: 1, q3: 2, options: list }] });
+  assert.throws(() => act('saveKitLayout', layout([{ name: '甲', items: power }, { name: '甲', items: manual }]), role.INSTRUCTOR), /選項名稱不可重複/);
+  assert.throws(() => act('saveKitLayout', layout([{ name: '', items: power }, { name: '乙', items: manual }]), role.INSTRUCTOR), /第 1 個選項的名稱/);
+  assert.throws(() => act('saveKitLayout', layout([{ name: '甲', active: false, items: power }, { name: '乙', active: false, items: manual }]), role.INSTRUCTOR), /至少要有一個啟用/);
+  assert.throws(() => act('saveKitLayout', layout([{ id: 'other-option', name: '甲', items: power }, { name: '乙', items: manual }]), role.INSTRUCTOR), /不屬於/);
+  // 需求選用了手動滑輪組，該選項不可刪除，並指出是哪個選項。
+  act('saveKitRecommendations', { changes: [{ unitId, kitId: kit.id, level: 3 }] }, role.INSTRUCTOR);
+  act('saveDemand', { year, kitId: kit.id, quantity: 3, choices: { [part.id]: options[1].id } }, role.UNIT);
+  assert.throws(() => act('saveKitLayout', layout([{ id: options[0].id, name: '電動上升器組', items: power }]), role.INSTRUCTOR), /「提拉組合」的選項「手動滑輪組」已用於需求填報/);
+  // 刪掉沒用到的選項後只剩一個：回到組合，選項名稱同組合名稱，選項 ID 保留。
+  act('saveKitLayout', layout([{ id: options[1].id, name: '手動滑輪組', items: manual }]), role.INSTRUCTOR);
+  board = act('dashboard');
+  same(board.kitOptions.filter(option => option.partId === part.id).map(option => [option.id, option.name]), [[options[1].id, '提拉組合']]);
+  same(board.kitOptionItems.filter(item => item.optionId === options[1].id).map(item => [item.groupId, item.quantity]), [['group-pulley', 2], ['group-carabiner', 4]]);
+});
+
 test('組合內容可設每條長度、尺寸與顏色代號：需要量換算總長度，標準與調查依長度分列，備份保留', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬垂直救援系統', active: true }, role.INSTRUCTOR);

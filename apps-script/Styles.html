@@ -412,7 +412,6 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .grid-table tr.editable:not(.collapsed) .level-value { display: none; }
 .grid-table tr.editable.collapsed td[data-level] { cursor: pointer; }
 .grid-table tr.editable.collapsed td[data-level]:hover .level-value { text-decoration: underline dotted; }
-.grid-table tr.option-row.collapsed .buttons, .grid-table tr.add-option-row.collapsed { display: none; }
 .grid-table tr.editable:not(.collapsed) th { background: color-mix(in srgb, var(--module) 5%, #fff); }
 .grid-table .row-body { margin-top: .35rem; }
 .row-all { display: inline-flex; gap: .3rem; margin-left: auto; }
@@ -447,6 +446,13 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .kit-item-quantity { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .set-items-edit { margin: .2rem 0 .3rem; padding: .4rem .5rem; border: 1px dashed var(--border); border-radius: 8px; font-weight: 400; }
 .set-items-edit legend { font-size: .78rem; padding: 0 .25rem; }
+/* 組合與擇一組合的選項區塊：一個區塊是組合的每組內容，兩個以上時各區塊有選項名稱、備註與啟用。 */
+.option-blocks { display: grid; gap: .45rem; }
+.option-head { display: grid; gap: .35rem; margin-bottom: .4rem; }
+.option-head > label { font-size: .78rem; gap: .15rem; min-width: 0; }
+.option-head input:not([type="checkbox"]) { font-size: .85rem; min-height: 32px; padding: .2rem .35rem; }
+.option-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; }
+.grid-table .option-detail-name { display: block; margin-top: .25rem; color: var(--muted); font-weight: 650; }
 .set-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin-bottom: .35rem; }
 /* 每組的器材選單獨占一行，數量與操作空間不足時在欄內換行。 */
 .set-list .part-row { display: flex; flex-wrap: wrap; gap: .3rem; align-items: end; }
@@ -467,7 +473,6 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .owned-standard { white-space: nowrap; color: var(--muted); font-size: .88rem; }
 .owned-grid input { min-height: 36px; text-align: right; }
 .owned-need { white-space: nowrap; color: var(--accent); }
-.option-editor { border-top: 1px solid var(--border); margin-top: .8rem; padding-top: .8rem; display: grid; gap: .6rem; }
 .group-table td:first-child { min-width: 7em; }
 /* 器材列展開品項：名稱下方「品項 N」按鈕，收合為 ›、展開為 ⌄；品項區即拖曳放置區。 */
 .model-fold { display: flex; flex: none; width: 4.8rem; align-items: center; gap: .3rem; min-height: 32px; padding: .1rem .5rem .1rem .3rem; border: 1px solid var(--border); border-radius: 999px; background: var(--paper); color: var(--accent); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
@@ -892,6 +897,7 @@ b.spare { color: var(--label); }
   .item-handle { display: none; }
   .set-list .item-qty { flex-basis: 100%; }
   .set-list .part-row select, .set-list .part-row input { font-size: 16px; min-height: 44px; }
+  .option-head input:not([type="checkbox"]) { font-size: 16px; min-height: 44px; }
   .kit-grid-card .part-row .btn, .kit-grid-card .set-items-edit > .btn { min-height: 44px; }
   .kit-grid-card .item-order .btn { min-width: 44px; }
   .kit-grid-card .item-tools .link-button { min-height: 44px; }

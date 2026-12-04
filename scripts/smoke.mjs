@@ -414,41 +414,51 @@ try {
   assert.equal(await page.locator('#notice').isHidden(), true);
   await page.getByRole('button', { name: '取消', exact: true }).last().click();
   await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
-  // 新增替代選項後，組合改為擇一組合。
-  await page.locator('tr.set-row [data-row-toggle]').click();
-  await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
-  const optionForm = page.locator('#option-form');
-  await optionForm.locator('[name="name"]').fill('選項二');
-  // 一次勾選多個器材加入選項內容。
-  await pickItems(optionForm.locator('[data-item-picker]'), 'group-pulley', 'group-carabiner');
+  // 組合與擇一組合同一種編輯方式：按「＋ 新增替代選項（改為擇一）」在同一列多一個選項區塊，加入器材的方式與每組內容相同，隨大清冊一起儲存。
+  const liftEdit = page.locator('tr.set-row');
+  await liftEdit.locator('[data-row-toggle]').click();
+  await liftEdit.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
+  const optionBlocks = liftEdit.locator('[data-option-block]');
+  assert.equal(await optionBlocks.count(), 2);
+  assert.equal(await optionBlocks.first().locator('[name="optionName"]').inputValue(), '提拉組合');
+  assert.equal(await liftEdit.locator('.row-title .tag.kind').textContent(), '擇一');
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'optionName');
+  await optionBlocks.first().locator('[name="optionName"]').fill('選項一');
+  const second = optionBlocks.nth(1);
+  await second.locator('[name="optionName"]').fill('選項二');
+  // 一次勾選多個器材加入選項內容，依勾選先後加入。
+  await pickItems(second.locator('[data-item-picker]'), 'group-pulley', 'group-carabiner');
   await status('已加入 2 項器材，請填每組數量。');
-  // 依勾選先後加入。
-  assert.deepEqual(await optionForm.locator('[data-item-group]').evaluateAll(fields => fields.map(field => field.value)), ['group-pulley', 'group-carabiner']);
-  await optionForm.locator('[name="partQty"]').first().fill('2');
-  await optionForm.locator('[name="partQty"]').nth(1).fill('2');
+  assert.deepEqual(await second.locator('[data-item-group]').evaluateAll(fields => fields.map(field => field.value)), ['group-pulley', 'group-carabiner']);
+  await second.locator('[name="setQty"]').first().fill('2');
+  await second.locator('[name="setQty"]').nth(1).fill('2');
   // 選項內容也可直接新增清單中沒有的器材，已填的內容保留。
-  await optionForm.locator('[data-item-picker] summary').click();
-  await optionForm.getByRole('button', { name: '＋ 新增器材…' }).click();
+  await second.locator('[data-item-picker] summary').click();
+  await second.getByRole('button', { name: '＋ 新增器材…' }).click();
   await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬選項新器材');
   await quick.getByLabel('計量單位（例如個、件、公尺）').fill('條');
   await quick.getByRole('button', { name: '建立器材' }).click();
-  const createdItem = optionForm.locator('.part-row', { hasText: '模擬選項新器材' });
+  const createdItem = second.locator('.part-row', { hasText: '模擬選項新器材' });
   await createdItem.waitFor();
-  assert.equal(await optionForm.locator('[name="name"]').inputValue(), '選項二');
-  assert.deepEqual(await optionForm.locator('[name="partQty"]').evaluateAll(fields => fields.map(field => field.value)), ['2', '2', '1']);
-  assert.equal(await page.evaluate(() => document.activeElement?.name), 'partQty');
+  assert.equal(await second.locator('[name="optionName"]').inputValue(), '選項二');
+  assert.deepEqual(await second.locator('[name="setQty"]').evaluateAll(fields => fields.map(field => field.value)), ['2', '2', '1']);
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'setQty');
   await createdItem.getByRole('button', { name: '移除' }).click();
-  await optionForm.getByRole('button', { name: '儲存選項' }).click();
-  await status('組合選項已儲存。');
+  // 各級明細依選項分列，改組數即時更新。
+  const liftLevel = () => liftEdit.locator('td[data-level="3"] .set-detail').innerText().then(value => value.replace(/\s+/g, ' ').trim());
+  assert.match(await liftLevel(), /選項二 繩索救援滑輪 ×4 繩索救援鉤環 ×4$/);
+  await liftEdit.locator('[name="q3"]').fill('3');
+  assert.match(await liftLevel(), /選項二 繩索救援滑輪 ×6 繩索救援鉤環 ×6$/);
+  await liftEdit.locator('[name="q3"]').fill('2');
+  await kitGrid.getByRole('button', { name: '儲存大清冊' }).click();
+  await status('大清冊已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });
   const optionLevel = optionRow.locator('[data-level="3"] .kit-item-list li');
   assert.deepEqual(await optionLevel.allTextContents(), ['繩索救援滑輪 ×4', '繩索救援鉤環 ×4']);
-  assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), false);
-  await page.locator('tr.choice-row [data-row-toggle]').click();
-  assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), true);
-  await page.locator('tr.choice-row [name="q3"]').fill('3');
-  assert.deepEqual(await optionLevel.allTextContents(), ['繩索救援滑輪 ×6', '繩索救援鉤環 ×6']);
-  await page.locator('tr.choice-row [name="q3"]').fill('2');
+  await page.locator('tr.choice-row .tag', { hasText: '擇一' }).waitFor();
+  // 再次編輯：擇一組合同樣以選項區塊編輯（不另開選項表單）。
+  await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
+  assert.deepEqual(await page.locator('tr.set-row [name="optionName"]').evaluateAll(fields => fields.map(field => field.value)), ['選項一', '選項二']);
   const order = () => page.locator('form[id^="grid-"] tr[data-row]').evaluateAll(rows => rows.map(row => row.dataset.group || 'choice'));
   assert.deepEqual(await order(), ['group-rope', 'choice']);
   await page.locator('tr[data-group="group-rope"] [data-row-drag]').hover();
@@ -458,7 +468,6 @@ try {
   await page.mouse.up();
   await status('新的順序已儲存。');
   assert.deepEqual(await order(), ['choice', 'group-rope']);
-  assert.equal(await page.locator('form[id^="grid-"] tbody tr').nth(1).evaluate(row => row.classList.contains('option-row')), true);
   await page.locator('tr[data-group="group-rope"] [data-row-drag]').focus();
   await page.keyboard.press('ArrowUp');
   await status('新的順序已儲存。');

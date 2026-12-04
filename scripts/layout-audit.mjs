@@ -11,8 +11,8 @@ import { previewServer } from './preview.mjs';
 const widths = [1920, 1366, 390, 320];
 const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
 // 只開啟畫面、不異動資料的按鈕：逐一按下後稽核展開的編輯表單與對話區塊。
-const openers = ['answerSurvey', 'editDemand', 'editEquipment', 'editCatalogTable', 'editGrid', 'editGroups', 'editItem', 'editKit', 'editKitOption', 'editPersonal',
-  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newOption', 'newQuote', 'newUser', 'openPersonal', 'openPhotos', 'openReceipt', 'placeUnit', 'rankModels', 'rankOptions', 'toggleAllModels'];
+const openers = ['answerSurvey', 'editDemand', 'editEquipment', 'editCatalogTable', 'editGrid', 'editGroups', 'editItem', 'editKit', 'editPersonal',
+  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newQuote', 'newUser', 'openPersonal', 'openPhotos', 'openReceipt', 'placeUnit', 'rankModels', 'rankOptions', 'toggleAllModels'];
 const editWidths = [1366, 390, 320];
 
 // 在頁面內執行：回傳所有不對齊的位置。
@@ -227,7 +227,7 @@ async function extraStates(page, tab) {
     await page.waitForTimeout(100);
     await click('#screen [data-rows="open"]');
     await page.waitForTimeout(100);
-    // 編輯模式全部展開後先稽核一次，再開啟擇一組合的選項編輯器。
+    // 編輯模式全部展開後先稽核一次（擇一組合以選項區塊編輯），再在組合列新增替代選項。
     await openAll(page);
     states.push('編輯大清冊（全部展開）');
     return states;
@@ -272,9 +272,9 @@ export async function auditLayout(browser, url) {
           await page.waitForTimeout(150);
           await openAll(page);
           record(width + 'px ' + role + '／' + title + '／' + extra, await page.evaluate(inspect));
-          if (tab === 'kits' && await page.evaluate(() => { const button = [...document.querySelectorAll('#screen [data-action="newOption"]')].find(entry => entry.offsetParent); button?.click(); return Boolean(button); })) {
+          if (tab === 'kits' && await page.evaluate(() => { const button = [...document.querySelectorAll('#screen [data-option-add]')].find(entry => entry.offsetParent); button?.click(); return Boolean(button); })) {
             await page.waitForTimeout(150);
-            record(width + 'px ' + role + '／' + title + '／編輯大清冊／新增選項', await page.evaluate(inspect));
+            record(width + 'px ' + role + '／' + title + '／編輯大清冊／新增替代選項', await page.evaluate(inspect));
           }
         }
         if (role !== 'ADMIN' || !editWidths.includes(width)) continue;
