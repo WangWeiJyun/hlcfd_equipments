@@ -22,6 +22,10 @@ function createFEMApp_() {
     saveKitPart: FEM.catalogers,
     saveKitLayout: FEM.catalogers,
     saveKitOption: FEM.catalogers,
+    saveRanking: FEM.catalogers,
+    uploadPhoto: FEM.catalogers,
+    deletePhoto: FEM.catalogers,
+    viewPhoto: readRoles,
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
@@ -56,7 +60,7 @@ function createFEMApp_() {
     exportBackup: admin,
     restoreBackup: admin
   };
-  const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
+  const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveRanking: FEM.saveRanking, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser, reviewAccountEmail: FEM.reviewAccountEmail,
@@ -99,6 +103,8 @@ function createFEMApp_() {
       kitOptions: data.KitOptions,
       kitOptionItems: data.KitOptionItems,
       batteryTypes: data.BatteryTypes,
+      // 照片只回傳清單，影像內容由 viewPhoto 按需讀取。
+      photos: data.Photos.map(({ driveId, sha256, ...entry }) => entry),
       users: user.role === 'ADMIN' ? data.Users.map(publicAccount) : [],
       settings: user.role === 'ADMIN' ? { signupApproval: FEM.signupApproval(data) } : {},
       demandSummary: scoped ? [] : FEM.demandSummary(demands),
@@ -121,9 +127,20 @@ function createFEMApp_() {
     return { bytes, sha256: runtime.hash(bytes) };
   }
 
+  // 瀏覽器已縮小並轉成 JPEG；伺服器只核對 JPEG 檔頭與大小。
+  function jpeg(runtime, base64) {
+    FEM.ensure(typeof base64 === 'string' && base64.length <= Math.ceil(FEM.photoLimit / 3) * 4 &&
+      /^[A-Za-z0-9+/]+={0,2}$/.test(base64) && base64.length % 4 === 0, '照片格式有誤或超過 1 MiB。');
+    const bytes = runtime.decode(base64);
+    FEM.ensure(bytes.length > 3 && bytes.length <= FEM.photoLimit && (bytes[0] & 255) === 0xFF && (bytes[1] & 255) === 0xD8 && (bytes[2] & 255) === 0xFF,
+      '僅接受 JPEG 照片，上限為 1 MiB。');
+    return { bytes, sha256: runtime.hash(bytes) };
+  }
+
   function cleanUnlinked(runtime, created) {
     try {
-      const linked = new Set(runtime.read().Quotes.map(quote => quote.driveId));
+      const current = runtime.read();
+      const linked = new Set([...current.Quotes, ...current.Photos].map(entry => entry.driveId));
       for (const id of created) {
         if (!linked.has(id)) {
           try { runtime.trash(id); } catch (error) { runtime.log(error); }
@@ -158,6 +175,53 @@ function createFEMApp_() {
       throw error;
     }
     return { id };
+  }
+
+  function uploadPhoto(runtime, before, data, context, input) {
+    const target = FEM.photoTarget(data, input);
+    const name = FEM.photoName(input.name);
+    const content = jpeg(runtime, input.base64);
+    const id = FEM.label(input.operationId, '上傳交易識別碼', 60);
+    FEM.ensure(/^[a-zA-Z0-9_-]{12,60}$/.test(id), '上傳交易識別碼格式有誤。');
+    const prior = data.Photos.find(entry => entry.id === id);
+    if (prior) {
+      FEM.ensure(prior.sha256 === content.sha256 && prior.groupId === target.groupId && prior.equipmentId === target.equipmentId, '上傳交易已存在，內容須一致。');
+      return { id };
+    }
+    const count = data.Photos.filter(entry => entry.groupId === target.groupId && entry.equipmentId === target.equipmentId).length;
+    FEM.ensure(count < FEM.photoMax, '「' + target.caption + '」已有 ' + FEM.photoMax + ' 張照片，請先刪除不需要的照片。');
+    const driveId = runtime.create(name, content.bytes, 'image/jpeg');
+    try {
+      data.Photos.push({ id, groupId: target.groupId, equipmentId: target.equipmentId, name, driveId, size: content.bytes.length, sha256: content.sha256, createdAt: context.now, createdBy: context.user.email });
+      FEM.audit(data, context, 'UPLOAD_PHOTO', id);
+      runtime.write(before, data);
+    } catch (error) {
+      cleanUnlinked(runtime, [driveId]);
+      throw error;
+    }
+    return { id };
+  }
+
+  // 先移除資料列，再把 Drive 檔案移到垃圾桶；移除失敗只記錄，不影響資料。
+  function trashFiles(runtime, ids) {
+    for (const id of ids.filter(Boolean)) {
+      try { runtime.trash(id); } catch (error) { runtime.log(error); }
+    }
+  }
+
+  function deletePhoto(runtime, before, data, context, input) {
+    const photo = FEM.row(data.Photos, input.photoId, '照片');
+    data.Photos = data.Photos.filter(entry => entry.id !== photo.id);
+    FEM.audit(data, context, 'DELETE_PHOTO', photo.id);
+    runtime.write(before, data);
+    trashFiles(runtime, [photo.driveId]);
+    return { id: photo.id };
+  }
+
+  function photoBytes(runtime, photo) {
+    const bytes = runtime.bytes(photo.driveId);
+    FEM.ensure(bytes.length === photo.size && runtime.hash(bytes) === photo.sha256, '照片內容不符，請檢查 Drive 附件。');
+    return bytes;
   }
 
   function deleteQuote(runtime, before, data, context, quote) {
@@ -195,7 +259,14 @@ function createFEMApp_() {
       }
       quote.driveId = '';
     }
-    const content = JSON.stringify({ version: backupVersion, environment: runtime.environment, createdAt: context.now, data: contents, files });
+    const photos = {};
+    for (const photo of contents.Photos) {
+      total += photo.size;
+      FEM.ensure(total <= FEM.backupLimit, '附件總量超過單次備份上限。');
+      photos[photo.id] = runtime.encode(photoBytes(runtime, photo));
+      photo.driveId = '';
+    }
+    const content = JSON.stringify({ version: backupVersion, environment: runtime.environment, createdAt: context.now, data: contents, files, photos });
     FEM.ensure(runtime.byteLength(content) <= FEM.backupLimit, '備份 JSON 超過 10 MiB。');
     return { filename: 'backup-' + runtime.environment.toLowerCase() + '-' + context.now.slice(0, 10) + '.json', content };
   }
@@ -227,7 +298,7 @@ function createFEMApp_() {
         FEM.ensure(entry && Object.keys(entry).length === columns.length, '備份資料欄位數量有誤。');
         for (const column of columns) {
           const value = entry[column];
-          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons' || column === 'distribution' || column === 'consumables') {
+          if ((table === 'PlanKits' && ['partIds', 'personalNeeds'].includes(column)) || column === 'addons' || column === 'distribution' || column === 'consumables' || column === 'ranking') {
             if (value !== '') FEM.label(value, column, 50000);
             continue;
           }
@@ -236,7 +307,7 @@ function createFEMApp_() {
             if (value !== '') FEM.label(value, column, column === 'accountId' ? 60 : 80);
             continue;
           }
-          if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
+          if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'Photos' && column === 'equipmentId') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
           else if (column === 'active' || column === 'colorCoded' || column === 'unitAddon' || column === 'pending') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
@@ -399,6 +470,20 @@ function createFEMApp_() {
       const links = data.QuoteEquipment.filter(link => link.quoteId === quote.id).length;
       FEM.ensure(quote.deletedAt ? links === 0 : links > 0 && links <= 100, '備份估價單關聯數量有誤。');
     }
+    for (const photo of data.Photos) {
+      FEM.ensure(photo.driveId === '' && /^[a-f0-9]{64}$/.test(photo.sha256) && /\.jpg$/.test(photo.name) &&
+        (photo.groupId ? photo.equipmentId === '' && maps.Groups.has(photo.groupId) : maps.Equipment.has(photo.equipmentId)), '備份照片資料有誤。');
+      FEM.integer(photo.size, '照片大小', 4, FEM.photoLimit);
+    }
+    // 推薦順序只能列出所屬的品項或選項。
+    for (const group of data.Groups) {
+      const list = FEM.rankingOf(group);
+      FEM.ensure(new Set(list).size === list.length && list.every(id => FEM.groupsOf(maps.Equipment.get(id)).includes(group.id)), '備份器材的推薦順序有誤。');
+    }
+    for (const part of data.KitParts) {
+      const list = FEM.rankingOf(part);
+      FEM.ensure(new Set(list).size === list.length && list.every(id => maps.KitOptions.get(id)?.partId === part.id), '備份組合的推薦順序有誤。');
+    }
     for (const link of data.QuoteEquipment) {
       const quote = maps.Quotes.get(link.quoteId);
       FEM.ensure(quote && !quote.deletedAt && maps.Equipment.has(link.equipmentId), '備份估價單關聯有誤。');
@@ -468,6 +553,15 @@ function createFEMApp_() {
       FEM.ensure(content.bytes.length === quote.size && content.sha256 === quote.sha256, '備份估價單檔案驗證失敗。');
       return { quote, bytes: content.bytes };
     });
+    // 舊備份沒有照片時可省略 photos。
+    const photoFiles = bundle.photos ?? {};
+    FEM.ensure(photoFiles && typeof photoFiles === 'object' && Object.keys(photoFiles).length === bundle.data.Photos.length, '備份照片數量有誤。');
+    const pictures = bundle.data.Photos.map(photo => {
+      FEM.ensure(Object.prototype.hasOwnProperty.call(photoFiles, photo.id), '備份缺少照片檔案。');
+      const content = jpeg(runtime, photoFiles[photo.id]);
+      FEM.ensure(content.bytes.length === photo.size && content.sha256 === photo.sha256, '備份照片檔案驗證失敗。');
+      return { photo, bytes: content.bytes };
+    });
     const data = bundle.data;
     const users = data.Users.filter(entry => entry.email !== context.user.email).map(user => ({ ...user, authEpoch: context.id() }));
     const originalOwner = data.Users.find(user => user.email === context.user.email);
@@ -479,6 +573,10 @@ function createFEMApp_() {
       for (const { quote, bytes } of contents) {
         quote.driveId = runtime.create(quote.name, bytes);
         created.push(quote.driveId);
+      }
+      for (const { photo, bytes } of pictures) {
+        photo.driveId = runtime.create(photo.name, bytes, 'image/jpeg');
+        created.push(photo.driveId);
       }
       runtime.write(before, data);
     } catch (error) {
@@ -514,6 +612,14 @@ function createFEMApp_() {
         FEM.ensure(bytes.length === quote.size && runtime.hash(bytes) === quote.sha256, '估價單內容不符，請檢查 Drive 附件。');
         return { name: quote.name, base64: runtime.encode(bytes) };
       }
+      if (action === 'viewPhoto') {
+        const ids = input.photoIds;
+        FEM.ensure(Array.isArray(ids) && ids.length >= 1 && ids.length <= FEM.photoMax, '照片清單有誤。');
+        return ids.map(id => {
+          const photo = FEM.row(before.Photos, id, '照片');
+          return { id: photo.id, name: photo.name, base64: runtime.encode(photoBytes(runtime, photo)) };
+        });
+      }
       const data = structuredCopy(before);
       const result = change(runtime, before, data, context, action, input);
       try {
@@ -528,13 +634,19 @@ function createFEMApp_() {
 
   function change(runtime, before, data, context, action, input) {
     if (action === 'uploadQuote') return uploadQuote(runtime, before, data, context, input);
+    if (action === 'uploadPhoto') return uploadPhoto(runtime, before, data, context, input);
+    if (action === 'deletePhoto') return deletePhoto(runtime, before, data, context, input);
     if (Object.prototype.hasOwnProperty.call(writers, action)) {
       const result = writers[action](data, context, input);
+      // 刪除器材或品項時，一併移除其照片，寫入後再把檔案移到垃圾桶。
+      const orphans = data.Photos.filter(photo => photo.groupId ? !data.Groups.some(group => group.id === photo.groupId) : !data.Equipment.some(item => item.id === photo.equipmentId));
+      data.Photos = data.Photos.filter(photo => !orphans.includes(photo));
       if (['selectItem', 'editPlanItems', 'savePlanKit', 'savePlanKits', 'importPlanKits', 'savePlanDistribution', 'reopenPlan'].includes(action)) {
         const planId = input.planId || data.PlanItems.find(item => item.id === input.planItemId)?.planId;
         if (data.Plans.some(plan => plan.id === planId && plan.status === 'DRAFT')) FEM.syncPlanSpares(data, planId);
       }
       runtime.write(before, data);
+      trashFiles(runtime, orphans.map(photo => photo.driveId));
       return result;
     }
     const quote = FEM.row(data.Quotes, input.quoteId, '估價單');

@@ -614,7 +614,32 @@
   const partOf = id => state.data.kitParts.find(entry => entry.id === id);
   const optionOf = id => state.data.kitOptions.find(entry => entry.id === id);
   const partsOf = kitId => state.data.kitParts.filter(part => part.kitId === kitId);
-  const optionsOf = partId => state.data.kitOptions.filter(option => option.partId === partId);
+  // 推薦順序：教官團為同一器材的不同品牌（品項）及擇一組合的選項排定優先順序；列表依此排列，未排入的維持原順序排在後面。
+  const rankingOf = entry => tagList(entry?.ranking);
+  const ranked = (list, order) => {
+    const at = id => order.includes(id) ? order.indexOf(id) : order.length;
+    return list.map((entry, index) => [entry, index]).sort((a, b) => at(a[0].id) - at(b[0].id) || a[1] - b[1]).map(([entry]) => entry);
+  };
+  const optionsOf = partId => ranked(state.data.kitOptions.filter(option => option.partId === partId), rankingOf(partOf(partId)));
+  // 名次只計啟用中的項目，例如第一推薦停用後，原第二推薦顯示為「推薦 1」。
+  const optionRank = option => {
+    const list = rankingOf(partOf(option?.partId)).filter(id => optionOf(id)?.active);
+    return list.includes(option?.id) ? list.indexOf(option.id) + 1 : 0;
+  };
+  const modelsOf = (groupId, keep = () => true) => ranked(state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId) && keep(item)), rankingOf(groupOf(groupId)));
+  const modelRank = (item, groupId) => {
+    const list = rankingOf(groupOf(groupId)).filter(id => state.data.equipment.some(entry => entry.id === id && entry.active));
+    return list.includes(item?.id) ? list.indexOf(item.id) + 1 : 0;
+  };
+  const rankTag = rank => rank ? '<span class="tag rank-tag" title="教官團推薦的優先順序">推薦 ' + rank + '</span>' : '';
+  const rankText = rank => rank ? '推薦 ' + rank + '｜' : '';
+  // 照片：器材（groupId）或品項（equipmentId）的參考照片，影像在開啟時才讀取。
+  const photosOf = (kind, id) => (state.data.photos || []).filter(photo => kind === 'group' ? photo.groupId === id : photo.equipmentId === id);
+  const photoButton = (kind, id) => {
+    const count = photosOf(kind, id).length;
+    if (!count && !isCataloger()) return '';
+    return '<button type="button" class="btn small photo-button" data-action="openPhotos" data-id="' + text(kind + ':' + id) + '">照片' + (count ? '（' + amt(count) + '）' : '') + '</button>';
+  };
   const itemsOfOption = optionId => state.data.kitOptionItems.filter(item => item.optionId === optionId);
   const optionParts = optionId => itemsOfOption(optionId).map(item => itemCaption(item) + ' ×' + amt(item.quantity)).join('、');
   // 組合內容名稱：只算主件或耗材時加註，例如「玻璃覆蓋貼膜｜耗材：貼膜捲」。
@@ -688,7 +713,7 @@
       const options = optionsOf(part.id).filter(entry => entry.active || entry.id === picked[part.id]);
       const control = '<label>' + text(part.name) + '（' + (partIds ? '擇一）' : amt(part['q' + level]) + ' 組，擇一）') +
         '<select name="choice" data-part="' + text(part.id) + '"' + (partIds ? '' : ' required') + ' data-equipment-select>' + option('選擇選項', '', picked[part.id] || '') +
-        options.map(entry => option(entry.name + '：' + optionParts(entry.id), entry.id, picked[part.id] || '', optionFields(entry))).join('') +
+        options.map(entry => option(rankText(optionRank(entry)) + entry.name + '：' + optionParts(entry.id), entry.id, picked[part.id] || '', optionFields(entry))).join('') +
         '</select></label>';
       return options.length > 1 ? searchBox(control, '搜尋組合選項') : control;
     }).join('');
@@ -750,16 +775,42 @@
     const quantities = split ? partScopes(groupId).map(scope => qty(scope, entry.scopes?.[scope])).join('')
       : input(prefix + 'Qty', '數量', entry.full ?? 1, 'number', 'required step="1" min="1" max="10000"');
     const tools = !groupId ? '' : !group?.baseName
-      ? '<button type="button" class="link-button" data-item-set-refill>＋ 設定耗材（主件、耗材分開數量）</button>'
+      ? '<button type="button" class="link-button" data-item-set-refill title="設定主件與耗材後，可分開填數量">＋ 設定耗材</button>'
       : split ? '<button type="button" class="link-button" data-item-full>改為全套（同一數量）</button>'
         : '<button type="button" class="link-button" data-item-split>分開設定主件、耗材數量</button>';
-    return '<div class="part-row' + (split ? ' split' : '') + '">' + searchBox('<label>器材<select name="' + prefix + 'Group" required data-equipment-select>' + option('選擇器材', '', groupId) +
-      (prefix === 'set' ? option('＋ 新增器材…', '__new_group__', '') : '') + groupOptgroups(state.data.groups.filter(entry => entry.active || entry.id === groupId), groupId) + '</select></label>') +
+    // 每列只顯示器材名稱；加入器材改用清單下方共用的搜尋欄（itemAdder），不再每列各有一個搜尋欄。
+    return '<div class="part-row' + (split ? ' split' : '') + '"><input type="hidden" name="' + prefix + 'Group" value="' + text(groupId) + '" data-item-group>' +
+      '<span class="part-row-name">' + text(group?.name || '—') + (group?.measure ? '<small class="muted">' + text(group.measure) + '</small>' : '') + '</span>' +
       '<span class="item-qty">' + quantities + '</span>' +
       // 排序：按住 ⠿ 拖曳（鍵盤在 ⠿ 上按上下鍵），或按 ↑ ↓。
       '<span class="item-order"><button type="button" class="handle item-handle" data-item-drag aria-label="拖曳或用上下鍵調整內容順序" title="按住拖曳調整順序">⠿</button>' +
       '<button type="button" class="btn small" data-item-move="-1" aria-label="上移">↑</button><button type="button" class="btn small" data-item-move="1" aria-label="下移">↓</button></span>' +
       '<button type="button" class="btn small danger" data-part-remove>移除</button>' + (tools ? '<div class="item-tools">' + tools + '</div>' : '') + '</div>';
+  }
+  // 共用的加入器材欄：搜尋後選取即加入清單；已在清單中的器材改為跳到該列數量。
+  const itemAdder = prefix => '<div class="item-adder">' + searchBox('<label>加入器材<select data-item-add="' + prefix + '" data-equipment-select>' + option('選擇要加入的器材', '', '') +
+    option('＋ 新增器材…', '__new_group__', '') + groupOptgroups(state.data.groups.filter(entry => entry.active), '') + '</select></label>', '搜尋要加入的器材') + '</div>';
+  const rowGroup = row => row.querySelector('[data-item-group]')?.value || '';
+  function addPickedItem(select, changed = () => {}) {
+    const groupId = select.value;
+    if (!groupId || groupId === '__new_group__') return;
+    const list = select.closest('fieldset').querySelector('.set-list, .parts');
+    select.value = '';
+    const query = select.closest('[data-equipment-search]')?.querySelector('[data-equipment-query]');
+    if (query?.value) resetSearch(query);
+    const quantity = row => row.querySelector('[name$="Qty"], [data-item-scope]');
+    const existing = [...list.querySelectorAll(':scope > .part-row')].find(row => rowGroup(row) === groupId);
+    if (existing) {
+      quantity(existing).focus();
+      quantity(existing).select();
+      notify('「' + (groupOf(groupId)?.name || '') + '」已在清單中，請直接修改數量。');
+      return;
+    }
+    list.insertAdjacentHTML('beforeend', itemRowFor(groupId, groupOf(groupId)?.baseName ? splitEntry(groupId, 1) : { full: 1 }, select.dataset.itemAdd));
+    const row = list.lastElementChild;
+    changed(row);
+    quantity(row).focus();
+    quantity(row).select();
   }
   // 主件與各耗材分開，預設都沿用原本的數量。
   const splitEntry = (groupId, quantity) => ({ scopes: Object.fromEntries(partScopes(groupId).map(scope => [scope, quantity])) });
@@ -781,7 +832,7 @@
   // 由畫面讀出內容：分開模式的列產生主件、耗材兩筆（0 的略過）。
   function readItemRows(container) {
     return [...container.querySelectorAll('.part-row')].flatMap(row => {
-      const groupId = row.querySelector('select').value;
+      const groupId = rowGroup(row);
       const value = selector => Number(row.querySelector(selector)?.value) || 0;
       if (!row.classList.contains('split')) return [{ groupId, scope: '', quantity: value('[name$="Qty"]') }];
       return [...row.querySelectorAll('[data-item-scope]')].map(field => ({ groupId, scope: field.dataset.itemScope, quantity: Number(field.value) || 0 })).filter(item => item.quantity > 0);
@@ -790,7 +841,7 @@
   // 組合或選項內容排序（拖曳、鍵盤上下鍵、↑ ↓ 按鈕），排完呼叫 changed 更新該列明細；順序隨儲存保留。
   function bindItemOrder(container, changed = () => {}) {
     if (!container) return;
-    const prefixOf = row => row.querySelector('select').name.replace(/Group$/, '');
+    const prefixOf = row => row.querySelector('[data-item-group]').name.replace(/Group$/, '');
     const redraw = (row, groupId, entry) => {
       row.insertAdjacentHTML('afterend', itemRowFor(groupId, entry, prefixOf(row)));
       const next = row.nextElementSibling;
@@ -798,18 +849,10 @@
       changed(next);
       return next;
     };
-    // 換器材時重畫該列：有耗材的器材預設主件、耗材分開，沿用原數量。
-    container.addEventListener('change', event => {
-      const select = event.target.closest('.part-row select[data-equipment-select]');
-      if (!select || select.value === '__new_group__') return;
-      const row = select.closest('.part-row');
-      const full = Number(row.querySelector('[name$="Qty"]')?.value) || 1;
-      redraw(row, select.value, groupOf(select.value)?.baseName ? splitEntry(select.value, full) : { full }).querySelector('select').focus();
-    });
     container.addEventListener('click', async event => {
       const row = event.target.closest('.part-row');
       if (!row) return;
-      const groupId = row.querySelector('select').value;
+      const groupId = rowGroup(row);
       if (event.target.closest('[data-item-split]')) {
         const full = Number(row.querySelector('[name$="Qty"]').value) || 1;
         redraw(row, groupId, splitEntry(groupId, full)).querySelector('[data-item-scope]').focus();
@@ -1119,8 +1162,8 @@
   // 進階設定只顯示器材啟用的分類（長度、尺寸、顏色）；已設定過的舊資料照常顯示。
   // 編輯時列出這個器材的品項（品項），可直接新增品項，不必先到器材主清冊。
   const modelsLine = groupId => {
-    const models = state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId));
-    return '<div class="row-models" data-models="' + text(groupId) + '"><small class="muted">品項：' + text(models.length ? models.map(equipmentLabel).join('、') : '尚無品項') + '</small>' +
+    const models = modelsOf(groupId);
+    return '<div class="row-models" data-models="' + text(groupId) + '"><small class="muted">品項：' + text(models.length ? models.map(item => rankText(modelRank(item, groupId)) + equipmentLabel(item)).join('、') : '尚無品項') + '</small>' +
       '<button type="button" class="link-button" data-new-item="' + text(groupId) + '">＋ 新增品項</button></div>';
   };
   const sizesOf = groupId => [...new Set([...state.data.kitParts.filter(part => part.groupId === groupId && part.size).map(part => part.size),
@@ -1179,12 +1222,13 @@
     const head = canEdit ? '<tr class="choice-row editable' + collapsed + '" data-row data-part="' + text(part?.id || '') + '"><th scope="row">' + rowHandle(true) +
       rowHead(rowName(part?.name || '新組合') + ' ' + tag('擇一', 'kind'), choiceSummary, !part) + rowMore(part?.name || '新組合') + '<div class="row-body">' + name + spec +
       '<span class="row-tools">' + tag('組合：每組擇一', 'kind') + drop + '</span></div></th>' + cells + '</tr>' :
-      '<tr class="choice-row" data-row data-part="' + text(part.id) + '"><th scope="row">' + name + spec + ' ' + tag('擇一', 'kind') + '</th>' + cells + '</tr>';
+      '<tr class="choice-row" data-row data-part="' + text(part.id) + '"><th scope="row">' + name + spec + ' ' + tag('擇一', 'kind') +
+      (isCataloger() && optionsOf(part.id).filter(opt => opt.active).length > 1 ? '<div class="buttons">' + action('推薦順序', 'rankOptions', part.id) + '</div>' : '') + '</th>' + cells + '</tr>';
     if (!part) return head;
     const options = optionsOf(part.id).filter(opt => canEdit || opt.active).map(opt => {
       const items = itemsOfOption(opt.id);
       return '<tr class="option-row' + collapsed + '" data-choice="' + text(part.id) + '" data-option="' + text(opt.id) + '"><th scope="row">↳ ' + text(opt.name) +
-        (opt.active ? '' : ' ' + tag('停用', true)) + '<div class="set-items">' + itemsPerSet(items) + '</div>' + noteText(opt) +
+        (opt.active ? ' ' + rankTag(optionRank(opt)) : ' ' + tag('停用', true)) + '<div class="set-items">' + itemsPerSet(items) + '</div>' + noteText(opt) +
         (canEdit ? '<span class="buttons">' + action('編輯選項', 'editKitOption', opt.id) + remove('deleteKitOption', opt.id) + '</span>' : '') + '</th>' +
         [1, 2, 3].map(level => '<td class="option-cell" data-level="' + level + '">' + kitItemList(items, part['q' + level]) + '</td>').join('') + '</tr>';
     }).join('');
@@ -1220,8 +1264,7 @@
       '<div class="set-items">' + itemsPerSet(items) + '</div><div class="row-body">' +
       '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如個人行進組合" aria-label="組合名稱">' +
       '<fieldset class="set-items-edit"><legend>每組內容</legend><div class="set-list">' +
-      (items.length ? itemRows(items, 'set') : itemRow('', 1, 'set')) + '</div>' +
-      '<button type="button" class="btn small" data-set-add>＋ 器材</button></fieldset>' + spec +
+      itemRows(items, 'set') + '</div>' + itemAdder('set') + '</fieldset>' + spec +
       '<span class="row-tools">' + drop + alternative + '</span></div></th>' + cells + '</tr>';
   }
   function optionEditor(part) {
@@ -1231,8 +1274,7 @@
     return '<div class="option-editor"><h3>' + text((current ? '編輯' : '新增') + '「' + part.name + '」的選項') + '</h3>' + form('option-form',
       input('name', '選項名稱（例如電動上升器組）', current?.name, 'text', 'required maxlength="120"') +
       '<fieldset><legend>每組包含的器材</legend><div class="parts" id="option-items">' +
-      (items.length ? itemRows(items, 'part') : itemRow()) + '</div>' +
-      '<button type="button" class="btn small" id="add-part">新增器材</button></fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
+      itemRows(items, 'part') + '</div>' + itemAdder('part') + '</fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
       enabled(current?.active ?? true) + '<div class="buttons">' + btn('儲存選項', 'primary') + action('取消', 'cancelOption', '') + '</div>') + '</div>';
   }
   // 每套價格估算：以器材主清冊的參考單價計，每個器材取啟用型號的最低與最高單價；擇一組合取各選項的最低與最高；
@@ -1490,13 +1532,11 @@
             if (!ratios.every(value => value === quantity)) warning = '各級數量與組合組數的比例不同，已以每組 ' + amt(quantity) + ' 個加入，請確認各級數量。';
           }
           const list = target.querySelector('.set-list');
-          // 同一器材已在組合中時加到同一列（主件、耗材加到對應欄位），否則填入空白列或新增一列。
+          // 同一器材已在組合中時加到同一列（主件、耗材加到對應欄位），否則新增一列。
           const rows = [...list.querySelectorAll('.part-row')];
-          const same = rows.find(item => item.querySelector('select').value === groupId && item.classList.contains('split') === Boolean(scope));
+          const same = rows.find(item => rowGroup(item) === groupId && item.classList.contains('split') === Boolean(scope));
           const field = same?.querySelector(scope ? '[data-item-scope="' + scope + '"]' : '[name$="Qty"]');
-          const empty = rows.find(item => !item.querySelector('select').value);
           if (field) field.value = (Number(field.value) || 0) + quantity;
-          else if (empty) { empty.insertAdjacentHTML('afterend', itemRow(groupId, quantity, 'set', scope)); empty.remove(); }
           else list.insertAdjacentHTML('beforeend', itemRow(groupId, quantity, 'set', scope));
         }
         if (row.dataset.part) removed.add(row.dataset.part);
@@ -1697,10 +1737,11 @@
       };
       grid.addEventListener('invalid', event => setOpen(event.target.closest('tr'), true), true);
       bindItemOrder(grid, item => refreshRow(item.closest('tr')));
-      // 組合內容的器材選單也可直接新增器材。
+      // 組合內容的加入器材欄：選取即加入；也可直接新增器材。
       grid.addEventListener('change', async event => {
-        const select = event.target.closest('select[name="setGroup"]');
-        if (!select || select.value !== '__new_group__') return;
+        const select = event.target.closest('select[data-item-add]');
+        if (!select) return;
+        if (select.value !== '__new_group__') { addPickedItem(select, item => refreshRow(item.closest('tr'))); return; }
         select.value = '';
         const created = await openQuick('group', { tags: kitOf(kitId)?.tag || '' });
         if (!created) return;
@@ -1753,11 +1794,6 @@
         const all = event.target.closest('[data-rows]');
         if (all) body.querySelectorAll('tr[data-row].editable').forEach(head => setOpen(head, all.dataset.rows === 'open'));
         if (event.target.closest('[data-remove-row]')) event.target.closest('tr').remove();
-        if (event.target.closest('[data-set-add]')) {
-          const list = event.target.closest('tr').querySelector('.set-list');
-          list.insertAdjacentHTML('beforeend', itemRow('', 1, 'set'));
-          list.lastElementChild.querySelector('select').focus();
-        }
         if (event.target.closest('[data-part-remove]')) {
           const row = event.target.closest('tr');
           if (row.querySelectorAll('.set-list .part-row').length > 1) event.target.closest('.part-row').remove();
@@ -1787,7 +1823,7 @@
         });
       };
       const setItemsOf = row => readItemRows(row.querySelector('.set-list'));
-      grid.addEventListener('change', event => { if (event.target.matches('[name="colorCoded"], [name="basis"], [name="setGroup"]')) refreshRow(event.target.closest('tr')); });
+      grid.addEventListener('change', event => { if (event.target.matches('[name="colorCoded"], [name="basis"]')) refreshRow(event.target.closest('tr')); });
       grid.addEventListener('input', event => {
         if (event.target.closest('tr[data-row]')) refreshRow(event.target.closest('tr'));
         const row = event.target.closest('.choice-row');
@@ -2050,7 +2086,7 @@
   const group_ = content => '<div class="fields">' + content + '</div>';
   // 新器材建立後，加到畫面上所有器材選單（不重畫，保留未儲存的內容）。
   function appendGroupOption(created) {
-    document.querySelectorAll('select[name="setGroup"]').forEach(select => {
+    document.querySelectorAll('select[data-item-add]').forEach(select => {
       searchOptions(select, []);
       nativeOptions.delete(select);
       if (![...select.options].some(entry => entry.value === created.id)) {
@@ -2240,7 +2276,7 @@
       '<div class="stack-tight">' + tagField('標籤', item.tag, 'row-edit') + (groupTag(item) ? '<small class="muted">器材標籤：' + text(groupTag(item)) + '</small>' : '') +
       sizeField(item.sizes, 'row-edit') + colorField(item.colors, 'row-edit') + '</div></div>' + rowButtons + '</div>' });
     // 精簡顯示：名稱為主，品牌型號、標籤、顏色與備註以小字附在名稱下方。
-    const itemHeaders = ['品項', '規格', '器材', '參考單價', '種類', '狀態', ...(canEdit ? ['操作'] : [])];
+    const itemHeaders = ['品項', '規格', '器材', '參考單價', '種類', '狀態', canEdit ? '操作' : '照片'];
     const itemCell = item => {
       // 型號自己的標籤在前；器材帶來的標籤只補上型號沒有的，避免同一標籤出現兩次。
       const own = tagList(item.tag);
@@ -2265,18 +2301,24 @@
     const addButton = (caption, command, type) => canEdit ? '<button type="button" class="btn small add" data-action="' + command + '" data-id="' + type + '">＋ ' + text(caption) + '</button>' : '';
     const titled = (title, tools, content) => '<section class="panel"><div class="title-row"><h2>' + text(title) + '</h2>' + tools + '</div>' + content + '</section>';
     const equipment = titled('品項', addButton('新增品項', 'newCatalog', 'Equipment'), table(itemHeaders, itemList.map(item => matchedRow(equipmentFields(item), editingItem(item.id) ? itemEditor(item) :
-      [itemCell(item), item.spec ? '<span class="note-text">' + text(item.spec) + '</span>' : '—', groupIdsOf(item).length ? text(groupNames(item)) : tag('未分組', 'warn'), priceCell(item), categoryTag(item), equipmentActive(item) ? tag('啟用') : tag('停用', true),
-        ...(canEdit ? [actions(action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))] : [])])), '目前沒有資料。', 'item-table'));
+      [itemCell(item), item.spec ? '<span class="note-text">' + text(item.spec) + '</span>' : '—', groupIdsOf(item).length ? groupIdsOf(item).map(id => text(label(data.groups, id)) + (modelRank(item, id) ? ' ' + rankTag(modelRank(item, id)) : '')).join('、') : tag('未分組', 'warn'), priceCell(item), categoryTag(item), equipmentActive(item) ? tag('啟用') : tag('停用', true),
+        canEdit ? actions(photoButton('item', item.id), action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id)) : photoButton('item', item.id) || '—'])), '目前沒有資料。', 'item-table'));
     // 器材表依標籤分段；同一群組可能出現在多個標籤下，就地編輯欄位只在第一次出現時顯示，避免表單欄位重複。
     let editShown = false;
-    const headers = ['群組', '標籤', '計量單位', '備註', '狀態', ...(canEdit ? ['操作'] : [])];
+    const headers = ['群組', '標籤', '計量單位', '備註', '狀態', canEdit ? '操作' : '照片'];
+    // 推薦順序：列出啟用中且已排序的品項，例如「推薦：1. 甲牌 R-100　2. 乙牌 R-200」。
+    const rankLine = item => {
+      const list = modelsOf(item.id).filter(model => modelRank(model, item.id));
+      return list.length ? '<small class="item-spec rank-line">推薦：' + text(list.map(model => modelRank(model, item.id) + '. ' + equipmentLabel(model)).join('　')) + '</small>' : '';
+    };
+    const rankButton = item => modelsOf(item.id).length > 1 ? action('推薦順序', 'rankModels', item.id) : '';
     const groupRow = (item, sortable) => editingGroup(item.id) && !editShown && (editShown = true) ? { full: '<div class="row-editor"><h3>編輯器材</h3><div class="fields">' +
       cell('name', '群組名稱', item.name, 'required maxlength="120"') + cell('measure', '計量單位', item.measure, 'required maxlength="20"') +
       cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + variantField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
       [(sortable ? '<button type="button" class="handle row-handle" data-group-drag aria-label="' +
         text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">主件：' + text(item.baseName) + '；耗材：' + text(consumablesOf(item).map(consumableCaption).join('、')) + '</small>' : '') +
-        (groupVariants(item.id).length ? '<small class="item-spec">分類：' + text(groupVariants(item.id).map(value => variantNames[value].split('（')[0]).join('、')) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
-        ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])];
+        (groupVariants(item.id).length ? '<small class="item-spec">分類：' + text(groupVariants(item.id).map(value => variantNames[value].split('（')[0]).join('、')) + '</small>' : '') + rankLine(item), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
+        canEdit ? actions(photoButton('group', item.id), rankButton(item), action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id)) : photoButton('group', item.id) || '—'];
     const groupSections = groupsByTag(groupList);
     const sortable = canEdit && !inline;
     const orderHelp = sortable && groupSections.some(([, list]) => list.length > 1) ?
@@ -2992,14 +3034,14 @@
   function shortagePanel(editable) {
     const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
     const ranking = purchaseShortages(filters);
-    const models = groupId => state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId) && (!filters.category || categoryOf(item) === filters.category));
+    const models = groupId => modelsOf(groupId, item => !filters.category || categoryOf(item) === filters.category);
     // 可調度備品：全部單位中該器材超出標準的數量，採購前可先調度。
     const spares = new Map(shortageRanking(stockRows({ category: filters.category })).map(entry => [stockItemKey(entry), entry.spares]));
     const rows = ranking.map(entry => {
       const key = stockItemKey(entry);
       const candidates = models(entry.groupId);
       const available = spares.get(key) || [];
-      return matchedRow([stockItemName(entry), componentFields(entry.groupId, entry.scope, filters.category)], [text(stockItemName(entry)) + '<small class="item-spec">' + text(candidates.map(equipmentLabel).join('、') || '尚無型號') + '</small>' +
+      return matchedRow([stockItemName(entry), componentFields(entry.groupId, entry.scope, filters.category)], [text(stockItemName(entry)) + '<small class="item-spec">' + text(candidates.map(item => rankText(modelRank(item, entry.groupId)) + equipmentLabel(item)).join('、') || '尚無型號') + '</small>' +
         (available.length ? '<small class="item-spec spare-note">可先調度：' + text(spareText(available)) + '</small>' : ''),
         amt(entry.short) + ' ' + text(stockMeasure(entry)) + (entry.length ? '<small class="item-spec">＝' + amt(entry.short * entry.length) + ' ' + text(groupOf(entry.groupId)?.measure || '') + '</small>' : ''),
         amt(entry.shortUnits) + ' 個單位', entry.price ? (entry.price[0] === entry.price[1] ? money(entry.price[0]) : money(entry.price[0]) + '～' + amt(entry.price[1])) : '—', text(costText(entry)),
@@ -4387,14 +4429,14 @@
 
   // 同一型號可屬多個器材，每個選項保留實際選品的群組與型號。
   function itemOptions(groupId = '', category = '', kitId = '') {
-    const { groups, equipment } = state.data;
+    const { groups } = state.data;
     const kitGroups = kitId ? new Set(kitStockItems(kitId).map(entry => entry.groupId)) : null;
     const activeGroups = groups.filter(group => group.active && (!groupId || group.id === groupId) && (!kitGroups || kitGroups.has(group.id)));
-    const models = equipment.filter(item => item.active && (!category || categoryOf(item) === category));
     return option('選擇品項', '', '') + groupsByTag(activeGroups).map(([name, list]) => {
       const choices = list.map(group => {
-        const options = models.filter(item => groupIdsOf(item).includes(group.id)).map(item =>
-          option(group.name + '｜' + equipmentLabel(item), group.id + '|' + item.id, '', [group.name, group.baseName, consumablesOf(group).map(part => part.name), modelFields(item)])).join('');
+        // 依教官團推薦順序排列，並在名稱前標示「推薦 1」等。
+        const options = modelsOf(group.id, item => !category || categoryOf(item) === category).map(item =>
+          option(group.name + '｜' + rankText(modelRank(item, group.id)) + equipmentLabel(item), group.id + '|' + item.id, '', [group.name, group.baseName, consumablesOf(group).map(part => part.name), modelFields(item)])).join('');
         return options || (kitGroups ? '<option disabled>' + text(group.name + '｜沒有符合篩選的啟用品項') + '</option>' : '');
       }).join('');
       return choices ? '<optgroup label="' + text(name) + '">' + choices + '</optgroup>' : '';
@@ -4733,7 +4775,18 @@
       area.querySelectorAll('[name="baseName"], .consumable-row:first-child [name="consumableName"]').forEach(field => { field.required = toggle.checked; });
       if (toggle.checked) area.querySelector('input').focus();
     }));
-    $('#add-part')?.addEventListener('click', () => $('#option-items').insertAdjacentHTML('beforeend', itemRow()));
+    // 選項內容的加入器材：清單中沒有的器材可選「＋ 新增器材…」直接建立後加入，未儲存的選項內容保持不變。
+    $('#option-form')?.addEventListener('change', async event => {
+      const select = event.target.closest('[data-item-add]');
+      if (!select) return;
+      if (select.value !== '__new_group__') { addPickedItem(select); return; }
+      select.value = '';
+      const created = await openQuick('group', { tags: kitOf(partOf(state.optionEditor?.partId)?.kitId)?.tag || '' });
+      if (!created) return;
+      appendGroupOption(created);
+      select.value = created.id;
+      addPickedItem(select);
+    });
     bindItemOrder($('#option-items'));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
@@ -5224,6 +5277,11 @@
       return save('saveCatalog', { table: 'BatteryTypes', id, name: entry.name, active: !entry.active }, '電池種類已' + (entry.active ? '停用' : '啟用') + '。');
     },
     deleteBattery: id => removeCatalog('BatteryTypes', id, '電池種類'),
+    rankModels: id => openRanking({ title: '推薦順序：' + groupOf(id).name, note: '同一器材有多個品牌或型號時，依建議採購的優先順序排列，第一個為首選。需求填報與採購選品的選單會依此排列並標示「推薦 1」等。',
+      entries: modelsOf(id).map(item => ({ id: item.id, caption: equipmentLabel(item) })), payload: order => ({ groupId: id, order }) }),
+    rankOptions: id => openRanking({ title: '推薦順序：' + partOf(id).name, note: '擇一組合有多個選項時，依建議的優先順序排列，第一個為首選。需求填報的選單會依此排列並標示「推薦 1」等。',
+      entries: optionsOf(id).filter(entry => entry.active).map(entry => ({ id: entry.id, caption: entry.name + '：' + optionParts(entry.id) })), payload: order => ({ partId: id, order }) }),
+    openPhotos: value => openPhotos(value.slice(0, value.indexOf(':')), value.slice(value.indexOf(':') + 1)),
     deleteGroups: id => removeCatalog('Groups', id, '器材'),
     deleteUnit: id => removeCatalog('Units', id, '消防單位'),
     deleteRecommendation: id => {
@@ -5389,6 +5447,154 @@
       download(filename, content, 'application/json;charset=utf-8');
     }
   };
+
+  // 推薦順序：以「上移」「下移」按鈕排序（不需拖曳），儲存後重畫畫面。
+  function openRanking({ title, note, entries, payload }) {
+    const dialog = quickDialog();
+    let order = entries.map(entry => entry.id);
+    const caption = id => entries.find(entry => entry.id === id).caption;
+    const draw = focus => {
+      dialog.querySelector('.rank-list').innerHTML = order.map((id, index) => '<li class="rank-item"><span class="rank-number">' + (index + 1) + '</span><span class="rank-caption">' + text(caption(id)) + '</span>' +
+        '<span class="buttons"><button type="button" class="btn small" data-rank-move="-1" data-rank-id="' + text(id) + '"' + (index ? '' : ' disabled') + ' aria-label="' + text('上移「' + caption(id) + '」') + '">上移</button>' +
+        '<button type="button" class="btn small" data-rank-move="1" data-rank-id="' + text(id) + '"' + (index < order.length - 1 ? '' : ' disabled') + ' aria-label="' + text('下移「' + caption(id) + '」') + '">下移</button></span></li>').join('');
+      if (focus) (dialog.querySelector('[data-rank-id="' + CSS.escape(focus.id) + '"][data-rank-move="' + focus.move + '"]:not(:disabled)') ||
+        dialog.querySelector('[data-rank-id="' + CSS.escape(focus.id) + '"]:not(:disabled)'))?.focus();
+    };
+    dialog.innerHTML = '<form method="dialog" class="rank-form"><h2>' + text(title) + '</h2>' + help(note) + '<ol class="rank-list"></ol>' +
+      '<p class="quick-error" role="alert" hidden></p><div class="buttons">' + btn('儲存推薦順序', 'primary') +
+      '<button type="button" class="btn" data-rank-clear>清除推薦</button><button type="button" class="btn" data-quick-cancel>取消</button></div></form>';
+    draw();
+    dialog.showModal();
+    dialog.querySelector('[data-rank-move]:not(:disabled)')?.focus();
+    const form = dialog.querySelector('form');
+    form.onclick = event => {
+      const button = event.target.closest('[data-rank-move]');
+      if (!button) return;
+      const id = button.dataset.rankId;
+      const from = order.indexOf(id);
+      const to = from + Number(button.dataset.rankMove);
+      order.splice(from, 1);
+      order.splice(to, 0, id);
+      draw({ id, move: button.dataset.rankMove });
+    };
+    const submit = (list, message) => run(async () => {
+      const error = dialog.querySelector('.quick-error');
+      error.hidden = true;
+      try {
+        await save('saveRanking', payload(list), message);
+        dialog.close();
+      } catch (problem) {
+        error.textContent = problem.message;
+        error.hidden = false;
+      }
+    });
+    dialog.querySelector('[data-quick-cancel]').onclick = () => dialog.close();
+    dialog.querySelector('[data-rank-clear]').onclick = () => submit([], '已清除推薦順序。');
+    form.onsubmit = event => { event.preventDefault(); submit(order, '推薦順序已儲存。'); };
+  }
+
+  // 照片：瀏覽器先把照片縮小成長邊 1600 像素以內的 JPEG（約 0.2～0.5 MB），再上傳到附件資料夾。
+  const photoCache = new Map();
+  async function shrinkPhoto(file) {
+    if (!file.type.startsWith('image/')) throw new Error('「' + file.name + '」不是照片檔。');
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await new Promise((resolve, reject) => {
+        const element = new Image();
+        element.onload = () => resolve(element);
+        element.onerror = () => reject(new Error('無法讀取「' + file.name + '」，請改用 JPEG 或 PNG 照片。'));
+        element.src = url;
+      });
+      const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.85, 0.75, 0.6, 0.45]) {
+        const base64 = canvas.toDataURL('image/jpeg', quality).split(',')[1];
+        if (base64.length * 3 / 4 <= 1024 * 1024) return base64;
+      }
+      throw new Error('「' + file.name + '」縮小後仍超過 1 MB，請先裁切再上傳。');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function openPhotos(kind, id) {
+    const dialog = quickDialog();
+    const owner = kind === 'group' ? groupOf(id) : state.data.equipment.find(item => item.id === id);
+    const title = '照片：' + (kind === 'group' ? owner?.name : equipmentLabel(owner));
+    const editable = isCataloger();
+    const draw = () => {
+      const photos = photosOf(kind, id);
+      const room = 6 - photos.length;
+      dialog.innerHTML = '<form method="dialog" class="photo-form"><h2>' + text(title) + '</h2>' +
+        (photos.length ? '<div class="photo-grid">' + photos.map(photo => '<figure class="photo-card" data-photo="' + text(photo.id) + '">' +
+          '<div class="photo-frame">' + (photoCache.has(photo.id) ? '<img src="' + photoCache.get(photo.id) + '" alt="' + text(title + ' ' + photo.name) + '">' : '<span class="muted">讀取中…</span>') + '</div>' +
+          '<figcaption><span>' + text(photo.name) + '</span>' + (editable ? '<button type="button" class="btn small danger" data-photo-remove="' + text(photo.id) + '">刪除</button>' : '') + '</figcaption></figure>').join('') + '</div>' :
+          '<p class="empty">尚未上傳照片。</p>') +
+        (editable ? (room > 0 ? '<label>上傳照片（可多選，還可再傳 ' + room + ' 張）<input type="file" name="photos" accept="image/*" multiple data-photo-upload></label>' +
+          help('照片會自動縮小成長邊 1600 像素以內的 JPEG。每個器材或品項最多 6 張，可放外觀、標示或配件。') : help('已達 6 張上限，請先刪除不需要的照片再上傳。')) : '') +
+        '<p class="quick-error" role="alert" hidden></p><div class="buttons"><button type="button" class="btn" data-quick-cancel>關閉</button></div></form>';
+      dialog.querySelector('[data-quick-cancel]').onclick = () => dialog.close();
+      const missing = photos.filter(photo => !photoCache.has(photo.id)).map(photo => photo.id);
+      if (missing.length) call('viewPhoto', { photoIds: missing }).then(list => {
+        for (const photo of list) photoCache.set(photo.id, 'data:image/jpeg;base64,' + photo.base64);
+        if (dialog.open && dialog.querySelector('.photo-form')) draw();
+      }).catch(problem => fail(problem.message));
+    };
+    const fail = message => {
+      const error = dialog.querySelector('.quick-error');
+      if (!error) return;
+      error.textContent = message;
+      error.hidden = false;
+    };
+    const target = kind === 'group' ? { groupId: id } : { equipmentId: id };
+    dialog.onchange = event => {
+      const field = event.target.closest('[data-photo-upload]');
+      if (!field?.files.length) return;
+      const files = [...field.files];
+      run(async () => {
+        try {
+          if (files.length > 6 - photosOf(kind, id).length) throw new Error('最多只能再上傳 ' + (6 - photosOf(kind, id).length) + ' 張照片。');
+          for (const [index, file] of files.entries()) {
+            notify('正在上傳第 ' + (index + 1) + '／' + files.length + ' 張照片…');
+            const base64 = await shrinkPhoto(file);
+            await call('uploadPhoto', { ...target, name: file.name, base64, operationId: crypto.randomUUID() });
+          }
+          await refresh();
+          notify('已上傳 ' + files.length + ' 張照片。');
+        } catch (problem) {
+          if (fresh) await refresh();
+          notify('');
+          draw();
+          fail(problem.message);
+          return;
+        }
+        draw();
+      });
+    };
+    dialog.onclick = event => {
+      const button = event.target.closest('[data-photo-remove]');
+      if (!button || !confirm('確定刪除這張照片？')) return;
+      run(async () => {
+        try {
+          await save('deletePhoto', { photoId: button.dataset.photoRemove }, '照片已刪除。');
+          photoCache.delete(button.dataset.photoRemove);
+          draw();
+        } catch (problem) {
+          fail(problem.message);
+        }
+      }, button);
+    };
+    dialog.onclose = () => { dialog.onchange = null; dialog.onclick = null; dialog.onclose = null; };
+    draw();
+    dialog.showModal();
+    dialog.querySelector('input, button')?.focus();
+  }
 
   function removeCatalog(table, id, name) {
     if (!confirm('確定刪除這筆' + name + '？已被其他資料使用時無法刪除，請改為停用。')) return;

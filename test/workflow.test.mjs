@@ -1603,3 +1603,73 @@ test('系統管理員可直接變更自己的所屬單位，不必審核也不�
   assert.equal(act('dashboard', { viewAs: { role: 'UNIT', unitId: 'unit-east' } }).user.membershipUnitId, 'unit-west');
   assert.throws(() => act('requestUnitTransfer', { unitId: 'unit-west' }), /不同的單位/);
 });
+
+// 最小的 JPEG 檔頭；伺服器只核對檔頭與大小，影像內容由瀏覽器產生。
+const demoJpeg = () => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.from('mock photo'), Buffer.from([0xFF, 0xD9])]);
+
+test('教官團可設定同一器材不同品牌與擇一組合選項的推薦順序', () => {
+  const { act } = fresh();
+  const order = ['equipment-rope-b', equipmentId];
+  assert.throws(() => act('saveRanking', { groupId, order }, role.PROCUREMENT), /無權/);
+  assert.equal(act('saveRanking', { groupId, order }, role.INSTRUCTOR).ranking, 'equipment-rope-b、' + equipmentId);
+  assert.throws(() => act('saveRanking', { groupId, order: ['equipment-pulley'] }), /只能包含這個器材的品項/);
+  assert.throws(() => act('saveRanking', { groupId, order: [equipmentId, equipmentId] }), /格式有誤/);
+  // 修改器材其他欄位時保留推薦順序；品項移出器材後自動從順序移除。
+  const group = act('dashboard').groups.find(entry => entry.id === groupId);
+  act('saveCatalog', { table: 'Groups', id: groupId, name: group.name, measure: group.measure, active: true, tag: group.tag }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').groups.find(entry => entry.id === groupId).ranking, 'equipment-rope-b、' + equipmentId);
+  act('moveEquipment', { id: 'equipment-rope-b', from: groupId, groupId: 'group-pulley' }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').groups.find(entry => entry.id === groupId).ranking, equipmentId);
+  // 擇一組合：選項依推薦順序排列，刪除選項時一併移除。
+  const kit = act('saveKit', { name: '模擬排序系統', active: true }, role.INSTRUCTOR);
+  const part = act('saveKitPart', { kitId: kit.id, name: '模擬提拉組合', q1: 1, q2: 1, q3: 1 }, role.INSTRUCTOR);
+  const first = act('saveKitOption', { partId: part.id, name: '選項一', active: true, items: [{ groupId, quantity: 1 }] }, role.INSTRUCTOR);
+  const second = act('saveKitOption', { partId: part.id, name: '選項二', active: true, items: [{ groupId: 'group-pulley', quantity: 2 }] }, role.INSTRUCTOR);
+  assert.equal(act('saveRanking', { partId: part.id, order: [second.id, first.id] }, role.INSTRUCTOR).ranking, second.id + '、' + first.id);
+  assert.throws(() => act('saveRanking', { partId: part.id, order: [equipmentId] }), /查無/);
+  act('saveKitPart', { id: part.id, kitId: kit.id, name: '模擬提拉組合', q1: 1, q2: 2, q3: 2 }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').kitParts.find(entry => entry.id === part.id).ranking, second.id + '、' + first.id);
+  act('deleteCatalog', { table: 'KitOptions', id: second.id }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').kitParts.find(entry => entry.id === part.id).ranking, first.id);
+  // 備份保留推薦順序。
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(target.act('dashboard').groups.find(entry => entry.id === groupId).ranking, equipmentId);
+});
+
+test('器材與品項可上傳照片，所有角色可檢視，刪除品項時一併移除照片並納入備份', () => {
+  const { act, files } = fresh();
+  const base64 = demoJpeg().toString('base64');
+  const payload = { groupId, name: '主繩 外觀.HEIC', base64, operationId: 'mock-photo-group-1' };
+  assert.throws(() => act('uploadPhoto', payload, role.PROCUREMENT), /無權/);
+  assert.throws(() => act('uploadPhoto', { ...payload, base64: demoPdf().toString('base64') }), /僅接受 JPEG/);
+  assert.throws(() => act('uploadPhoto', { ...payload, equipmentId }), /器材或品項/);
+  const { id } = act('uploadPhoto', payload, role.INSTRUCTOR);
+  assert.equal(act('uploadPhoto', payload, role.INSTRUCTOR).id, id);
+  const board = act('dashboard', {}, role.UNIT);
+  assert.equal(board.photos.length, 1);
+  assert.equal(board.photos[0].name, '主繩 外觀.jpg');
+  assert.equal(board.photos[0].driveId, undefined);
+  assert.equal(act('viewPhoto', { photoIds: [id] }, role.VIEWER)[0].base64, base64);
+  for (let index = 2; index <= 6; index++) act('uploadPhoto', { ...payload, operationId: 'mock-photo-group-' + index });
+  assert.throws(() => act('uploadPhoto', { ...payload, operationId: 'mock-photo-group-7' }), /已有 6 張照片/);
+  assert.equal(act('deletePhoto', { photoId: id }, role.INSTRUCTOR).id, id);
+  assert.equal(act('dashboard').photos.length, 5);
+  assert.equal([...files.values()].filter(file => file.trashed).length, 1);
+  // 備份含照片檔案，還原後重建 Drive 檔案。
+  const backup = JSON.parse(act('exportBackup').content);
+  assert.equal(Object.keys(backup.photos).length, 5);
+  const target = memoryEnvironment({ admin: 'restoreadmin@example.invalid' });
+  target.act('restoreBackup', { content: JSON.stringify(backup) });
+  const restored = target.act('dashboard').photos[0];
+  assert.equal(target.act('viewPhoto', { photoIds: [restored.id] })[0].base64, base64);
+  const tampered = structuredClone(backup);
+  delete tampered.photos;
+  assert.throws(() => memoryEnvironment({ admin: 'other@example.invalid' }).act('restoreBackup', { content: JSON.stringify(tampered) }), /照片數量/);
+  // 刪除品項時一併移除照片並把檔案移到垃圾桶。
+  const item = act('saveCatalog', { table: 'Equipment', groupId, brand: '模擬丁牌', model: 'R-300', price: 100, active: true, category: 'DURABLE' }, role.INSTRUCTOR);
+  act('uploadPhoto', { equipmentId: item.id, name: 'item.jpg', base64, operationId: 'mock-photo-item-1' }, role.INSTRUCTOR);
+  act('deleteCatalog', { table: 'Equipment', id: item.id }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').photos.some(photo => photo.equipmentId === item.id), false);
+  assert.equal([...files.values()].filter(file => file.trashed).length, 2);
+});

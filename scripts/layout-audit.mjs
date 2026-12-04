@@ -12,7 +12,7 @@ const widths = [1920, 1366, 390, 320];
 const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
 // 只開啟畫面、不異動資料的按鈕：逐一按下後稽核展開的編輯表單與對話區塊。
 const openers = ['answerSurvey', 'editDemand', 'editEquipment', 'editFromBoard', 'editGrid', 'editGroups', 'editItem', 'editKit', 'editKitOption', 'editPersonal',
-  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newOption', 'newQuote', 'newUser', 'openPersonal', 'openReceipt', 'placeUnit'];
+  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newOption', 'newQuote', 'newUser', 'openPersonal', 'openPhotos', 'openReceipt', 'placeUnit', 'rankModels', 'rankOptions'];
 const editWidths = [1366, 390, 320];
 
 // 在頁面內執行：回傳所有不對齊的位置。
@@ -152,6 +152,17 @@ async function seed(page) {
     const plan = await act('savePlan', { year: new Date().getFullYear(), name: '版面稽核採購案', budget: 5000000 });
     await act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, choices: { [choice.id]: first.id }, quantity: 1, unitId: 'unit-east' });
     await act('saveSurvey', { title: '版面稽核調查', kitIds: [kit.id], groupIds: ['group-light'], unitIds: ['unit-east', 'unit-west'], dueDate: '2099-12-31' });
+    // 推薦順序與照片：照片以瀏覽器畫出的 JPEG 上傳，檢查照片對話框的版面。
+    await act('saveRanking', { groupId: 'group-rope', order: ['equipment-rope-b', 'equipment-rope-a'] });
+    await act('saveRanking', { partId: choice.id, order: [first.id] });
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    canvas.getContext('2d').fillRect(0, 0, 640, 480);
+    const base64 = canvas.toDataURL('image/jpeg', .8).split(',')[1];
+    for (const [index, target] of [{ groupId: 'group-rope' }, { equipmentId: 'equipment-rope-a' }, { groupId: 'group-light' }].entries()) {
+      await act('uploadPhoto', { ...target, name: '版面稽核照片-' + index + '-長檔名測試用的照片名稱.jpg', base64, operationId: 'layout-audit-photo-' + index });
+    }
   });
 }
 
@@ -236,10 +247,20 @@ export async function auditLayout(browser, url) {
         const found = await page.evaluate(list => [...new Set([...document.querySelectorAll('#screen [data-action]')]
           .filter(button => button.offsetParent && list.includes(button.dataset.action)).map(button => button.dataset.action))], openers);
         for (const name of found) {
-          await page.evaluate(name => [...document.querySelectorAll('#screen [data-action="' + name + '"]')].find(button => button.offsetParent)?.click(), name);
+          // 照片對話框挑已有照片的按鈕，等影像讀取後再稽核。
+          await page.evaluate(name => [...document.querySelectorAll('#screen [data-action="' + name + '"]')].find(button => button.offsetParent && (name !== 'openPhotos' || button.textContent.includes('（')))?.click(), name);
           await page.waitForTimeout(150);
+          if (name === 'openPhotos') await page.locator('.photo-frame img').first().waitFor();
           await openAll(page);
           record(width + 'px ' + role + '／' + title + '／' + name, await page.evaluate(inspect));
+          await page.goto(url + '/?role=' + role);
+          await visit(tab);
+        }
+        // 擇一組合的「推薦順序」只在檢視模式出現（上面已進入編輯模式），重新開啟分頁後另外檢查。
+        if (tab === 'kits') {
+          await page.evaluate(() => [...document.querySelectorAll('#screen [data-action="rankOptions"]')].find(button => button.offsetParent)?.click());
+          await page.locator('.rank-list').waitFor();
+          record(width + 'px ' + role + '／' + title + '／rankOptions', await page.evaluate(inspect));
           await page.goto(url + '/?role=' + role);
           await visit(tab);
         }

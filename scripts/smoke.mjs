@@ -269,14 +269,21 @@ try {
   const liftRow = kitGrid.locator('tr.set-row');
   await liftRow.locator('[name="name"]').fill('提拉組合');
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
-  await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
+  // 每組內容只有一個共用的「加入器材」搜尋欄，選取後加入一列，列上只顯示器材名稱。
+  assert.equal(await liftRow.locator('[data-equipment-search]').count(), 1);
+  await liftRow.locator('[data-item-add]').selectOption('group-pulley');
+  assert.equal(await liftRow.locator('.set-list .part-row-name').innerText(), '繩索救援滑輪\n個');
+  assert.equal(await liftRow.locator('[data-item-add]').inputValue(), '');
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'setQty');
   await liftRow.locator('[name="setQty"]').fill('3');
+  await liftRow.locator('[data-item-add]').selectOption('group-pulley');
+  await status('「繩索救援滑輪」已在清單中，請直接修改數量。');
+  assert.equal(await liftRow.locator('.set-list .part-row').count(), 1);
   const liftDetail = liftRow.locator('td[data-level="3"] .kit-item-list li');
   assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6']);
   // 組合內容選有耗材的器材時，主件、耗材分開兩個數量；可改為全套。
-  await liftRow.getByRole('button', { name: '＋ 器材' }).click();
-  const stretcherItem = liftRow.locator('.set-list .part-row').last();
-  await stretcherItem.locator('select').selectOption({ label: '模擬軟式擔架' });
+  await liftRow.locator('[data-item-add]').selectOption({ label: '模擬軟式擔架' });
+  assert.equal(await liftRow.locator('[data-equipment-search]').count(), 1);
   await liftRow.getByLabel('模擬軟式擔架｜耗材：模擬固定帶每組數量').fill('3');
   assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6', '模擬軟式擔架｜主件：模擬擔架本體 ×2', '模擬軟式擔架｜耗材：模擬固定帶 ×6']);
   await liftRow.getByRole('button', { name: '改為全套（同一數量）' }).click();
@@ -291,10 +298,10 @@ try {
   await page.getByRole('menuitem', { name: '併入組合「提拉組合」' }).click();
   await status('已將「繩索救援鉤環」併入組合「提拉組合」，按「儲存大清冊」後生效。');
   assert.equal(await hookRow2.count(), 0);
-  const mergedHook = liftRow.locator('.set-list .part-row').filter({ has: page.locator('select', { has: page.locator('option[value="group-carabiner"]:checked') }) });
+  const mergedHook = liftRow.locator('.set-list .part-row').filter({ has: page.locator('[data-item-group][value="group-carabiner"]') });
   assert.equal(await mergedHook.getByRole('spinbutton', { name: '數量' }).inputValue(), '2');
   // 組合內容可調整順序：↑ ↓ 按鈕或在 ⠿ 上按上下鍵。
-  const setOrder = () => liftRow.locator('.set-list select').evaluateAll(fields => fields.map(field => field.value));
+  const setOrder = () => liftRow.locator('.set-list [data-item-group]').evaluateAll(fields => fields.map(field => field.value));
   assert.deepEqual(await setOrder(), ['group-pulley', 'group-carabiner']);
   await mergedHook.getByRole('button', { name: '上移' }).click();
   assert.deepEqual(await setOrder(), ['group-carabiner', 'group-pulley']);
@@ -349,11 +356,21 @@ try {
   await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
   const optionForm = page.locator('#option-form');
   await optionForm.locator('[name="name"]').fill('選項二');
-  await optionForm.locator('[name="partGroup"]').first().selectOption('group-pulley');
+  await optionForm.locator('[data-item-add]').selectOption('group-pulley');
   await optionForm.locator('[name="partQty"]').first().fill('2');
-  await optionForm.getByRole('button', { name: '新增器材' }).click();
-  await optionForm.locator('[name="partGroup"]').nth(1).selectOption('group-carabiner');
+  await optionForm.locator('[data-item-add]').selectOption('group-carabiner');
   await optionForm.locator('[name="partQty"]').nth(1).fill('2');
+  // 選項內容也可直接新增清單中沒有的器材，已填的內容保留。
+  await optionForm.locator('[data-item-add]').selectOption('__new_group__');
+  await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬選項新器材');
+  await quick.getByLabel('計量單位（例如個、件、公尺）').fill('條');
+  await quick.getByRole('button', { name: '建立器材' }).click();
+  const createdItem = optionForm.locator('.part-row', { hasText: '模擬選項新器材' });
+  await createdItem.waitFor();
+  assert.equal(await optionForm.locator('[name="name"]').inputValue(), '選項二');
+  assert.deepEqual(await optionForm.locator('[name="partQty"]').evaluateAll(fields => fields.map(field => field.value)), ['2', '2', '1']);
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'partQty');
+  await createdItem.getByRole('button', { name: '移除' }).click();
   await optionForm.getByRole('button', { name: '儲存選項' }).click();
   await status('組合選項已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });
@@ -1771,7 +1788,7 @@ try {
     await mobileCard.getByRole('button', { name: '＋ 加入組合', exact: true }).click();
     const newSet = mobileCard.locator('tr[data-set]').last();
     assert.equal(await editorFits(newSet.locator('fieldset')), true);
-    await newSet.locator('[name="setGroup"]').selectOption(cornerGuard.id);
+    await newSet.locator('[data-item-add]').selectOption(cornerGuard.id);
     assert.equal(await editorFits(newSet.locator('fieldset')), true);
     assert.equal(await editorFits(mobileSet.locator('fieldset')), true);
     await newSet.locator('[data-remove-row]').click();
@@ -1823,7 +1840,7 @@ try {
   await targetCard.getByRole('button', { name: '＋ 加入單位加配組合' }).click();
   const addonRow = targetCard.locator('tr[data-unit-addon]');
   await addonRow.getByLabel('組合名稱').fill('模擬 RIT 組合');
-  await addonRow.locator('[name="setGroup"]').selectOption('group-fan');
+  await addonRow.locator('[data-item-add]').selectOption('group-fan');
   await addonRow.locator('[name="setQty"]').fill('2');
   await targetCard.getByRole('button', { name: '儲存大清冊' }).press('Enter');
   await issuePage.getByRole('status').getByText('大清冊已儲存。').waitFor();
@@ -1894,6 +1911,43 @@ try {
   assert.equal(await viewPage.locator('#view-bar').isVisible(), false);
   await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).waitFor();
   await viewPage.close();
+
+  // 教官團以上移／下移排定同一器材不同品牌的推薦順序，並為器材上傳照片；單位可看照片、不能刪除。
+  const rankPage = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  rankPage.on('pageerror', error => errors.push(error.message));
+  rankPage.on('dialog', dialog => dialog.accept());
+  await rankPage.goto(url + '/?role=INSTRUCTOR');
+  await rankPage.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  const rankRow = rankPage.locator('tr[data-catalog-group="group-rope"]');
+  await rankRow.getByRole('button', { name: '推薦順序' }).click();
+  const rankDialog = rankPage.locator('.rank-form');
+  assert.deepEqual(await rankDialog.locator('.rank-caption').allInnerTexts(), ['模擬甲牌 R-100（救援繩）', '模擬乙牌 R-200（救援繩）']);
+  await rankDialog.getByRole('button', { name: '下移「模擬甲牌 R-100（救援繩）」' }).click();
+  assert.equal(await rankPage.evaluate(() => document.activeElement?.textContent), '上移');
+  await rankDialog.getByRole('button', { name: '儲存推薦順序' }).click();
+  await rankPage.getByRole('status').getByText('推薦順序已儲存。').waitFor();
+  assert.equal(await rankRow.locator('.rank-line').innerText(), '推薦：1. 模擬乙牌 R-200（救援繩）　2. 模擬甲牌 R-100（救援繩）');
+  await rankRow.getByRole('button', { name: '照片', exact: true }).click();
+  const shot = await rankPage.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3000;
+    canvas.height = 2000;
+    canvas.getContext('2d').fillRect(0, 0, 3000, 2000);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await rankPage.locator('[data-photo-upload]').setInputFiles({ name: '主繩外觀.png', mimeType: 'image/png', buffer: Buffer.from(shot, 'base64') });
+  await rankPage.locator('.photo-frame img').waitFor();
+  assert.equal(await rankPage.locator('.photo-card figcaption span').innerText(), '主繩外觀.jpg');
+  // 上傳前縮小成長邊 1600 像素。
+  assert.deepEqual(await rankPage.locator('.photo-frame img').evaluate(image => [image.naturalWidth, image.naturalHeight]), [1600, 1067]);
+  await rankPage.getByRole('button', { name: '關閉' }).click();
+  await rankRow.getByRole('button', { name: '照片（1）' }).waitFor();
+  await rankPage.goto(url + '/?role=UNIT');
+  await rankPage.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  await rankPage.locator('tr[data-catalog-group="group-rope"]').getByRole('button', { name: '照片（1）' }).click();
+  await rankPage.locator('.photo-frame img').waitFor();
+  assert.equal(await rankPage.locator('[data-photo-remove], [data-photo-upload]').count(), 0);
+  await rankPage.close();
 
   const forged = await fetch(url + '/api', {
     method: 'POST',
