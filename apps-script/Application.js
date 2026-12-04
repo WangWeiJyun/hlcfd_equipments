@@ -598,6 +598,26 @@ function createFEMApp_() {
   function structuredCopy(data) {
     return JSON.parse(JSON.stringify(data));
   }
+  // 異動時只複製用到的資料表：多數操作只讀寫幾張表，不必每次複製整份資料（數萬列）。
+  // settle 回傳一般物件：用到的表為複本，沒用到的表沿用讀取時的同一個陣列，寫入時據此略過未變動的表。
+  function copyOnRead(before) {
+    const copies = {};
+    const own = name => typeof name === 'string' && Object.prototype.hasOwnProperty.call(before, name);
+    const data = new Proxy(copies, {
+      get(target, name) {
+        if (!(name in target) && own(name)) target[name] = structuredCopy(before[name]);
+        return target[name];
+      },
+      has: (target, name) => name in target || own(name),
+      ownKeys: target => [...new Set([...Reflect.ownKeys(before), ...Reflect.ownKeys(target)])],
+      getOwnPropertyDescriptor(target, name) {
+        if (!(name in target) && !own(name)) return undefined;
+        return { value: data[name], writable: true, enumerable: true, configurable: true };
+      }
+    });
+    const settle = value => value === data ? { ...before, ...copies } : value;
+    return { data, settle };
+  }
 
   // reply 由呼叫端提供時，異動成功後一併放入更新後的畫面資料，前端不必再讀一次整份試算表。
   function dispatch(runtime, identity, action, input = {}, reply = {}) {
@@ -633,10 +653,11 @@ function createFEMApp_() {
           return { id: photo.id, name: photo.name, base64: runtime.encode(photoBytes(runtime, photo)) };
         });
       }
-      const data = structuredCopy(before);
-      const result = change(runtime, before, data, context, action, input);
+      const { data, settle } = copyOnRead(before);
+      const result = change({ ...runtime, write: (base, after) => runtime.write(base, settle(after)) }, before, data, context, action, input);
+      const after = settle(data);
       try {
-        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles, viewAs), runtime.environment);
+        reply.board = dashboard(after, FEM.authorize(after, identity, readRoles, viewAs), runtime.environment);
       } catch (error) {
         // 例如管理員停用自己的帳號：異動已完成，畫面資料改由前端重新讀取並顯示權限訊息。
         if (error.name !== 'BusinessError') throw error;

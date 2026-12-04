@@ -696,7 +696,8 @@ b.short { color: var(--danger); }
 .edit-count { color: var(--muted); font-size: .88rem; }
 .edit-count.pending { color: var(--warn); font-weight: 650; }
 /* 展開的品項清單 */
-.sheet-input { box-sizing: border-box; width: 100%; min-height: 40px; padding: .3rem .45rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; }
+/* contain：寬度由欄寬決定，高度由 min-height 決定，瀏覽器不必逐一量測數千個輸入欄的內容，展開或重畫整張表快數倍。 */
+.sheet-input { contain: size style paint; box-sizing: border-box; width: 100%; min-height: 40px; padding: .3rem .45rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; }
 .sheet-input:hover { border-color: var(--border); background: var(--paper); }
 .sheet-input:focus { border-color: var(--accent); background: var(--paper); outline: 2px solid var(--accent-soft); outline-offset: 0; }
 .sheet-input[aria-invalid="true"] { border-color: var(--danger); background: var(--danger-bg); }

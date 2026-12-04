@@ -130,7 +130,28 @@
 
   const amt = value => number.format(value);
   const money = value => (value < 0 ? '-NT$ ' + amt(-value) : 'NT$ ' + amt(value));
-  const label = (items, id) => items.find(item => item.id === id)?.name || '—';
+  // 依資料陣列建立的查詢索引：同一份畫面資料只建一次，重新讀取後陣列不同，自動重建。
+  const indexCache = new WeakMap();
+  const indexed = (list, name, build) => {
+    let entry = indexCache.get(list);
+    if (!entry) indexCache.set(list, entry = {});
+    return entry[name] ||= build(list);
+  };
+  const byId = list => indexed(list, 'id', rows => {
+    const map = new Map();
+    for (const row of rows) if (!map.has(row.id)) map.set(row.id, row);
+    return map;
+  });
+  // 每個器材的品項（含停用），依原本順序。
+  const membersByGroup = list => indexed(list, 'members', rows => {
+    const map = new Map();
+    for (const item of rows) for (const id of groupIdsOf(item)) {
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push(item);
+    }
+    return map;
+  });
+  const label = (items, id) => (items.length > 20 ? byId(items).get(id) : items.find(item => item.id === id))?.name || '—';
   // 品項以「品牌＋型號」為主；副廠沒有品牌型號時以名稱為主，另一項附在括號內（與伺服器的 equipmentText 相同）。
   const brandModel = item => [item?.brand, item?.model].filter(Boolean).join(' ');
   const equipmentPrimary = item => item.brand && item.model ? brandModel(item) : item.name || brandModel(item);
@@ -709,12 +730,12 @@
 
   // 建議量與需求的對象可以是器材或系統，選單值分別為 group:ID 與 kit:ID。系統的建議量與需求以等級（1～3）表示。
   const levelNames = ['不需要', '第一級', '第二級', '第三級'];
-  const kitOf = id => state.data.kits.find(entry => entry.id === id);
+  const kitOf = id => byId(state.data.kits).get(id);
   // 系統的等級定義（教官團在系統分級填寫）；沒有填寫時為空字串。
   const levelDesc = (kitId, level) => kitOf(kitId)?.['desc' + level] || '';
   const levelTitles = kitId => [1, 2, 3].filter(level => levelDesc(kitId, level)).map(level => levelNames[level] + '：' + levelDesc(kitId, level)).join('\n');
-  const partOf = id => state.data.kitParts.find(entry => entry.id === id);
-  const optionOf = id => state.data.kitOptions.find(entry => entry.id === id);
+  const partOf = id => byId(state.data.kitParts).get(id);
+  const optionOf = id => byId(state.data.kitOptions).get(id);
   const partsOf = kitId => state.data.kitParts.filter(part => part.kitId === kitId);
   // 推薦順序：教官團為同一器材的不同品牌（品項）及擇一組合的選項排定優先順序；列表依此排列，未排入的維持原順序排在後面。
   const rankingOf = entry => tagList(entry?.ranking);
@@ -728,9 +749,9 @@
     const list = rankingOf(partOf(option?.partId)).filter(id => optionOf(id)?.active);
     return list.includes(option?.id) ? list.indexOf(option.id) + 1 : 0;
   };
-  const modelsOf = (groupId, keep = () => true) => ranked(state.data.equipment.filter(item => item.active && groupIdsOf(item).includes(groupId) && keep(item)), rankingOf(groupOf(groupId)));
+  const modelsOf = (groupId, keep = () => true) => ranked((membersByGroup(state.data.equipment).get(groupId) || []).filter(item => item.active && keep(item)), rankingOf(groupOf(groupId)));
   const modelRank = (item, groupId) => {
-    const list = rankingOf(groupOf(groupId)).filter(id => state.data.equipment.some(entry => entry.id === id && entry.active));
+    const list = rankingOf(groupOf(groupId)).filter(id => byId(state.data.equipment).get(id)?.active);
     return list.includes(item?.id) ? list.indexOf(item.id) + 1 : 0;
   };
   const rankTag = rank => rank ? '<span class="tag rank-tag" title="教官團推薦的優先順序">推薦 ' + rank + '</span>' : '';
@@ -1133,7 +1154,7 @@
   const readSizes = f => f.has('hasSizes') ? [...new Set(String(f.get('sizes') || '').split(/[、，,]/).map(item => item.trim()).filter(Boolean))] : [];
   const sizeChips = value => tagList(value).length ? '<span class="size-chip">尺寸 ' + text(tagList(value).join('／')) + '</span>' : '';
   // 有耗材的器材：主件（例如膠帶台）與耗材（例如膠帶）可分開採購。
-  const groupOf = id => state.data.groups.find(group => group.id === id);
+  const groupOf = id => byId(state.data.groups).get(id);
   const hasRefill = id => Boolean(groupOf(id)?.baseName);
   const scopeNames = { '': '全套', REFILL: '只買耗材', BASE: '只買主件' };
   // 耗材清單中標為配件（accessory）的項目：平常隨主件購買，遺失或損壞時才單獨補買，例如油壓三合一的延長管。
@@ -2333,8 +2354,18 @@
   }
 
   // 品項可屬於多個器材，groupId 以「、」串接。
-  const groupIdsOf = item => String(item?.groupId || '').split('、').filter(Boolean);
-  const groupsFor = item => groupIdsOf(item).map(id => state.data.groups.find(group => group.id === id)).filter(Boolean);
+  // 同一字串只拆一次：大清冊每列都會查所屬器材，重複拆字串在數百個器材時很耗時。回傳的陣列不可修改。
+  const splitCache = new Map();
+  const groupIdsOf = item => {
+    const value = String(item?.groupId || '');
+    let ids = splitCache.get(value);
+    if (!ids) {
+      if (splitCache.size > 5000) splitCache.clear();
+      splitCache.set(value, ids = Object.freeze(value.split('、').filter(Boolean)));
+    }
+    return ids;
+  };
+  const groupsFor = item => groupIdsOf(item).map(groupOf).filter(Boolean);
   const groupTag = item => [...new Set(groupsFor(item).flatMap(group => tagList(group.tag)))].join('、');
   const equipmentActive = item => item.active && groupsFor(item).every(group => group.active);
   const modelFields = item => item ? [item.name, item.brand, item.model, item.spec, item.sizes, item.colors, item.tag] : [];
@@ -2536,7 +2567,7 @@
     const added = editing ? state.catalogNew : [];
     const addedItems = group => added.filter(row => row.table === 'Equipment' && row.group === group);
     const openModels = new Set(state.openModels);
-    const membersOf = id => itemList.filter(item => groupIdsOf(item).includes(id));
+    const membersOf = id => membersByGroup(itemList).get(id) || [];
     const groupMatch = id => matchAttr([componentFields(id), membersOf(id).map(equipmentFields)]);
     // 品項列：data-parent 為所在的器材列（未分組為空字串），收合時加 collapsed；data-drop 讓拖曳時知道放到哪個器材。
     // 同一品項屬於多個器材時會出現多次，「更多設定」只展開第一次出現的那一列。
@@ -2646,17 +2677,17 @@
   // 整張表編輯：收集改過的列（同一品項出現多次時取第一個格子），存檔前檢查並一次列出錯誤。
   const editValue = field => field.type === 'checkbox' ? String(field.checked) : field.value;
   const editPeers = (table, entity, key) => document.querySelectorAll('.group-table [data-edit="' + table + '"][data-entity="' + CSS.escape(entity) + '"][data-key="' + key + '"]');
-  function catalogEdits(all = false) {
-    const entries = new Map();
-    for (const field of document.querySelectorAll('.group-table [data-edit]')) {
-      const id = field.dataset.edit + ':' + field.dataset.entity;
-      if (!entries.has(id)) entries.set(id, { table: field.dataset.edit, id: field.dataset.entity, fields: {}, changed: false });
-      const entry = entries.get(id);
-      if (entry.fields[field.dataset.key]) continue;
-      entry.fields[field.dataset.key] = field;
-      entry.changed ||= editValue(field) !== field.dataset.original;
-    }
-    return [...entries.values()].filter(entry => all || entry.changed);
+  // 一列（器材或品項）的所有格子；同一品項出現多次時取第一個格子。
+  function catalogEntry(table, id) {
+    const entry = { table, id, fields: {} };
+    for (const field of document.querySelectorAll('.group-table [data-edit="' + table + '"][data-entity="' + CSS.escape(id) + '"]')) entry.fields[field.dataset.key] ||= field;
+    return entry;
+  }
+  // 改過的格子都標示 changed（markEdited），只看這些格子，不必每按一個鍵就掃描整張表的數千個格子。
+  function catalogEdits() {
+    const rows = new Map();
+    for (const field of document.querySelectorAll('.group-table td.changed [data-edit]')) rows.set(field.dataset.edit + ':' + field.dataset.entity, [field.dataset.edit, field.dataset.entity]);
+    return [...rows.values()].map(([table, id]) => catalogEntry(table, id));
   }
   const splitTags = value => [...new Set(String(value).split(/[、，,]/).map(item => item.trim()).filter(Boolean))];
   function catalogEditLabel(entry) {
@@ -2714,7 +2745,7 @@
   // 重畫畫面（例如切換標籤篩選、全部展開）時保留尚未儲存的格子。
   function catalogDraft() {
     if (!state.catalogEdit) return null;
-    return [...document.querySelectorAll('.group-table [data-edit]')].filter(field => editValue(field) !== field.dataset.original)
+    return [...document.querySelectorAll('.group-table td.changed [data-edit]')].filter(field => editValue(field) !== field.dataset.original)
       .map(field => ({ table: field.dataset.edit, entity: field.dataset.entity, key: field.dataset.key, value: editValue(field) }));
   }
   function restoreCatalogDraft(draft) {
@@ -2758,8 +2789,7 @@
       if (!field) return;
       sync(field);
       countCatalogEdits();
-      const entry = catalogEdits(true).find(item => item.table === field.dataset.edit && item.id === field.dataset.entity);
-      const errors = entry ? catalogEditErrors([entry], catalogEdits()) : [];
+      const errors = catalogEditErrors([catalogEntry(field.dataset.edit, field.dataset.entity)], catalogEdits());
       if (errors.length) notify(errors.join('；') + '。', true);
       else if ($('#notice').hasAttribute('data-error')) notify('');
     });
@@ -2792,6 +2822,25 @@
     });
   }
 
+  // 依 state.openModels 切換器材主清冊各器材的品項列與展開鈕；新增的器材列固定展開，不在此切換。
+  function showModels() {
+    const open = new Set(state.openModels);
+    const known = id => Boolean(groupOf(id));
+    document.querySelectorAll('.group-table [data-model-fold]').forEach(button => {
+      const id = button.dataset.modelFold;
+      button.setAttribute('aria-expanded', String(open.has(id)));
+      button.setAttribute('aria-label', (open.has(id) ? '收合' : '展開') + '「' + label(state.data.groups, id) + '」的品項');
+    });
+    document.querySelectorAll('.group-table tr[data-parent]').forEach(row => { if (known(row.dataset.parent)) row.classList.toggle('collapsed', !open.has(row.dataset.parent)); });
+    const all = $('[data-action="toggleAllModels"]');
+    if (all) {
+      const shown = groupsShown();
+      const allOpen = shown.length > 0 && shown.every(id => open.has(id));
+      all.dataset.id = allOpen ? '' : '1';
+      all.textContent = allOpen ? '全部收合品項' : '全部展開品項';
+    }
+  }
+  const groupsShown = () => [...new Set([...document.querySelectorAll('.group-table tr[data-catalog-group]')].map(row => row.dataset.catalogGroup).filter(id => groupOf(id)))];
   // 同一標籤區段內的上一個或下一個器材列（略過展開的品項列）。
   function groupSibling(row, direction) {
     let next = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
@@ -5676,17 +5725,12 @@
     toggleModels: id => {
       const open = !state.openModels.includes(id);
       state.openModels = open ? [...state.openModels, id] : state.openModels.filter(entry => entry !== id);
-      const name = label(state.data.groups, id);
-      document.querySelectorAll('[data-model-fold="' + CSS.escape(id) + '"]').forEach(button => {
-        button.setAttribute('aria-expanded', String(open));
-        button.setAttribute('aria-label', (open ? '收合' : '展開') + '「' + name + '」的品項');
-      });
-      document.querySelectorAll('.group-table tr[data-parent="' + CSS.escape(id) + '"]').forEach(row => row.classList.toggle('collapsed', !open));
+      showModels();
     },
+    // 全部展開或收合：只切換列的顯示，不重畫整張表（數百個器材時重畫要一兩秒）。
     toggleAllModels: open => {
       state.openModels = open ? state.data.groups.map(group => group.id) : [];
-      render();
-      $('[data-action="toggleAllModels"]')?.focus();
+      showModels();
     },
     newModel: async id => {
       const created = await openQuick('item', { groupId: id });

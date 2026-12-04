@@ -321,7 +321,8 @@ function changedSpan_(before, after, columns, layout) {
 }
 
 function write_(config, before, data) {
-  const changes = Object.entries(FEM.schema).filter(([name]) => JSON.stringify(before[name]) !== JSON.stringify(data[name]));
+  // 沒用到的表與讀取時是同一個陣列，不必逐表序列化比對。
+  const changes = Object.entries(FEM.schema).filter(([name]) => before[name] !== data[name] && JSON.stringify(before[name]) !== JSON.stringify(data[name]));
   if (!changes.length) return;
   withBook_(config, cached => {
     const sheets = JSON.parse(JSON.stringify(cached));

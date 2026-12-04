@@ -1829,7 +1829,27 @@ const FEM = (() => {
   // 各單位的標準數量：系統建議等級×套數（組合依該單位最新填報的選項，沒有填報時用第一個啟用選項）、器材建議量、個人裝備每人配發量×實際人數。
   // 同一單位的同一器材可跨系統共用（例如水域與繩索救援系統都要 1 個軟式擔架，該單位共 1 個即可）：
   // 同一來源（一套系統、器材建議、個人裝備）內相加，不同來源之間取最大值。
-  function unitStandards(data, unit) {
+  // 依欄位分組，例如各單位的最新數量；缺額總表一次建立，避免每個單位、每項器材都重新掃描整張表。
+  function groupBy(list, keyOf) {
+    const map = new Map();
+    for (const entry of list) {
+      const key = keyOf(entry);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(entry);
+    }
+    return map;
+  }
+  function standardIndex(data) {
+    return {
+      recommendations: groupBy(data.Recommendations, entry => entry.unitId),
+      demands: groupBy(data.Demands.filter(entry => entry.kitId && entry.quantity > 0), entry => entry.unitId + '|' + entry.kitId),
+      parts: groupBy(data.KitParts, entry => entry.kitId),
+      options: groupBy(data.KitOptions.filter(entry => entry.active), entry => entry.partId),
+      optionItems: groupBy(data.KitOptionItems, entry => entry.optionId),
+      personal: data.Groups.filter(group => group.perPerson > 0 && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item))))
+    };
+  }
+  function unitStandards(data, unit, index = standardIndex(data)) {
     const merged = new Map();
     let totals = new Map();
     const add = (groupId, length, quantity, size = '', scope = '') => {
@@ -1841,29 +1861,26 @@ const FEM = (() => {
       for (const [key, value] of totals) merged.set(key, Math.max(merged.get(key) || 0, value));
       totals = new Map();
     };
-    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id && !entry.kitId)) add(rec.groupId, '', rec.quantity);
+    const recommendations = index.recommendations.get(unit.id) || [];
+    for (const rec of recommendations.filter(entry => !entry.kitId)) add(rec.groupId, '', rec.quantity);
     flush();
-    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id && entry.kitId)) {
+    for (const rec of recommendations.filter(entry => entry.kitId)) {
       const sets = rec.sets || 1;
-      const latest = data.Demands.filter(entry => entry.unitId === unit.id && entry.kitId === rec.kitId && entry.quantity > 0)
-        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+      let latest;
+      for (const entry of index.demands.get(unit.id + '|' + rec.kitId) || []) if (!latest || String(entry.updatedAt) > String(latest.updatedAt)) latest = entry;
       const picked = choiceMap(latest?.choices);
       const addons = choiceMap(rec.addons);
-      for (const part of data.KitParts.filter(entry => entry.kitId === rec.kitId)) {
+      for (const part of index.parts.get(rec.kitId) || []) {
         const count = partTotal(part, rec.quantity, unit, sets, addons);
         if (!count) continue;
         if (part.groupId) { add(part.groupId, part.length, count, part.size, part.scope); continue; }
-        const options = data.KitOptions.filter(entry => entry.partId === part.id && entry.active);
+        const options = index.options.get(part.id) || [];
         const option = options.find(entry => entry.id === picked[part.id]) || options[0];
-        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, item.length, count * item.quantity, item.size, item.scope);
+        if (option) for (const item of index.optionItems.get(option.id) || []) add(item.groupId, item.length, count * item.quantity, item.size, item.scope);
       }
       flush();
     }
-    if (Number.isSafeInteger(unit.staffActual)) {
-      for (const group of data.Groups.filter(group => group.perPerson > 0 && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item))))) {
-        add(group.id, '', group.perPerson * unit.staffActual);
-      }
-    }
+    if (Number.isSafeInteger(unit.staffActual)) for (const group of index.personal) add(group.id, '', group.perPerson * unit.staffActual);
     flush();
     return merged;
   }
@@ -1871,18 +1888,22 @@ const FEM = (() => {
   // 未分尺寸的列合計各尺寸；有每條長度的列找不到同長度紀錄時，以計量單位的紀錄換算條數（無條件捨去）。
   function inventory(data) {
     const rows = [];
-    for (const unit of data.Units.filter(entry => entry.active || data.Stocks.some(stock => stock.unitId === entry.id))) {
-      const standards = unitStandards(data, unit);
-      const stocks = data.Stocks.filter(stock => stock.unitId === unit.id);
+    const index = standardIndex(data);
+    const stocksOf = groupBy(data.Stocks, stock => stock.unitId);
+    const sum = list => list.reduce((total, stock) => total + stock.quantity, 0);
+    for (const unit of data.Units.filter(entry => entry.active || stocksOf.has(entry.id))) {
+      const standards = unitStandards(data, unit, index);
+      const stocks = stocksOf.get(unit.id) || [];
+      const byGroup = groupBy(stocks, stock => stock.groupId + '|' + (stock.scope || ''));
       const keys = new Set([...standards.keys(), ...stocks.map(stock => stockKeyOf(stock.groupId, stock.length, stock.size, stock.scope))]);
       for (const key of keys) {
         const [groupId, length, size, scope] = JSON.parse(key);
-        const groupStocks = stocks.filter(stock => stock.groupId === groupId && (stock.scope || '') === scope);
+        const groupStocks = byGroup.get(groupId + '|' + scope) || [];
         const own = groupStocks.filter(stock => (stock.length || '') === length && (!size || (stock.size || '') === size));
         const base = length && !own.length && !size ? groupStocks.filter(stock => stock.length === '') : [];
-        const sum = list => list.reduce((total, stock) => total + stock.quantity, 0);
         const current = own.length ? sum(own) : base.length ? Math.floor(sum(base) / length) : null;
-        const latest = [...own, ...base].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+        let latest;
+        for (const stock of [...own, ...base]) if (!latest || String(stock.updatedAt) > String(latest.updatedAt)) latest = stock;
         rows.push({ unitId: unit.id, groupId, length, size: size || '', scope, standard: standards.get(key) || 0, current,
           updatedAt: latest ? latest.updatedAt : '', source: latest ? latest.source : '' });
       }
