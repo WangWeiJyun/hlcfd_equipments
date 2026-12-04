@@ -102,7 +102,39 @@ function inspect() {
     }
   }
 
-  // 4. 不超出容器：元素不得超出所屬面板或捲動容器，整頁不得橫向捲動。
+  // 4. 表格列：同一列各格的輸入欄（每格一個時）高度與上下緣一致（避免展開鈕把輸入欄擠到上一行）；未合併的列各格與表頭欄位左右對齊。
+  for (const table of document.querySelectorAll('table')) {
+    if (!shown(table)) continue;
+    const heads = [...(table.tHead?.rows[0]?.cells || [])].map(cell => cell.getBoundingClientRect());
+    for (const tr of table.tBodies.length ? [...table.tBodies].flatMap(body => [...body.rows]) : []) {
+      // 手機版把列改成卡片（非 table-row）時，欄位本來就上下排列，不檢查。
+      if (!shown(tr) || getComputedStyle(tr).display !== 'table-row') continue;
+      // 只比較「一格一個輸入欄」的格子（試算表式的列）；格子裡本身是小表單（多個輸入欄上下排）的不比較。
+      const controls = [...tr.cells].map(cell => [...cell.querySelectorAll(controlSelector)].filter(control => shown(control) && control.closest('tr') === tr && !control.closest('.row-editor, [data-layout-free]')))
+        .filter(list => list.length === 1).map(([control]) => control);
+      const [first, ...rest] = controls;
+      const base = first?.getBoundingClientRect();
+      for (const control of rest) {
+        const box = control.getBoundingClientRect();
+        if (Math.abs(box.top - base.top) > tolerance || Math.abs(box.height - base.height) > tolerance) {
+          issues.add('表格同一列的輸入欄沒有對齊：' + describe(first) + '／' + describe(control));
+          break;
+        }
+      }
+      const cells = [...tr.cells];
+      if (heads.length && cells.length === heads.length) {
+        cells.forEach((cell, index) => {
+          if (!shown(cell)) return;
+          const box = cell.getBoundingClientRect();
+          if (Math.abs(box.left - heads[index].left) > tolerance || Math.abs(box.width - heads[index].width) > tolerance) {
+            issues.add('表格欄位沒有對齊表頭：' + describe(cell) + ' 第 ' + (index + 1) + ' 欄');
+          }
+        });
+      }
+    }
+  }
+
+  // 5. 不超出容器：元素不得超出所屬面板或捲動容器，整頁不得橫向捲動。
   const clipOf = element => {
     for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
       const style = getComputedStyle(node);
@@ -143,7 +175,7 @@ async function seed(page) {
     const kit = await act('saveKit', { name: '版面稽核模擬系統', active: true, tag: '繩索救援' });
     await act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', q1: 2, q2: 3, q3: 4 });
     const set = await act('saveKitPart', { kitId: kit.id, name: '版面稽核固定組合', q1: 1, q2: 2, q3: 2 });
-    await act('saveKitOption', { partId: set.id, name: '內容', active: true, items: [{ groupId: 'group-carabiner', quantity: 4 }, { groupId: 'group-pulley', quantity: 2 }] });
+    await act('saveKitOption', { partId: set.id, name: '內容', active: true, items: [{ groupId: 'group-carabiner', quantity: 4 }, { groupId: 'group-pulley', quantity: 2 }, { groupId: 'group-rope', quantity: 2, length: 50, colorCoded: true }] });
     const choice = await act('saveKitPart', { kitId: kit.id, name: '版面稽核擇一組合', q1: 0, q2: 1, q3: 2 });
     const first = await act('saveKitOption', { partId: choice.id, name: '選項一', active: true, items: [{ groupId: 'group-fan', quantity: 1 }, { groupId: 'group-light', quantity: 2 }] });
     await act('saveKitOption', { partId: choice.id, name: '選項二', active: true, items: [{ groupId: 'group-pulley', quantity: 2 }] });

@@ -291,6 +291,41 @@ test('以長度計量的器材可設每條長度與顏色代號，採購需要�
   assert.equal(target.act('dashboard').kitParts.find(part => part.length === 50).colorCoded, true);
 });
 
+test('組合內容可設每條長度、尺寸與顏色代號：需要量換算總長度，標準與調查依長度分列，備份保留', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬垂直救援系統', active: true }, role.INSTRUCTOR);
+  const layout = items => ({ kitId: kit.id, parts: [{ name: '模擬垂直救援組', q1: 1, q2: 1, q3: 2, items }] });
+  assert.throws(() => act('saveKitLayout', layout([{ groupId: 'group-rope', quantity: 1, length: 50 }, { groupId: 'group-rope', quantity: 2, length: 50 }]), role.INSTRUCTOR), /不可重複/);
+  assert.throws(() => act('saveKitLayout', layout([{ groupId: 'group-rope', quantity: 1, length: -5 }]), role.INSTRUCTOR), /每條長度/);
+  // 同一器材可依每條長度分列：每組 2 條 50 公尺（顏色代號）＋1 條 100 公尺＋鉤環 4 個。
+  act('saveKitLayout', layout([{ groupId: 'group-rope', quantity: 2, length: 50, colorCoded: true }, { groupId: 'group-rope', quantity: 1, length: 100, size: '11 mm' },
+    { groupId: 'group-carabiner', quantity: 4 }]), role.INSTRUCTOR);
+  let board = act('dashboard');
+  const set = board.kitParts.find(part => part.kitId === kit.id);
+  const option = board.kitOptions.find(entry => entry.partId === set.id);
+  same(board.kitOptionItems.filter(item => item.optionId === option.id).map(item => [item.groupId, item.quantity, item.length, item.colorCoded, item.size]),
+    [['group-rope', 2, 50, true, ''], ['group-rope', 1, 100, false, '11 mm'], ['group-carabiner', 4, '', false, '']]);
+  // 標準依長度與尺寸分列：第三級 2 組 → 50 公尺 4 條、100 公尺 2 條。
+  act('saveKitRecommendations', { changes: [{ unitId, kitId: kit.id, level: 3 }] }, role.INSTRUCTOR);
+  board = act('dashboard');
+  same([row(board, unitId, 'group-rope', 50).standard, board.inventory.find(entry => entry.unitId === unitId && entry.groupId === 'group-rope' && entry.length === 100 && entry.size === '11 mm').standard], [4, 2]);
+  // 採購需要量換算總長度：2 組 ×（2×50＋1×100）＝400 公尺。
+  const plan = act('savePlan', { year, name: '模擬組合主繩採購', budget: 100000000 }, role.PROCUREMENT);
+  let current = act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, quantity: 1, unitId });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-carabiner', quantity: 8, unitPrice: 100 });
+  current = act('selectItem', { planId: plan.id, version: current.version, equipmentId: 'equipment-rope-a', quantity: 399, unitPrice: 100 });
+  assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /400 公尺，目前選品 399 公尺/);
+  // 調查依組合內容的每條長度分列。
+  const survey = act('saveSurvey', { title: '模擬主繩調查', groupIds: ['group-rope'], unitIds: [unitId] }, role.PROCUREMENT);
+  const lengths = act('dashboard').surveyItems[survey.id].map(item => item.length);
+  assert.ok(lengths.includes(50) && lengths.includes(100));
+  // 備份還原保留組合內容的長度、尺寸與顏色代號；缺少新欄位的舊備份以空白讀取。
+  const backup = act('exportBackup').content;
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: backup });
+  same(target.act('dashboard').kitOptionItems.filter(item => item.optionId === option.id).map(item => [item.length, item.colorCoded, item.size]), [[50, true, ''], [100, false, '11 mm'], ['', false, '']]);
+});
+
 test('系統等級是配發標準；分隊填已有數量後只申請需補的數量，採購依需補計算', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬繩索系統', active: true }, role.INSTRUCTOR);

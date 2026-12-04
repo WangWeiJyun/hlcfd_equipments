@@ -310,7 +310,7 @@ function createFEMApp_() {
           }
           if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'Photos' && column === 'equipmentId') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
-          else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
+          else if ((numeric.includes(column) && !(['KitParts', 'KitOptionItems', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
           else if (column === 'active' || column === 'colorCoded' || column === 'unitAddon' || column === 'pending') FEM.ensure(typeof value === 'boolean', '備份啟用狀態有誤。');
           else FEM.label(value, column, 600);
         }
@@ -325,7 +325,7 @@ function createFEMApp_() {
     unique(data.Users, entry => entry.email);
     unique(data.Recommendations, entry => JSON.stringify([entry.unitId, entry.groupId, entry.kitId]));
     unique(data.Demands, entry => JSON.stringify([entry.year, entry.unitId, entry.groupId, entry.kitId, entry.scope]));
-    unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId, entry.scope || '']));
+    unique(data.KitOptionItems, entry => JSON.stringify([entry.optionId, entry.groupId, entry.scope || '', entry.length || '', entry.size || '']));
     unique(data.PlanKits, entry => JSON.stringify([entry.planId, entry.kitId, entry.level, entry.choices, entry.unitId, entry.owned, entry.partIds]));
     // 已有數量須對應該系統的內容。單位人數之後可能調整，因此不比對當時的標準，計算需補時最少為 0。
     const ownedOk = (kitId, owned) => {
@@ -370,6 +370,9 @@ function createFEMApp_() {
     for (const item of data.KitOptionItems) {
       FEM.integer(item.quantity, '選項器材數量', 1, 10000);
       FEM.ensure(maps.KitOptions.has(item.optionId) && maps.Groups.has(item.groupId), '備份選項器材關聯有誤。');
+      if (item.length !== '') FEM.integer(item.length, '選項器材每條長度', 1, 100000);
+      if (item.size !== '') FEM.label(item.size, '尺寸', 40);
+      FEM.ensure(!item.scope || (item.length === '' && !item.colorCoded && item.size === ''), '備份選項器材的購買範圍有誤。');
     }
     const planAddons = new Set();
     for (const line of data.PlanKits) {
