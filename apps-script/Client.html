@@ -788,31 +788,83 @@
       '<button type="button" class="btn small" data-item-move="-1" aria-label="上移">↑</button><button type="button" class="btn small" data-item-move="1" aria-label="下移">↓</button></span>' +
       '<button type="button" class="btn small danger" data-part-remove>移除</button>' + (tools ? '<div class="item-tools">' + tools + '</div>' : '') + '</div>';
   }
-  // 共用的加入器材欄：搜尋後選取即加入清單；已在清單中的器材改為跳到該列數量。
-  const itemAdder = prefix => '<div class="item-adder">' + searchBox('<label>加入器材<select data-item-add="' + prefix + '" data-equipment-select>' + option('選擇要加入的器材', '', '') +
-    option('＋ 新增器材…', '__new_group__', '') + groupOptgroups(state.data.groups.filter(entry => entry.active), '') + '</select></label>', '搜尋要加入的器材') + '</div>';
+  // 組合內容的加入器材：依標籤分區勾選多個器材（可搜尋）後按「加入勾選」一次加入；已在清單中的器材略過並提示。
+  // 也可按「＋ 新增器材…」直接建立後加入。與大清冊的「＋ 加入器材（可複選）」相同操作。
+  const itemAdder = (prefix, kitTags = '') => '<div class="item-adder"><details class="group-picker item-picker" data-item-picker="' + prefix + '" data-kit-tags="' + text(kitTags) +
+    '" data-added-text="已在清單"><summary class="btn small">＋ 加入器材（可複選）</summary><div class="group-picker-body">' +
+    searchBox('<div class="group-picker-list">' + groupPickerList(kitTags, '已在清單') + '</div>', '搜尋要加入的器材') +
+    '<div class="buttons"><button type="button" class="btn small" data-picker-new-group>＋ 新增器材…</button>' +
+    '<button type="button" class="btn primary" data-picker-add disabled>加入勾選</button><button type="button" class="btn" data-picker-close>關閉</button></div></div></details></div>';
   const rowGroup = row => row.querySelector('[data-item-group]')?.value || '';
-  function addPickedItem(select, changed = () => {}) {
-    const groupId = select.value;
-    if (!groupId || groupId === '__new_group__') return;
-    const list = select.closest('fieldset').querySelector('.set-list, .parts');
-    select.value = '';
-    const query = select.closest('[data-equipment-search]')?.querySelector('[data-equipment-query]');
-    if (query?.value) resetSearch(query);
-    const quantity = row => row.querySelector('[name$="Qty"], [data-item-scope]');
-    const existing = [...list.querySelectorAll(':scope > .part-row')].find(row => rowGroup(row) === groupId);
-    if (existing) {
-      quantity(existing).focus();
-      quantity(existing).select();
-      notify('「' + (groupOf(groupId)?.name || '') + '」已在清單中，請直接修改數量。');
-      return;
+  const pickerList = picker => picker.closest('fieldset').querySelector('.set-list, .parts');
+  function addPickedItems(picker, ids) {
+    const list = pickerList(picker);
+    const skipped = [];
+    const added = [];
+    for (const groupId of ids) {
+      if ([...list.querySelectorAll(':scope > .part-row')].some(row => rowGroup(row) === groupId)) { skipped.push(groupOf(groupId)?.name || ''); continue; }
+      // 只有配件（平常隨主件購買）的器材預設為全套；有耗材時主件、耗材分開，配件預設 0。
+      list.insertAdjacentHTML('beforeend', itemRowFor(groupId, defaultScopes(groupId)[0] ? splitEntry(groupId, 1) : { full: 1 }, picker.dataset.itemPicker));
+      added.push(list.lastElementChild);
     }
-    // 只有配件（平常隨主件購買）的器材預設為全套；有耗材時主件、耗材分開，配件預設 0。
-    list.insertAdjacentHTML('beforeend', itemRowFor(groupId, defaultScopes(groupId)[0] ? splitEntry(groupId, 1) : { full: 1 }, select.dataset.itemAdd));
-    const row = list.lastElementChild;
-    changed(row);
-    quantity(row).focus();
-    quantity(row).select();
+    if (added.length) {
+      list.dispatchEvent(new CustomEvent('items-added', { bubbles: true }));
+      const quantity = added[0].querySelector('[name$="Qty"], [data-item-scope]');
+      quantity.focus();
+      quantity.select();
+    }
+    notify((added.length ? '已加入 ' + added.length + ' 項器材，請填每組數量。' : '') + (skipped.length ? '已在清單中：' + skipped.join('、') + '，請直接修改數量。' : ''), !added.length);
+  }
+  // 加入器材勾選面板的操作（全頁只註冊一次；組合列與選項表單會動態產生）。
+  if (!window.femItemPickerHandlers) {
+    window.femItemPickerHandlers = true;
+    const pickCount = picker => {
+      const count = new Set([...picker.querySelectorAll('[data-pick-group]:checked')].map(box => box.dataset.pickGroup)).size;
+      const button = picker.querySelector('[data-picker-add]');
+      button.disabled = !count;
+      button.textContent = count ? '加入勾選（' + count + '）' : '加入勾選';
+    };
+    // details 的 toggle 不會冒泡，以捕捉階段接收。
+    document.addEventListener('toggle', event => {
+      const picker = event.target;
+      if (!picker.matches?.('[data-item-picker]') || !picker.open) return;
+      const present = new Set([...pickerList(picker).querySelectorAll(':scope > .part-row')].map(rowGroup));
+      picker.querySelectorAll('[data-pick-group]').forEach(box => { box.closest('label').querySelector('.pick-added').hidden = !present.has(box.dataset.pickGroup); });
+      picker.querySelector('[data-equipment-query]')?.focus();
+    }, true);
+    document.addEventListener('change', event => {
+      const box = event.target.closest('[data-item-picker] [data-pick-group]');
+      if (!box) return;
+      const picker = box.closest('[data-item-picker]');
+      // 同一器材有多個標籤時出現在多個分區，勾選狀態一致。
+      picker.querySelectorAll('[data-pick-group="' + CSS.escape(box.dataset.pickGroup) + '"]').forEach(other => { other.checked = box.checked; });
+      // 依勾選先後加入。
+      const order = (picker.femOrder || []).filter(id => id !== box.dataset.pickGroup);
+      picker.femOrder = box.checked ? [...order, box.dataset.pickGroup] : order;
+      pickCount(picker);
+    });
+    document.addEventListener('click', async event => {
+      const picker = event.target.closest('[data-item-picker]');
+      if (!picker) return;
+      if (event.target.closest('[data-picker-close]')) { picker.open = false; picker.querySelector('summary').focus(); return; }
+      if (event.target.closest('[data-picker-add]')) {
+        const checked = new Set([...picker.querySelectorAll('[data-pick-group]:checked')].map(box => box.dataset.pickGroup));
+        const ids = [...new Set([...(picker.femOrder || []).filter(id => checked.has(id)), ...checked])];
+        picker.querySelectorAll('[data-pick-group]').forEach(box => { box.checked = false; });
+        picker.femOrder = [];
+        pickCount(picker);
+        picker.open = false;
+        addPickedItems(picker, ids);
+        return;
+      }
+      if (event.target.closest('[data-picker-new-group]')) {
+        const created = await openQuick('group', { tags: picker.dataset.kitTags || '' });
+        if (!created) return;
+        appendGroupOption(created);
+        picker.open = false;
+        addPickedItems(picker, [created.id]);
+      }
+    });
   }
   // 主件與各耗材分開，預設都沿用原本的數量；配件平常隨主件購買，預設 0（遺失時再填）。
   const splitEntry = (groupId, quantity) => ({ scopes: Object.fromEntries(partScopes(groupId).map(scope => [scope, isAccessory(groupId, scope) ? 0 : quantity])) });
@@ -1289,7 +1341,7 @@
       '<div class="set-items">' + itemsPerSet(items) + '</div><div class="row-body">' +
       '<input class="choice-name" name="name" required maxlength="120" value="' + text(part?.name || '') + '" placeholder="組合名稱，例如個人行進組合" aria-label="組合名稱">' +
       '<fieldset class="set-items-edit"><legend>每組內容</legend><div class="set-list">' +
-      itemRows(items, 'set') + '</div>' + itemAdder('set') + '</fieldset>' + spec +
+      itemRows(items, 'set') + '</div>' + itemAdder('set', kitOf(part?.kitId)?.tag || '') + '</fieldset>' + spec +
       '<span class="row-tools">' + drop + alternative + '</span></div></th>' + cells + '</tr>';
   }
   function optionEditor(part) {
@@ -1299,7 +1351,7 @@
     return '<div class="option-editor"><h3>' + text((current ? '編輯' : '新增') + '「' + part.name + '」的選項') + '</h3>' + form('option-form',
       input('name', '選項名稱（例如電動上升器組）', current?.name, 'text', 'required maxlength="120"') +
       '<fieldset><legend>每組包含的器材</legend><div class="parts" id="option-items">' +
-      itemRows(items, 'part') + '</div>' + itemAdder('part') + '</fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
+      itemRows(items, 'part') + '</div>' + itemAdder('part', kitOf(part.kitId)?.tag || '') + '</fieldset>' + input('note', '備註（選填）', current?.note, 'text', 'maxlength="500"') +
       enabled(current?.active ?? true) + '<div class="buttons">' + btn('儲存選項', 'primary') + action('取消', 'cancelOption', '') + '</div>') + '</div>';
   }
   // 每套價格估算：以器材主清冊的參考單價計，每個器材取啟用型號的最低與最高單價；擇一組合取各選項的最低與最高；
@@ -1361,13 +1413,13 @@
   }
 
   // 加入器材：依標籤分區複選，可搜尋；有耗材的群組加入主件、耗材兩列。
-  function groupPickerList(kitTags = '') {
+  function groupPickerList(kitTags = '', addedText = '已在大清冊') {
     // 與系統相同標籤的分區排在最前面。
     const own = tagList(kitTags);
     const sections = groupsByTag(state.data.groups.filter(group => group.active)).sort(([a], [b]) => Number(own.includes(b)) - Number(own.includes(a)));
     return sections.length ? sections.map(([name, list]) => '<fieldset class="tag-picker" data-pick-section data-search-section><legend>' + text(name) + '</legend><div class="checklist">' +
       list.map(group => '<label class="inline" data-pick-name="' + text(group.name) + '"' + matchAttr(componentFields(group.id)) + '><input type="checkbox" data-pick-group="' + text(group.id) + '" aria-label="' + text(group.name) + '">' +
-        '<span>' + text(group.name) + (group.baseName ? '<small class="item-spec">' + (defaultScopes(group.id)[0] ? '主件＋' + amt(defaultScopes(group.id).length - 1) + ' 種耗材分列' : '全套（配件隨主件）') + '</small>' : '') + '<small class="pick-added" hidden>已在大清冊</small></span></label>').join('') +
+        '<span>' + text(group.name) + (group.baseName ? '<small class="item-spec">' + (defaultScopes(group.id)[0] ? '主件＋' + amt(defaultScopes(group.id).length - 1) + ' 種耗材分列' : '全套（配件隨主件）') + '</small>' : '') + '<small class="pick-added" hidden>' + text(addedText) + '</small></span></label>').join('') +
       '</div></fieldset>').join('') : '<p class="muted">尚無啟用的器材，請按「＋ 新增器材…」。</p>';
   }
   const groupPicker = kit => '<details class="group-picker" data-group-picker data-kit-tags="' + text(kit.tag || '') + '"><summary class="btn">＋ 加入器材（可複選）</summary><div class="group-picker-body">' +
@@ -1764,18 +1816,8 @@
       };
       grid.addEventListener('invalid', event => setOpen(event.target.closest('tr'), true), true);
       bindItemOrder(grid, item => refreshRow(item.closest('tr')));
-      // 組合內容的加入器材欄：選取即加入；也可直接新增器材。
-      grid.addEventListener('change', async event => {
-        const select = event.target.closest('select[data-item-add]');
-        if (!select) return;
-        if (select.value !== '__new_group__') { addPickedItem(select, item => refreshRow(item.closest('tr'))); return; }
-        select.value = '';
-        const created = await openQuick('group', { tags: kitOf(kitId)?.tag || '' });
-        if (!created) return;
-        appendGroupOption(created);
-        select.value = created.id;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      });
+      // 組合內容勾選加入器材後，更新該列的各級明細。
+      grid.addEventListener('items-added', event => refreshRow(event.target.closest('tr')));
       grid.addEventListener('click', async event => {
         const newItem = event.target.closest('[data-new-item]');
         if (newItem) {
@@ -2123,7 +2165,7 @@
       resetSearch(scope?.querySelector('[data-equipment-query]'));
     });
     document.querySelectorAll('.group-picker').forEach(picker => {
-      picker.querySelector('.group-picker-list').innerHTML = groupPickerList(picker.dataset.kitTags);
+      picker.querySelector('.group-picker-list').innerHTML = groupPickerList(picker.dataset.kitTags, picker.dataset.addedText);
       applySearch(picker.querySelector('[data-equipment-search]'));
     });
   }
@@ -4936,18 +4978,6 @@
       area.querySelectorAll('[name="baseName"], .consumable-row:first-child [name="consumableName"]').forEach(field => { field.required = toggle.checked; });
       if (toggle.checked) area.querySelector('input').focus();
     }));
-    // 選項內容的加入器材：清單中沒有的器材可選「＋ 新增器材…」直接建立後加入，未儲存的選項內容保持不變。
-    $('#option-form')?.addEventListener('change', async event => {
-      const select = event.target.closest('[data-item-add]');
-      if (!select) return;
-      if (select.value !== '__new_group__') { addPickedItem(select); return; }
-      select.value = '';
-      const created = await openQuick('group', { tags: kitOf(partOf(state.optionEditor?.partId)?.kitId)?.tag || '' });
-      if (!created) return;
-      appendGroupOption(created);
-      select.value = created.id;
-      addPickedItem(select);
-    });
     bindItemOrder($('#option-items'));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
