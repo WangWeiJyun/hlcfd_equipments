@@ -276,7 +276,7 @@ function managedFile_(config, id) {
   if (file.isTrashed()) return file;
   const parents = file.getParents();
   while (parents.hasNext()) if (parents.next().getId() === config.folder) return file;
-  FEM.ensure(false, '估價單不在此環境的附件資料夾。');
+  FEM.ensure(false, '附件不在此環境的附件資料夾。');
 }
 
 function runtime_(config) {
@@ -292,10 +292,10 @@ function runtime_(config) {
     byteLength: content => Utilities.newBlob(content).getBytes().length,
     hash: bytes => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)
       .map(value => (value & 255).toString(16).padStart(2, '0')).join(''),
-    create: (name, bytes) => DriveApp.getFolderById(config.folder).createFile(Utilities.newBlob(bytes, 'application/pdf', name)).getId(),
+    create: (name, bytes, mime = 'application/pdf') => DriveApp.getFolderById(config.folder).createFile(Utilities.newBlob(bytes, mime, name)).getId(),
     bytes: id => {
       const file = managedFile_(config, id);
-      FEM.ensure(!file.isTrashed(), '估價單附件已移至垃圾桶。');
+      FEM.ensure(!file.isTrashed(), '附件已移至垃圾桶。');
       return file.getBlob().getBytes();
     },
     trash: id => {

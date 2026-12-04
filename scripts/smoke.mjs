@@ -1895,6 +1895,43 @@ try {
   await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).waitFor();
   await viewPage.close();
 
+  // 教官團以上移／下移排定同一器材不同品牌的推薦順序，並為器材上傳照片；單位可看照片、不能刪除。
+  const rankPage = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  rankPage.on('pageerror', error => errors.push(error.message));
+  rankPage.on('dialog', dialog => dialog.accept());
+  await rankPage.goto(url + '/?role=INSTRUCTOR');
+  await rankPage.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  const rankRow = rankPage.locator('tr[data-catalog-group="group-rope"]');
+  await rankRow.getByRole('button', { name: '推薦順序' }).click();
+  const rankDialog = rankPage.locator('.rank-form');
+  assert.deepEqual(await rankDialog.locator('.rank-caption').allInnerTexts(), ['模擬甲牌 R-100（救援繩）', '模擬乙牌 R-200（救援繩）']);
+  await rankDialog.getByRole('button', { name: '下移「模擬甲牌 R-100（救援繩）」' }).click();
+  assert.equal(await rankPage.evaluate(() => document.activeElement?.textContent), '上移');
+  await rankDialog.getByRole('button', { name: '儲存推薦順序' }).click();
+  await rankPage.getByRole('status').getByText('推薦順序已儲存。').waitFor();
+  assert.equal(await rankRow.locator('.rank-line').innerText(), '推薦：1. 模擬乙牌 R-200（救援繩）　2. 模擬甲牌 R-100（救援繩）');
+  await rankRow.getByRole('button', { name: '照片', exact: true }).click();
+  const shot = await rankPage.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3000;
+    canvas.height = 2000;
+    canvas.getContext('2d').fillRect(0, 0, 3000, 2000);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await rankPage.locator('[data-photo-upload]').setInputFiles({ name: '主繩外觀.png', mimeType: 'image/png', buffer: Buffer.from(shot, 'base64') });
+  await rankPage.locator('.photo-frame img').waitFor();
+  assert.equal(await rankPage.locator('.photo-card figcaption span').innerText(), '主繩外觀.jpg');
+  // 上傳前縮小成長邊 1600 像素。
+  assert.deepEqual(await rankPage.locator('.photo-frame img').evaluate(image => [image.naturalWidth, image.naturalHeight]), [1600, 1067]);
+  await rankPage.getByRole('button', { name: '關閉' }).click();
+  await rankRow.getByRole('button', { name: '照片（1）' }).waitFor();
+  await rankPage.goto(url + '/?role=UNIT');
+  await rankPage.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
+  await rankPage.locator('tr[data-catalog-group="group-rope"]').getByRole('button', { name: '照片（1）' }).click();
+  await rankPage.locator('.photo-frame img').waitFor();
+  assert.equal(await rankPage.locator('[data-photo-remove], [data-photo-upload]').count(), 0);
+  await rankPage.close();
+
   const forged = await fetch(url + '/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: 'fem-demo=' + randomBytes(18).toString('hex') },

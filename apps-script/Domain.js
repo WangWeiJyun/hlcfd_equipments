@@ -5,12 +5,14 @@ const FEM = (() => {
     Users: ['email', 'role', 'unitId', 'active', 'pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'],
     UnitTransfers: ['id', 'accountId', 'fromUnitId', 'toUnitId', 'fromUnitName', 'toUnitName', 'status', 'requestedAt', 'reviewedAt', 'reviewedBy'],
     // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery），第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'],
+    // ranking：教官團推薦的品項優先順序（品項 ID 以「、」串接，第一個為首選）；空白為未設定。
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'],
     // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一器材的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
     // consumables：各耗材的品項設定（JSON，以耗材 scope 為鍵：price 參考單價、battery 電池種類 ID）；第一項耗材的單價仍存於 refillPrice。
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Kits: ['id', 'name', 'active', 'tag', 'note', 'desc1', 'desc2', 'desc3'],
-    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'],
+    // ranking：擇一組合各選項的推薦順序（選項 ID 以「、」串接），格式同 Groups.ranking。
+    KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size', 'ranking'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
     // scope：有耗材的器材在組合或選項中可指定全套（空白）、只算主件（BASE）或只算耗材（REFILL）。
     KitOptionItems: ['optionId', 'groupId', 'quantity', 'scope'],
@@ -33,11 +35,13 @@ const FEM = (() => {
     // 電池種類：統一清單（例如 3 號電池、Makita 18V），品項以下拉選單指定，避免人工輸入格式不一致；同種電池可互相支援。
     BatteryTypes: ['id', 'name', 'active'],
     // 系統設定（key／value），例如 signupApproval：自行申請的帳號是否需經管理員核准（預設需要）。
-    Settings: ['key', 'value']
+    Settings: ['key', 'value'],
+    // 器材或品項的參考照片（JPEG），檔案存於附件資料夾；groupId 與 equipmentId 二擇一。
+    Photos: ['id', 'groupId', 'equipmentId', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Users: ['pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
-    Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
+  const addedColumns = { Users: ['pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
+    Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size', 'ranking'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Stocks: ['size', 'color', 'scope'], PlanItems: ['scope', 'spare', 'distribution', 'spareMode'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
@@ -63,7 +67,7 @@ const FEM = (() => {
     ensure(list.every(item => variantKinds.includes(item)), '分類設定有誤。');
     return variantKinds.filter(item => list.includes(item)).join('、');
   }
-  const addedTables = ['UnitTransfers', 'Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes', 'Settings'];
+  const addedTables = ['UnitTransfers', 'Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes', 'Settings', 'Photos'];
   // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
   // 最新數量的來源：調查回報、需求填報、配發，以及系統管理員直接修正（ADMIN）。
   const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION', 'ADMIN', 'UNIT'];
@@ -74,6 +78,9 @@ const FEM = (() => {
   const catalogers = ['ADMIN', 'INSTRUCTOR'];
   const maxAmount = 1000000000;
   const pdfLimit = 3 * 1024 * 1024;
+  // 照片由瀏覽器先縮小成 JPEG 再上傳；每張上限 1 MiB，每個器材或品項最多 6 張。
+  const photoLimit = 1024 * 1024;
+  const photoMax = 6;
   const backupLimit = 10 * 1024 * 1024;
 
   function ensure(condition, message) {
@@ -362,6 +369,7 @@ const FEM = (() => {
     if (table === 'Groups') {
       entry.perPerson = old?.perPerson ?? '';
       entry.personalSet = old?.personalSet ?? '';
+      entry.ranking = old?.ranking ?? '';
       entry.measure = label(input.measure, '計量單位', 20);
       entry.tag = tagValue(input.tags ?? input.tag);
       entry.note = noteOf(input, old);
@@ -430,7 +438,32 @@ const FEM = (() => {
       (target.length ? groupsOf(item).some(id => target.includes(id)) : !groupsOf(item).length);
     ensure(!data.Equipment.some(clash), target.length ? '該器材已有相同品牌及型號（或名稱）。' : '未分組品項已有相同品牌及型號（或名稱）。');
     entry.groupId = target.join('、');
+    for (const id of removed) dropRanking(data.Groups.find(group => group.id === id), entry.id);
     return entry;
+  }
+
+  // 推薦順序：以「、」串接的品項或選項 ID，第一個為首選。品項移出器材或刪除時一併移除。
+  const rankingOf = entry => tagList(entry?.ranking);
+  function dropRanking(owner, id) {
+    if (owner && rankingOf(owner).includes(id)) owner.ranking = rankingOf(owner).filter(item => item !== id).join('、');
+  }
+
+  // 教官團為同一器材的不同品牌（品項），或擇一組合的各選項，設定推薦優先順序；送出空陣列即清除。
+  function saveRanking(data, context, input) {
+    const order = input.order;
+    ensure(Array.isArray(order) && order.length <= 100 && new Set(order).size === order.length, '推薦順序格式有誤。');
+    let owner;
+    if (input.groupId !== undefined) {
+      owner = row(data.Groups, input.groupId, '器材');
+      for (const id of order) ensure(groupsOf(row(data.Equipment, id, '品項')).includes(owner.id), '推薦順序只能包含這個器材的品項，請重新載入。');
+    } else {
+      owner = row(data.KitParts, input.partId, '組合');
+      ensure(!owner.groupId && !owner.unitAddon, '只有擇一組合可以設定選項的推薦順序。');
+      for (const id of order) ensure(row(data.KitOptions, id, '組合選項').partId === owner.id, '推薦順序只能包含這個組合的選項，請重新載入。');
+    }
+    owner.ranking = order.join('、');
+    audit(data, context, 'SAVE_RANKING', owner.id);
+    return { id: owner.id, ranking: owner.ranking };
   }
 
   // 拖拉分組：指定 from 時把品項從該群組移到目標群組（目標空白代表移出）；未指定 from 時以目標群組取代全部群組。
@@ -483,7 +516,11 @@ const FEM = (() => {
       data.KitOptions = data.KitOptions.filter(option => !ids.has(option.id));
       data.KitOptionItems = data.KitOptionItems.filter(item => !ids.has(item.optionId));
     }
-    if (table === 'KitOptions') data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== entry.id);
+    if (table === 'KitOptions') {
+      data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== entry.id);
+      dropRanking(data.KitParts.find(part => part.id === entry.partId), entry.id);
+    }
+    if (table === 'Equipment') for (const id of groupsOf(entry)) dropRanking(data.Groups.find(group => group.id === id), entry.id);
     audit(data, context, 'DELETE_' + table.toUpperCase(), entry.id);
     return { id: entry.id };
   }
@@ -512,7 +549,7 @@ const FEM = (() => {
     ensure(!old || !kitId || old.kitId === kitId, '系統內容不屬於這個系統，請重新載入。');
     const kit = row(data.Kits, old ? old.kitId : kitId || input.kitId, '系統');
     const choice = old ? !old.groupId : !input.groupId;
-    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false, note: noteOf(input, old), scope: '', unitAddon: input.unitAddon ?? old?.unitAddon ?? false, size: '' };
+    const entry = { id: old ? old.id : context.id(), kitId: kit.id, groupId: '', name: '', length: '', colorCoded: false, note: noteOf(input, old), scope: '', unitAddon: input.unitAddon ?? old?.unitAddon ?? false, size: '', ranking: old?.ranking ?? '' };
     if (entry.unitAddon === '') entry.unitAddon = false;
     ensure(typeof entry.unitAddon === 'boolean' && (!entry.unitAddon || choice) &&
       (!old || Boolean(old.unitAddon) === entry.unitAddon), '單位加配須以獨立組合建立。');
@@ -1852,6 +1889,21 @@ const FEM = (() => {
     return name;
   }
 
+  // 照片檔名統一存成 .jpg（瀏覽器已轉成 JPEG），只保留原檔名主體供辨識。
+  function photoName(value) {
+    const base = String(value ?? '').replace(/[\\/]/g, ' ').replace(/\.[^.]*$/, '').trim().slice(0, 100);
+    return label(base || '照片', '照片檔名', 100) + '.jpg';
+  }
+
+  // 照片對應一個器材或一個品項（二擇一），回傳 { groupId, equipmentId, caption }。
+  function photoTarget(data, input) {
+    const groupId = input.groupId || '';
+    const equipmentId = input.equipmentId || '';
+    ensure(Boolean(groupId) !== Boolean(equipmentId), '請指定照片所屬的器材或品項。');
+    const caption = groupId ? row(data.Groups, groupId, '器材').name : equipmentText(row(data.Equipment, equipmentId, '品項'));
+    return { groupId, equipmentId, caption };
+  }
+
   function csv(rows) {
     return '\uFEFF' + rows.map(entry => entry.map(value => {
       let cell = String(value ?? '');
@@ -1916,7 +1968,7 @@ const FEM = (() => {
     }
   }
 
-  return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, rankingOf, saveRanking, photoLimit, photoMax, photoName, photoTarget, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();
