@@ -128,11 +128,22 @@ h3 { font-size: .95rem; }
 .panel > h2::before, .title-row h2::before, .fold > summary h2::before { content: ''; flex: none; width: 4px; height: 1.05em; border-radius: 2px; background: var(--module); }
 .title-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
 .fold { background: var(--paper); background: color-mix(in srgb, var(--module) 4%, #fff); border-color: color-mix(in srgb, var(--module) 22%, var(--border)); }
-.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin: -.2rem 0; padding: .2rem 0; }
-.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary { display: flex; align-items: center; gap: .6rem; margin: -.2rem 0; padding: .2rem 0; }
 .fold[open] > summary { margin-bottom: .8rem; }
-.fold-hint::after { content: '展開 ▾'; color: var(--module); font-size: .82rem; font-weight: 650; white-space: nowrap; }
-.fold[open] .fold-hint::after { content: '收合 ▴'; }
+/* 主件與耗材：每項耗材一張卡片，依序編號，卡片間留間距。 */
+.refill-area { display: grid; gap: .75rem; margin-top: .6rem; }
+.refill-area > .help { margin: 0; }
+.consumable-list { display: grid; gap: .6rem; counter-reset: consumable; }
+.consumable-row { display: grid; gap: .5rem; padding: .7rem .8rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; counter-increment: consumable; }
+.consumable-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 32px; }
+.consumable-head b::after { content: ' ' counter(consumable); }
+/* 展開／收合一律以名稱左側的箭頭表示：收合時 ›（朝右），展開後 ⌄（朝下），全站一致。 */
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::before, .row-caret::before { content: ''; display: inline-block; flex: none; width: .45em; height: .45em; margin: 0 .5em 0 .15em; color: var(--module);
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-.1em) rotate(-45deg); transition: transform .15s; vertical-align: middle; }
+details[open] > summary::before, .row-toggle[aria-expanded="true"] .row-caret::before { transform: translateY(-.25em) rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { summary::before, .row-caret::before { transition: none; } }
 details.guide { font-size: .86rem; color: var(--muted); max-width: 70ch; }
 details.guide > summary { cursor: pointer; display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .7rem; border: 1px solid var(--border); border-radius: 99px; background: #fff; color: var(--accent); font-weight: 600; }
 details.guide[open] > summary { margin-bottom: .5rem; }
@@ -360,8 +371,7 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .grid-adders select, .grid-adders .btn { height: 40px; min-height: 40px; }
 .group-picker[open] { flex-basis: 100%; }
 .grid-table tr.row-error > th, .grid-table tr.row-error > td { background: #fdecea; box-shadow: inset 0 0 0 2px #d9534f; }
-.group-picker > summary { list-style: none; display: inline-flex; align-items: center; height: 40px; cursor: pointer; }
-.group-picker > summary::-webkit-details-marker { display: none; }
+.group-picker > summary { display: inline-flex; align-items: center; height: 40px; }
 .group-picker[open] > summary { background: var(--accent-soft); }
 .group-picker-body { margin-top: .5rem; max-width: 760px; max-height: min(70vh, 560px); display: flex; flex-direction: column; gap: .6rem;
   padding: .8rem; background: #fff; border: 1px solid #d5dedc; border-radius: 12px; box-shadow: 0 8px 24px rgba(15, 40, 38, .12); }
@@ -371,10 +381,7 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .group-picker-list .tag-picker { margin: 0; }
 .group-picker .pick-added { display: block; color: var(--module, #6a4fb3); font-size: .78rem; }
 .group-picker .buttons { justify-content: flex-end; margin: 0; }
-details.kit-grid-card > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
-details.kit-grid-card > summary::-webkit-details-marker { display: none; }
-details.kit-grid-card > summary::before { content: '▸'; color: var(--module); font-size: 1.1rem; transition: transform .15s; }
-details.kit-grid-card[open] > summary::before { transform: rotate(90deg); }
+details.kit-grid-card > summary { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
 details.kit-grid-card > summary h2 { margin: 0; }
 details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .kit-tools { justify-content: flex-end; margin-bottom: .4rem; }
@@ -393,8 +400,7 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .row-toggle:hover { background: color-mix(in srgb, var(--module) 8%, #fff); }
 .row-title { flex: 1 1 0; min-width: 0; }
 .row-caret { flex: none; }
-.row-caret::before { content: '▾'; display: inline-block; color: var(--module); font-size: .8rem; }
-.row-toggle[aria-expanded="false"] .row-caret::before { transform: rotate(-90deg); }
+.row-caret::before { margin: 0 .1em; }
 .row-summary { flex-basis: 100%; padding-left: 1rem; color: var(--muted); font-size: .76rem; font-weight: 400; }
 .grid-table tr.collapsed .row-body, .grid-table tr.collapsed .level-input, .grid-table tr.collapsed .row-spec { display: none; }
 .grid-table tr.editable:not(.collapsed) .level-value { display: none; }

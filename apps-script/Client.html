@@ -180,7 +180,7 @@
   const fold = (id, title, content, defaultOpen = false, forced = false, searchExpand = false) => {
     const remembered = openFolds()[id];
     const open = forced || (remembered === undefined ? defaultOpen : remembered);
-    return '<details class="panel fold" data-fold="' + id + '"' + (searchExpand ? ' data-search-expand' : '') + (open ? ' open' : '') + '><summary><h2>' + text(title) + '</h2><span class="fold-hint" aria-hidden="true"></span></summary>' + content + '</details>';
+    return '<details class="panel fold" data-fold="' + id + '"' + (searchExpand ? ' data-search-expand' : '') + (open ? ' open' : '') + '><summary><h2>' + text(title) + '</h2></summary>' + content + '</details>';
   };
   const headcountText = value => value === '' || value === undefined || value === null || !Number.isFinite(Number(value)) ? '—' : amt(Number(value));
   const activeOptions = (items, selected = '') => items.filter(entry => entry.active || entry.id === selected).map(entry => [entry.id, entry.name]);
@@ -940,17 +940,20 @@
   const equipmentConsumables = item => { try { const value = JSON.parse(item?.consumables || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } };
   const purchasePrice = (item, scope) => isRefill(scope) && scope !== 'REFILL' ? equipmentConsumables(item)[scope]?.price ?? '' :
     scope === 'REFILL' ? item?.refillPrice : scope === 'BASE' ? item?.basePrice : item?.price;
+  // 耗材名稱：類型為電池但名稱沒有「電池」時才加註，避免出現「電池（電池）」。
+  const consumableCaption = entry => entry.name + (entry.battery && !entry.name.includes('電池') ? '（電池）' : '');
   const batteryName = id => state.data.batteryTypes?.find(entry => entry.id === id)?.name || '';
   const scopeTag = entry => entry.groupId && hasRefill(entry.groupId) ? ' ' + tag(scopeLabel(entry.groupId, entry.scope || ''), entry.scope ? 'kind' : 'set') : '';
   const scopeSelect = (name, groupId, selected) => '<label>購買內容<select name="' + name + '">' + ['', 'BASE', ...consumablesOf(groupOf(groupId)).map(item => item.scope)].map(scope =>
     option(scopeLabel(groupId, scope), scope, selected || '')).join('') + '</select></label>';
-  // 耗材設定：主件一個名稱，耗材可多項（例如鋸片、電池），每項可設計量單位；勾選「電池」的耗材由品項選電池種類，同種電池可互相支援。
+  // 耗材設定：主件一個名稱，耗材可多項（例如鋸片、電池），每項可設計量單位；類型為「電池」的耗材由品項選電池種類，同種電池可互相支援。
+  // 每項耗材一張卡片：標題列為「耗材 N」與移除，下方三個欄位並排（窄螢幕換行）。
   function consumableRow(item = {}, owner = '', first = false) {
-    return '<div class="consumable-row"><input type="hidden" name="consumableScope" value="' + text(item.scope || '') + '"' + owner + '>' +
+    return '<div class="consumable-row"><div class="consumable-head"><b>耗材</b>' + (first ? '' : '<button type="button" class="btn small danger" data-consumable-remove>移除</button>') + '</div>' +
+      '<div class="fields"><input type="hidden" name="consumableScope" value="' + text(item.scope || '') + '"' + owner + '>' +
       '<label>耗材項目<input name="consumableName" maxlength="40" placeholder="例如鋸片、電池" value="' + text(item.name || '') + '"' + owner + '></label>' +
       '<label>耗材計量單位<input name="consumableMeasure" maxlength="20" placeholder="留白沿用器材單位" value="' + text(item.measure || '') + '"' + owner + '></label>' +
-      '<label>電池<select name="consumableBattery"' + owner + '>' + option('不是電池', '', item.battery ? '1' : '') + option('是電池（品項選電池種類）', '1', item.battery ? '1' : '') + '</select></label>' +
-      (first ? '<span></span>' : '<button type="button" class="btn small danger" data-consumable-remove>移除</button>') + '</div>';
+      '<label>耗材類型<select name="consumableBattery"' + owner + '>' + option('一般耗材', '', item.battery ? '1' : '') + option('電池（品項再選電池種類）', '1', item.battery ? '1' : '') + '</select></label></div></div>';
   }
   function refillField(group, formId = '', forceOn = false) {
     const owner = formId ? ' form="' + formId + '"' : '';
@@ -959,9 +962,9 @@
     return '<fieldset class="refill-picker" data-owner="' + text(formId) + '"><legend>主件與耗材（選填）</legend><label class="inline"><input type="checkbox" name="hasRefill" data-refill-toggle' + owner + (on ? ' checked' : '') +
       (forceOn ? ' hidden' : '') + '>' + (forceOn ? '' : '有耗材，主件與耗材可分開採購（例如軍刀鋸：鋸機＋鋸片、電池）') + '</label><div class="refill-area"' + (on ? '' : ' hidden') + '>' +
       '<label>主件<input name="baseName" maxlength="40" placeholder="例如鋸機、膠帶台" value="' + text(group?.baseName || '') + '"' + owner + '></label>' +
+      '<p class="help">例如軍刀鋸的耗材有鋸片與電池。電池的耗材類型選「電池」，再到品項以下拉選單指定電池種類（例如 Makita 18V），同種電池可互相支援。</p>' +
       '<div class="consumable-list">' + (list.length ? list : [{}]).map((item, index) => consumableRow(item, owner, index === 0)).join('') + '</div>' +
-      '<button type="button" class="btn small" data-consumable-add>＋ 新增耗材</button>' +
-      '<small class="muted">例如軍刀鋸的耗材有鋸片與電池；電池類請選「是電池」，再到品項以下拉選單指定電池種類（例如 Makita 18V），同種電池可互相支援。</small></div></fieldset>';
+      '<div class="buttons"><button type="button" class="btn small" data-consumable-add>＋ 新增耗材</button></div></div></fieldset>';
   }
   // 耗材清單的新增、移除與電池種類「＋ 新增電池種類…」（全頁只註冊一次）。
   if (!window.femConsumableHandlers) {
@@ -2271,7 +2274,7 @@
       cell('name', '群組名稱', item.name, 'required maxlength="120"') + cell('measure', '計量單位', item.measure, 'required maxlength="20"') +
       cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + variantField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
       [(sortable ? '<button type="button" class="handle row-handle" data-group-drag aria-label="' +
-        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">主件：' + text(item.baseName) + '；耗材：' + text(consumablesOf(item).map(entry => entry.name + (entry.battery ? '（電池）' : '')).join('、')) + '</small>' : '') +
+        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">主件：' + text(item.baseName) + '；耗材：' + text(consumablesOf(item).map(consumableCaption).join('、')) + '</small>' : '') +
         (groupVariants(item.id).length ? '<small class="item-spec">分類：' + text(groupVariants(item.id).map(value => variantNames[value].split('（')[0]).join('、')) + '</small>' : ''), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
         ...(canEdit ? [actions(action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id))] : [])];
     const groupSections = groupsByTag(groupList);
@@ -2298,7 +2301,7 @@
       entry.active ? tag('啟用', 'ok') : tag('停用', true),
       ...(canEdit ? ['<div class="buttons">' + action('改名稱', 'renameBattery', entry.id) + action(entry.active ? '停用' : '啟用', 'toggleBattery', entry.id) +
         (users(entry.id).length ? '' : remove('deleteBattery', entry.id)) + '</div>'] : [])]));
-    return fold('batteries', '電池種類（' + amt(types.length) + '）', stack(help('器材的耗材勾選「是電池」後，品項以下拉選單指定電池種類。同一單位使用同種電池的器材可互相支援，採購需要量取各器材的最大值。') +
+    return fold('batteries', '電池種類（' + amt(types.length) + '）', stack(help('器材的耗材類型選「電池」後，品項以下拉選單指定電池種類。同一單位使用同種電池的器材可互相支援，採購需要量取各器材的最大值。') +
       (canEdit ? '<div class="buttons">' + action('＋ 新增電池種類', 'newBattery', '') + '</div>' : '') +
       table(['電池種類', '使用的品項', '狀態', ...(canEdit ? ['操作'] : [])], rows, '尚未建立電池種類。')), !types.length);
   }

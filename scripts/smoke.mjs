@@ -410,7 +410,7 @@ try {
   await catalogForm.locator('[name="consumableBattery"]').nth(1).selectOption('1');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.getByText('主件：鋸機；耗材：鋸片、電池（電池）', { exact: true }).waitFor();
+  await page.getByText('主件：鋸機；耗材：鋸片、電池', { exact: true }).waitFor();
   await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.getByRole('button', { name: '未設標籤' }).click();
   await catalogForm.getByLabel('模擬封箱膠帶').check();
