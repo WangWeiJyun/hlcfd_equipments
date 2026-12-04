@@ -360,6 +360,17 @@ try {
   await optionForm.locator('[name="partQty"]').first().fill('2');
   await optionForm.locator('[data-item-add]').selectOption('group-carabiner');
   await optionForm.locator('[name="partQty"]').nth(1).fill('2');
+  // 選項內容也可直接新增清單中沒有的器材，已填的內容保留。
+  await optionForm.locator('[data-item-add]').selectOption('__new_group__');
+  await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬選項新器材');
+  await quick.getByLabel('計量單位（例如個、件、公尺）').fill('條');
+  await quick.getByRole('button', { name: '建立器材' }).click();
+  const createdItem = optionForm.locator('.part-row', { hasText: '模擬選項新器材' });
+  await createdItem.waitFor();
+  assert.equal(await optionForm.locator('[name="name"]').inputValue(), '選項二');
+  assert.deepEqual(await optionForm.locator('[name="partQty"]').evaluateAll(fields => fields.map(field => field.value)), ['2', '2', '1']);
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'partQty');
+  await createdItem.getByRole('button', { name: '移除' }).click();
   await optionForm.getByRole('button', { name: '儲存選項' }).click();
   await status('組合選項已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });

@@ -789,7 +789,7 @@
   }
   // 共用的加入器材欄：搜尋後選取即加入清單；已在清單中的器材改為跳到該列數量。
   const itemAdder = prefix => '<div class="item-adder">' + searchBox('<label>加入器材<select data-item-add="' + prefix + '" data-equipment-select>' + option('選擇要加入的器材', '', '') +
-    (prefix === 'set' ? option('＋ 新增器材…', '__new_group__', '') : '') + groupOptgroups(state.data.groups.filter(entry => entry.active), '') + '</select></label>', '搜尋要加入的器材') + '</div>';
+    option('＋ 新增器材…', '__new_group__', '') + groupOptgroups(state.data.groups.filter(entry => entry.active), '') + '</select></label>', '搜尋要加入的器材') + '</div>';
   const rowGroup = row => row.querySelector('[data-item-group]')?.value || '';
   function addPickedItem(select, changed = () => {}) {
     const groupId = select.value;
@@ -2086,7 +2086,7 @@
   const group_ = content => '<div class="fields">' + content + '</div>';
   // 新器材建立後，加到畫面上所有器材選單（不重畫，保留未儲存的內容）。
   function appendGroupOption(created) {
-    document.querySelectorAll('select[data-item-add="set"]').forEach(select => {
+    document.querySelectorAll('select[data-item-add]').forEach(select => {
       searchOptions(select, []);
       nativeOptions.delete(select);
       if (![...select.options].some(entry => entry.value === created.id)) {
@@ -4775,7 +4775,18 @@
       area.querySelectorAll('[name="baseName"], .consumable-row:first-child [name="consumableName"]').forEach(field => { field.required = toggle.checked; });
       if (toggle.checked) area.querySelector('input').focus();
     }));
-    $('#option-form')?.addEventListener('change', event => { const select = event.target.closest('[data-item-add]'); if (select) addPickedItem(select); });
+    // 選項內容的加入器材：清單中沒有的器材可選「＋ 新增器材…」直接建立後加入，未儲存的選項內容保持不變。
+    $('#option-form')?.addEventListener('change', async event => {
+      const select = event.target.closest('[data-item-add]');
+      if (!select) return;
+      if (select.value !== '__new_group__') { addPickedItem(select); return; }
+      select.value = '';
+      const created = await openQuick('group', { tags: kitOf(partOf(state.optionEditor?.partId)?.kitId)?.tag || '' });
+      if (!created) return;
+      appendGroupOption(created);
+      select.value = created.id;
+      addPickedItem(select);
+    });
     bindItemOrder($('#option-items'));
     $('#option-items')?.addEventListener('click', event => {
       if (!event.target.closest('[data-part-remove]')) return;
