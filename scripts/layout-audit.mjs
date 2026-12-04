@@ -102,7 +102,39 @@ function inspect() {
     }
   }
 
-  // 4. 不超出容器：元素不得超出所屬面板或捲動容器，整頁不得橫向捲動。
+  // 4. 表格列：同一列各格的輸入欄（每格一個時）高度與上下緣一致（避免展開鈕把輸入欄擠到上一行）；未合併的列各格與表頭欄位左右對齊。
+  for (const table of document.querySelectorAll('table')) {
+    if (!shown(table)) continue;
+    const heads = [...(table.tHead?.rows[0]?.cells || [])].map(cell => cell.getBoundingClientRect());
+    for (const tr of table.tBodies.length ? [...table.tBodies].flatMap(body => [...body.rows]) : []) {
+      // 手機版把列改成卡片（非 table-row）時，欄位本來就上下排列，不檢查。
+      if (!shown(tr) || getComputedStyle(tr).display !== 'table-row') continue;
+      // 只比較「一格一個輸入欄」的格子（試算表式的列）；格子裡本身是小表單（多個輸入欄上下排）的不比較。
+      const controls = [...tr.cells].map(cell => [...cell.querySelectorAll(controlSelector)].filter(control => shown(control) && control.closest('tr') === tr && !control.closest('.row-editor, [data-layout-free]')))
+        .filter(list => list.length === 1).map(([control]) => control);
+      const [first, ...rest] = controls;
+      const base = first?.getBoundingClientRect();
+      for (const control of rest) {
+        const box = control.getBoundingClientRect();
+        if (Math.abs(box.top - base.top) > tolerance || Math.abs(box.height - base.height) > tolerance) {
+          issues.add('表格同一列的輸入欄沒有對齊：' + describe(first) + '／' + describe(control));
+          break;
+        }
+      }
+      const cells = [...tr.cells];
+      if (heads.length && cells.length === heads.length) {
+        cells.forEach((cell, index) => {
+          if (!shown(cell)) return;
+          const box = cell.getBoundingClientRect();
+          if (Math.abs(box.left - heads[index].left) > tolerance || Math.abs(box.width - heads[index].width) > tolerance) {
+            issues.add('表格欄位沒有對齊表頭：' + describe(cell) + ' 第 ' + (index + 1) + ' 欄');
+          }
+        });
+      }
+    }
+  }
+
+  // 5. 不超出容器：元素不得超出所屬面板或捲動容器，整頁不得橫向捲動。
   const clipOf = element => {
     for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
       const style = getComputedStyle(node);
