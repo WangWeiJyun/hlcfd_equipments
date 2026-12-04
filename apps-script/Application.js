@@ -402,7 +402,8 @@ function createFEMApp_() {
         group.refillMeasure.length <= 20 && (!group.refillMeasure || group.refillName), '備份器材的主件與耗材名稱有誤。');
       const list = FEM.consumablesOf(group);
       FEM.ensure(!group.consumables || (list.length && list.length <= 10 && list[0].scope === 'REFILL' && list[0].name === group.refillName &&
-        list.every(item => FEM.isRefill(item.scope) && typeof item.name === 'string' && item.name && item.name.length <= 40 && typeof item.battery === 'boolean') &&
+        list.every(item => FEM.isRefill(item.scope) && typeof item.name === 'string' && item.name && item.name.length <= 40 && typeof item.battery === 'boolean' &&
+          (item.accessory === undefined || (typeof item.accessory === 'boolean' && !(item.accessory && item.battery)))) &&
         new Set(list.map(item => item.scope)).size === list.length), '備份器材的耗材清單有誤。');
     }
     const batteries = new Set(data.BatteryTypes.map(entry => entry.id));

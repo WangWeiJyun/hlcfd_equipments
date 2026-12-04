@@ -2,8 +2,9 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', searches: {}, personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', itemKit: '', receiptPlan: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', searches: {}, personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', optionEditor: null, inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, itemSheet: false, personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', itemKit: '', receiptPlan: '', mapKit: null, mapBasis: 'rec', mapYear: 0, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', demand: null, user: null, busy: false });
   const state = initialState();
+  try { state.itemSheet = localStorage.getItem('fem-item-sheet') === '1'; } catch { /* 預設不開表格編輯。 */ }
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = taipeiDate.format(new Date());
@@ -770,14 +771,14 @@
   function itemRowFor(groupId = '', entry = { full: 1 }, prefix = 'part') {
     const group = groupOf(groupId);
     const split = Boolean(group?.baseName) && entry.full === undefined;
-    const qty = (scope, value) => '<label class="qty-pair"><span>' + text(scope === 'BASE' ? '主件：' + group.baseName : '耗材：' + (consumableOf(groupId, scope)?.name || '')) + '</span>' +
+    const qty = (scope, value) => '<label class="qty-pair"><span>' + text(scope === 'BASE' ? '主件：' + group.baseName : refillWord(groupId, scope) + '：' + (consumableOf(groupId, scope)?.name || '')) + '</span>' +
       '<input name="' + prefix + 'Part" data-item-scope="' + text(scope) + '" type="number" step="1" min="0" max="10000" value="' + text(value ?? 0) + '" aria-label="' + text(kitPartName(groupId, scope)) + '每組數量"></label>';
     const quantities = split ? partScopes(groupId).map(scope => qty(scope, entry.scopes?.[scope])).join('')
       : input(prefix + 'Qty', '數量', entry.full ?? 1, 'number', 'required step="1" min="1" max="10000"');
     const tools = !groupId ? '' : !group?.baseName
       ? '<button type="button" class="link-button" data-item-set-refill title="設定主件與耗材後，可分開填數量">＋ 設定耗材</button>'
       : split ? '<button type="button" class="link-button" data-item-full>改為全套（同一數量）</button>'
-        : '<button type="button" class="link-button" data-item-split>分開設定主件、耗材數量</button>';
+        : '<button type="button" class="link-button" data-item-split>分開設定主件、' + partWords(groupId) + '數量</button>';
     // 每列只顯示器材名稱；加入器材改用清單下方共用的搜尋欄（itemAdder），不再每列各有一個搜尋欄。
     return '<div class="part-row' + (split ? ' split' : '') + '"><input type="hidden" name="' + prefix + 'Group" value="' + text(groupId) + '" data-item-group>' +
       '<span class="part-row-name">' + text(group?.name || '—') + (group?.measure ? '<small class="muted">' + text(group.measure) + '</small>' : '') + '</span>' +
@@ -806,14 +807,15 @@
       notify('「' + (groupOf(groupId)?.name || '') + '」已在清單中，請直接修改數量。');
       return;
     }
-    list.insertAdjacentHTML('beforeend', itemRowFor(groupId, groupOf(groupId)?.baseName ? splitEntry(groupId, 1) : { full: 1 }, select.dataset.itemAdd));
+    // 只有配件（平常隨主件購買）的器材預設為全套；有耗材時主件、耗材分開，配件預設 0。
+    list.insertAdjacentHTML('beforeend', itemRowFor(groupId, defaultScopes(groupId)[0] ? splitEntry(groupId, 1) : { full: 1 }, select.dataset.itemAdd));
     const row = list.lastElementChild;
     changed(row);
     quantity(row).focus();
     quantity(row).select();
   }
-  // 主件與各耗材分開，預設都沿用原本的數量。
-  const splitEntry = (groupId, quantity) => ({ scopes: Object.fromEntries(partScopes(groupId).map(scope => [scope, quantity])) });
+  // 主件與各耗材分開，預設都沿用原本的數量；配件平常隨主件購買，預設 0（遺失時再填）。
+  const splitEntry = (groupId, quantity) => ({ scopes: Object.fromEntries(partScopes(groupId).map(scope => [scope, isAccessory(groupId, scope) ? 0 : quantity])) });
   // 舊呼叫：單一數量與購買內容（主件或耗材時以分開模式呈現，另一邊為 0）。
   function itemRow(groupId = '', quantity = 1, prefix = 'part', scope = '') {
     return itemRowFor(groupId, scope ? { scopes: { [scope]: quantity } } : { full: quantity }, prefix);
@@ -956,6 +958,7 @@
   const groupOf = id => state.data.groups.find(group => group.id === id);
   const hasRefill = id => Boolean(groupOf(id)?.baseName);
   const scopeNames = { '': '全套', REFILL: '只買耗材', BASE: '只買主件' };
+  // 耗材清單中標為配件（accessory）的項目：平常隨主件購買，遺失或損壞時才單獨補買，例如油壓三合一的延長管。
   // 一項器材可有多種耗材（例如軍刀鋸：鋸片、電池）：第一項的購買內容為 REFILL，其餘為 REFILL:2、REFILL:3…（與伺服器相同）。
   function consumablesOf(group) {
     if (!group?.baseName) return [];
@@ -967,10 +970,23 @@
   const isRefill = scope => /^REFILL(:\d+)?$/.test(scope || '');
   const consumableOf = (groupId, scope) => consumablesOf(groupOf(groupId)).find(item => item.scope === scope) || null;
   const partScopes = groupId => hasRefill(groupId) ? ['BASE', ...consumablesOf(groupOf(groupId)).map(item => item.scope)] : [''];
+  const isAccessory = (groupId, scope) => Boolean(consumableOf(groupId, scope)?.accessory);
+  const refillWord = (groupId, scope) => isAccessory(groupId, scope) ? '配件' : '耗材';
+  // 器材的耗材設定用語：只有配件時稱「配件」，兩種都有時稱「耗材、配件」。
+  const partWords = groupId => {
+    const list = consumablesOf(groupOf(groupId));
+    const accessories = list.filter(item => item.accessory).length;
+    return !accessories ? '耗材' : accessories === list.length ? '配件' : '耗材、配件';
+  };
+  // 新加入時的預設購買內容：有耗材時主件與各耗材分列；只有配件時用一列全套（配件隨主件購買）。
+  const defaultScopes = groupId => {
+    const refills = consumablesOf(groupOf(groupId)).filter(item => !item.accessory).map(item => item.scope);
+    return refills.length ? ['BASE', ...refills] : [''];
+  };
   const scopeLabel = (groupId, scope) => {
     const group = groupOf(groupId);
     if (!group?.baseName) return '';
-    return isRefill(scope) ? '只買耗材：' + (consumableOf(groupId, scope)?.name || group.refillName) : scope === 'BASE' ? '只買主件：' + group.baseName :
+    return isRefill(scope) ? '只買' + refillWord(groupId, scope) + '：' + (consumableOf(groupId, scope)?.name || group.refillName) : scope === 'BASE' ? '只買主件：' + group.baseName :
       '全套：' + group.baseName + '＋' + consumablesOf(group).map(item => item.name).join('＋');
   };
   const purchaseKey = (id, scope) => scope ? id + '|' + scope : id;
@@ -985,6 +1001,12 @@
     scope === 'REFILL' ? item?.refillPrice : scope === 'BASE' ? item?.basePrice : item?.price;
   // 耗材名稱：類型為電池但名稱沒有「電池」時才加註，避免出現「電池（電池）」。
   const consumableCaption = entry => entry.name + (entry.battery && !entry.name.includes('電池') ? '（電池）' : '');
+  // 器材清冊的主件摘要，例如「主件：鋸機；耗材：鋸片、電池；配件：收納箱」。
+  const partSummary = group => {
+    const list = consumablesOf(group);
+    const names = accessory => list.filter(entry => Boolean(entry.accessory) === accessory).map(consumableCaption).join('、');
+    return ['主件：' + group.baseName, names(false) && '耗材：' + names(false), names(true) && '配件：' + names(true)].filter(Boolean).join('；');
+  };
   const batteryName = id => state.data.batteryTypes?.find(entry => entry.id === id)?.name || '';
   const scopeTag = entry => entry.groupId && hasRefill(entry.groupId) ? ' ' + tag(scopeLabel(entry.groupId, entry.scope || ''), entry.scope ? 'kind' : 'set') : '';
   const scopeSelect = (name, groupId, selected) => '<label>購買內容<select name="' + name + '">' + ['', 'BASE', ...consumablesOf(groupOf(groupId)).map(item => item.scope)].map(scope =>
@@ -992,22 +1014,25 @@
   // 耗材設定：主件一個名稱，耗材可多項（例如鋸片、電池），每項可設計量單位；類型為「電池」的耗材由品項選電池種類，同種電池可互相支援。
   // 每項耗材一張卡片：標題列為「耗材 N」與移除，下方三個欄位並排（窄螢幕換行）。
   function consumableRow(item = {}, owner = '', first = false) {
-    return '<div class="consumable-row"><div class="consumable-head"><b>耗材</b>' + (first ? '' : '<button type="button" class="btn small danger" data-consumable-remove>移除</button>') + '</div>' +
+    const kind = item.battery ? '1' : item.accessory ? 'A' : '';
+    return '<div class="consumable-row"><div class="consumable-head"><b>耗材或配件</b>' + (first ? '' : '<button type="button" class="btn small danger" data-consumable-remove>移除</button>') + '</div>' +
       '<div class="fields"><input type="hidden" name="consumableScope" value="' + text(item.scope || '') + '"' + owner + '>' +
-      '<label>耗材項目<input name="consumableName" maxlength="40" placeholder="例如鋸片、電池" value="' + text(item.name || '') + '"' + owner + '></label>' +
-      '<label>耗材計量單位<input name="consumableMeasure" maxlength="20" placeholder="留白沿用器材單位" value="' + text(item.measure || '') + '"' + owner + '></label>' +
-      '<label>耗材類型<select name="consumableBattery"' + owner + '>' + option('一般耗材', '', item.battery ? '1' : '') + option('電池（品項再選電池種類）', '1', item.battery ? '1' : '') + '</select></label></div></div>';
+      '<label>耗材／配件項目<input name="consumableName" maxlength="40" placeholder="例如鋸片、電池、延長管" value="' + text(item.name || '') + '"' + owner + '></label>' +
+      '<label>耗材／配件計量單位<input name="consumableMeasure" maxlength="20" placeholder="留白沿用器材單位" value="' + text(item.measure || '') + '"' + owner + '></label>' +
+      '<label>類型<select name="consumableBattery"' + owner + '>' + option('一般耗材', '', kind) + option('電池（品項再選電池種類）', '1', kind) +
+      option('配件（遺失時才補買）', 'A', kind) + '</select></label></div></div>';
   }
   function refillField(group, formId = '', forceOn = false) {
     const owner = formId ? ' form="' + formId + '"' : '';
     const on = forceOn || Boolean(group?.baseName);
     const list = consumablesOf(group);
-    return '<fieldset class="refill-picker" data-owner="' + text(formId) + '"><legend>主件與耗材（選填）</legend><label class="inline"><input type="checkbox" name="hasRefill" data-refill-toggle' + owner + (on ? ' checked' : '') +
-      (forceOn ? ' hidden' : '') + '>' + (forceOn ? '' : '有耗材，主件與耗材可分開採購（例如軍刀鋸：鋸機＋鋸片、電池）') + '</label><div class="refill-area"' + (on ? '' : ' hidden') + '>' +
+    return '<fieldset class="refill-picker" data-owner="' + text(formId) + '"><legend>主件與耗材、配件（選填）</legend><label class="inline"><input type="checkbox" name="hasRefill" data-refill-toggle' + owner + (on ? ' checked' : '') +
+      (forceOn ? ' hidden' : '') + '>' + (forceOn ? '' : '有耗材或配件，主件與耗材、配件可分開採購（例如軍刀鋸：鋸機＋鋸片、電池）') + '</label><div class="refill-area"' + (on ? '' : ' hidden') + '>' +
       '<label>主件<input name="baseName" maxlength="40" placeholder="例如鋸機、膠帶台" value="' + text(group?.baseName || '') + '"' + owner + '></label>' +
-      '<p class="help">例如軍刀鋸的耗材有鋸片與電池。電池的耗材類型選「電池」，再到品項以下拉選單指定電池種類（例如 Makita 18V），同種電池可互相支援。</p>' +
+      '<p class="help">例如軍刀鋸的耗材有鋸片與電池。電池的類型選「電池」，再到品項以下拉選單指定電池種類（例如 Makita 18V），同種電池可互相支援。' +
+      '平常隨主件一起購買、遺失或損壞時才單獨補買的（例如油壓三合一的延長管），類型選「配件」：加入系統時預設為全套，需要時再填「只買配件」。</p>' +
       '<div class="consumable-list">' + (list.length ? list : [{}]).map((item, index) => consumableRow(item, owner, index === 0)).join('') + '</div>' +
-      '<div class="buttons"><button type="button" class="btn small" data-consumable-add>＋ 新增耗材</button></div></div></fieldset>';
+      '<div class="buttons"><button type="button" class="btn small" data-consumable-add>＋ 新增耗材或配件</button></div></div></fieldset>';
   }
   // 耗材清單的新增、移除與電池種類「＋ 新增電池種類…」（全頁只註冊一次）。
   if (!window.femConsumableHandlers) {
@@ -1060,7 +1085,7 @@
     const scopes = f.getAll('consumableScope');
     const measures = f.getAll('consumableMeasure');
     const batteries = f.getAll('consumableBattery');
-    const consumables = f.getAll('consumableName').map((name, index) => ({ scope: scopes[index] || '', name: String(name).trim(), measure: String(measures[index] || '').trim(), battery: batteries[index] === '1' }))
+    const consumables = f.getAll('consumableName').map((name, index) => ({ scope: scopes[index] || '', name: String(name).trim(), measure: String(measures[index] || '').trim(), battery: batteries[index] === '1', accessory: batteries[index] === 'A' }))
       .filter(item => item.name);
     return { baseName: String(f.get('baseName') || '').trim(), consumables };
   };
@@ -1172,10 +1197,10 @@
   const kitPartName = (id, scope) => {
     const group = groupOf(id);
     if (!group?.baseName) return label(state.data.groups, id);
-    return group.name + '｜' + (isRefill(scope) ? '耗材：' + (consumableOf(id, scope)?.name || group.refillName) : scope === 'BASE' ? '主件：' + group.baseName : '全套（' + [group.baseName, ...consumablesOf(group).map(item => item.name)].join('＋') + '）');
+    return group.name + '｜' + (isRefill(scope) ? refillWord(id, scope) + '：' + (consumableOf(id, scope)?.name || group.refillName) : scope === 'BASE' ? '主件：' + group.baseName : '全套（' + [group.baseName, ...consumablesOf(group).map(item => item.name)].join('＋') + '）');
   };
   const refillTools = (id, scope) => scope ? '' : hasRefill(id)
-    ? '<button type="button" class="link-button" data-split-refill>改為主件、耗材分開設定數量</button>'
+    ? '<button type="button" class="link-button" data-split-refill>改為主件、' + partWords(id) + '分開設定數量</button>'
     : '<button type="button" class="link-button" data-set-refill="' + text(id) + '">＋ 設定耗材（主件與耗材分開設數量）</button>';
   function groupRow(part, groupId, canEdit, scope = part?.scope || '') {
     const id = part?.groupId || groupId;
@@ -1342,7 +1367,7 @@
     const sections = groupsByTag(state.data.groups.filter(group => group.active)).sort(([a], [b]) => Number(own.includes(b)) - Number(own.includes(a)));
     return sections.length ? sections.map(([name, list]) => '<fieldset class="tag-picker" data-pick-section data-search-section><legend>' + text(name) + '</legend><div class="checklist">' +
       list.map(group => '<label class="inline" data-pick-name="' + text(group.name) + '"' + matchAttr(componentFields(group.id)) + '><input type="checkbox" data-pick-group="' + text(group.id) + '" aria-label="' + text(group.name) + '">' +
-        '<span>' + text(group.name) + (group.baseName ? '<small class="item-spec">主件＋' + amt(consumablesOf(group).length) + ' 種耗材分列</small>' : '') + '<small class="pick-added" hidden>已在大清冊</small></span></label>').join('') +
+        '<span>' + text(group.name) + (group.baseName ? '<small class="item-spec">' + (defaultScopes(group.id)[0] ? '主件＋' + amt(defaultScopes(group.id).length - 1) + ' 種耗材分列' : '全套（配件隨主件）') + '</small>' : '') + '<small class="pick-added" hidden>已在大清冊</small></span></label>').join('') +
       '</div></fieldset>').join('') : '<p class="muted">尚無啟用的器材，請按「＋ 新增器材…」。</p>';
   }
   const groupPicker = kit => '<details class="group-picker" data-group-picker data-kit-tags="' + text(kit.tag || '') + '"><summary class="btn">＋ 加入器材（可複選）</summary><div class="group-picker-body">' +
@@ -1402,7 +1427,8 @@
         const skipped = [];
         const first = body.children.length;
         for (const groupId of ids) {
-          const missing = partScopes(groupId).filter(scope => !rowOf(groupId, scope));
+          // 有耗材時加入主件、耗材分列；只有配件時加入一列全套。配件需單獨補買時再按「改為主件、配件分開設定數量」。
+          const missing = defaultScopes(groupId).filter(scope => !rowOf(groupId, scope));
           if (!missing.length) { skipped.push(label(state.data.groups, groupId)); continue; }
           body.insertAdjacentHTML('beforeend', missing.map(scope => groupRow(null, groupId, true, scope)).join(''));
         }
@@ -1456,11 +1482,12 @@
       const splitRow = row => {
         const groupId = row.dataset.group;
         const quantities = Object.fromEntries([1, 2, 3].map(level => ['q' + level, Number(row.querySelector('[name="q' + level + '"]').value) || 0]));
-        const scopes = partScopes(groupId).filter(scope => !rowOf(groupId, scope));
+        // 配件平常隨主件購買，有耗材時只分出主件與耗材；只有配件的器材才分出配件列。
+        const scopes = (defaultScopes(groupId)[0] ? defaultScopes(groupId) : partScopes(groupId)).filter(scope => !rowOf(groupId, scope));
         row.insertAdjacentHTML('afterend', scopes.map(scope => groupRow({ ...quantities, groupId, scope }, groupId, true, scope)).join(''));
         if (row.dataset.part) removed.add(row.dataset.part);
         row.remove();
-        notify('已改為主件、耗材兩列，請調整各級數量後按「儲存大清冊」。');
+        notify('已改為主件、' + partWords(groupId) + '分列，請調整各級數量後按「儲存大清冊」。');
       };
       grid.querySelector('[data-add-set]')?.addEventListener('click', () => {
         clearEmpty();
@@ -2029,7 +2056,7 @@
     const fields = kind === 'group' ?
       '<h2>新增器材</h2>' + input('name', '名稱（例如軟式擔架）', '', 'text', 'required maxlength="120"') + input('measure', '計量單位（例如個、件、公尺）', '', 'text', 'required maxlength="20"') +
         tagField('標籤（可複選）', context.tags || '') + variantField(null) + refillField(null) :
-      kind === 'refill' ? '<h2>設定耗材：' + text(group?.name || '') + '</h2>' + help('例如軍刀鋸：主件鋸機，耗材鋸片、電池。設定後大清冊改為主件與各耗材分列，各級數量分開填；採購與需求填報也可只買主件或某項耗材。') +
+      kind === 'refill' ? '<h2>設定耗材：' + text(group?.name || '') + '</h2>' + help('例如軍刀鋸：主件鋸機，耗材鋸片、電池。設定後大清冊改為主件與各耗材分列，各級數量分開填；採購與需求填報也可只買主件或某項耗材。平常隨主件購買、遺失才補買的（例如延長管）類型選「配件」。') +
         refillField(group, '', true) :
       kind === 'battery' ? '<h2>' + (context.battery ? '修改電池種類' : '新增電池種類') + '</h2>' + help('例如 3 號電池（AA）、Makita 18V。名稱比對時忽略大小寫與空白，已有相同種類時請直接選用。') +
         input('name', '電池種類名稱', context.battery?.name || '', 'text', 'required maxlength="120"') :
@@ -2300,7 +2327,27 @@
     };
     const addButton = (caption, command, type) => canEdit ? '<button type="button" class="btn small add" data-action="' + command + '" data-id="' + type + '">＋ ' + text(caption) + '</button>' : '';
     const titled = (title, tools, content) => '<section class="panel"><div class="title-row"><h2>' + text(title) + '</h2>' + tools + '</div>' + content + '</section>';
-    const equipment = titled('品項', addButton('新增品項', 'newCatalog', 'Equipment'), table(itemHeaders, itemList.map(item => matchedRow(equipmentFields(item), editingItem(item.id) ? itemEditor(item) :
+    // 表格編輯（像試算表）：品牌、型號、名稱、規格、器材、單價、種類、啟用直接在格內修改，離開欄位即儲存；其他欄位按「詳細編輯」。
+    const sheetOn = canEdit && state.itemSheet;
+    const sheetTool = canEdit ? '<button type="button" class="btn small" data-action="toggleItemSheet" aria-pressed="' + sheetOn + '">' + (sheetOn ? '完成表格編輯' : '表格編輯') + '</button>' : '';
+    const sheetInput = (item, key, value, attrs = '') => '<input class="sheet-input" data-sheet="' + key + '" value="' + text(value ?? '') + '" data-original="' + text(value ?? '') + '" aria-label="' +
+      text(equipmentLabel(item) + '的' + sheetNames[key]) + '" ' + attrs + '>';
+    const sheetSelect = (item, key, value, options) => '<select class="sheet-input" data-sheet="' + key + '" data-original="' + text(value) + '" aria-label="' + text(equipmentLabel(item) + '的' + sheetNames[key]) + '">' + options + '</select>';
+    const sheetGroup = item => {
+      const ids = groupIdsOf(item);
+      if (ids.length > 1) return '<span class="note-text">' + text(ids.map(id => label(data.groups, id)).join('、')) + '</span><small class="muted">多個器材，請按「詳細編輯」</small>';
+      return sheetSelect(item, 'groupId', ids[0] || '', option('未分組', '', ids[0] || '') + groupOptgroups(data.groups.filter(group => group.active || group.id === ids[0]), ids[0] || ''));
+    };
+    const sheetRow = item => ({ content: [sheetInput(item, 'brand', item.brand, 'maxlength="120"'), sheetInput(item, 'model', item.model, 'maxlength="120"'), sheetInput(item, 'name', item.name, 'maxlength="120"'),
+      sheetInput(item, 'spec', item.spec, 'maxlength="200"'), sheetGroup(item), sheetInput(item, 'price', item.price, 'type="number" inputmode="numeric" min="0" max="1000000000" step="1" required'),
+      sheetSelect(item, 'category', categoryOf(item), option('未分類', '', categoryOf(item)) + Object.entries(categoryNames).map(([value, name]) => option(name, value, categoryOf(item))).join('')),
+      '<label class="sheet-check"><input type="checkbox" data-sheet="active" data-original="' + equipmentActive(item) + '"' + (equipmentActive(item) ? ' checked' : '') + ' aria-label="' + text(equipmentLabel(item)) + '啟用">啟用</label>',
+      actions(photoButton('item', item.id), action('詳細編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id))], match: matchAttr(equipmentFields(item)) + ' data-sheet-row="' + text(item.id) + '"' });
+    const sheetHeaders = ['品牌', '型號', '名稱（副廠時填）', '規格', '器材', '參考單價（元）', '種類', '狀態', '操作'];
+    const sheet = () => help('點格子直接修改，離開欄位即自動儲存；Enter 移到下一列同一欄，Esc 還原這格。標籤、尺寸、顏色、耗材單價與備註請按「詳細編輯」。') +
+      table(sheetHeaders, itemList.map(item => editingItem(item.id) ? matchedRow(equipmentFields(item), itemEditor(item)) : sheetRow(item)), '目前沒有資料。', 'sheet-table item-sheet', '品項表格編輯');
+    const equipment = sheetOn ? titled('品項', '<div class="buttons">' + sheetTool + addButton('新增品項', 'newCatalog', 'Equipment') + '</div>', sheet()) :
+      titled('品項', '<div class="buttons">' + sheetTool + addButton('新增品項', 'newCatalog', 'Equipment') + '</div>', table(itemHeaders, itemList.map(item => matchedRow(equipmentFields(item), editingItem(item.id) ? itemEditor(item) :
       [itemCell(item), item.spec ? '<span class="note-text">' + text(item.spec) + '</span>' : '—', groupIdsOf(item).length ? groupIdsOf(item).map(id => text(label(data.groups, id)) + (modelRank(item, id) ? ' ' + rankTag(modelRank(item, id)) : '')).join('、') : tag('未分組', 'warn'), priceCell(item), categoryTag(item), equipmentActive(item) ? tag('啟用') : tag('停用', true),
         canEdit ? actions(photoButton('item', item.id), action('編輯', 'editEquipment', item.id), remove('deleteEquipment', item.id)) : photoButton('item', item.id) || '—'])), '目前沒有資料。', 'item-table'));
     // 器材表依標籤分段；同一群組可能出現在多個標籤下，就地編輯欄位只在第一次出現時顯示，避免表單欄位重複。
@@ -2316,7 +2363,7 @@
       cell('name', '群組名稱', item.name, 'required maxlength="120"') + cell('measure', '計量單位', item.measure, 'required maxlength="20"') +
       cell('note', '備註', item.note, 'maxlength="500"') + '</div>' + '<div class="editor-sides">' + tagField('標籤', item.tag, 'row-edit') + refillField(item, 'row-edit') + variantField(item, 'row-edit') + '</div>' + rowButtons + '</div>' } :
       [(sortable ? '<button type="button" class="handle row-handle" data-group-drag aria-label="' +
-        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">主件：' + text(item.baseName) + '；耗材：' + text(consumablesOf(item).map(consumableCaption).join('、')) + '</small>' : '') +
+        text('調整「' + item.name + '」順序') + '" title="按住拖曳，或用上下鍵調整順序">⠿</button> ' : '') + text(item.name) + (item.baseName ? '<small class="item-spec">' + text(partSummary(item)) + '</small>' : '') +
         (groupVariants(item.id).length ? '<small class="item-spec">分類：' + text(groupVariants(item.id).map(value => variantNames[value].split('（')[0]).join('、')) + '</small>' : '') + rankLine(item), item.tag ? tagChips(item.tag) : '—', text(item.measure), item.note ? '<span class="note-text">' + text(item.note) + '</span>' : '—', item.active ? tag('啟用') : tag('停用', true),
         canEdit ? actions(photoButton('group', item.id), rankButton(item), action('編輯', 'editGroups', item.id), remove('deleteGroups', item.id)) : photoButton('group', item.id) || '—'];
     const groupSections = groupsByTag(groupList);
@@ -2347,6 +2394,93 @@
       (canEdit ? '<div class="buttons">' + action('＋ 新增電池種類', 'newBattery', '') + '</div>' : '') +
       table(['電池種類', '使用的品項', '狀態', ...(canEdit ? ['操作'] : [])], rows, '尚未建立電池種類。')), !types.length);
   }
+
+  // 品項表格編輯：每格離開即儲存。存檔依序在背景送出、不重畫畫面，避免正在輸入的格子被換掉；
+  // 每次以整列目前的值送出，連續修改同一列的多格也不會互相覆蓋。
+  const sheetNames = { brand: '品牌', model: '型號', name: '名稱', spec: '規格', groupId: '器材', price: '參考單價', category: '種類', active: '啟用' };
+  let sheetChain = Promise.resolve();
+  let sheetQueued = 0;
+  window.addEventListener('beforeunload', event => { if (sheetQueued) event.preventDefault(); });
+  function sheetPayload(row) {
+    const item = state.data.equipment.find(entry => entry.id === row.dataset.sheetRow);
+    if (!item) return null;
+    const value = key => row.querySelector('[data-sheet="' + key + '"]');
+    const group = value('groupId');
+    return { table: 'Equipment', id: item.id, brand: value('brand').value.trim(), model: value('model').value.trim(), name: value('name').value.trim(), spec: value('spec').value.trim(),
+      price: Number(value('price').value), category: value('category').value, active: value('active').checked, ...(group ? { groupIds: group.value ? [group.value] : [] } : {}) };
+  }
+  // 存檔前先檢查整列，錯誤一次列出並標示欄位。
+  function sheetErrors(row) {
+    const field = key => row.querySelector('[data-sheet="' + key + '"]');
+    const errors = [];
+    const mark = (key, message) => { field(key).setAttribute('aria-invalid', 'true'); errors.push(message); };
+    row.querySelectorAll('[aria-invalid]').forEach(entry => entry.removeAttribute('aria-invalid'));
+    if (!(field('brand').value.trim() && field('model').value.trim()) && !field('name').value.trim()) {
+      errors.push('請填寫品牌與型號；副廠或沒有正式品牌型號時，請填寫名稱');
+      ['brand', 'model', 'name'].filter(key => !field(key).value.trim()).forEach(key => field(key).setAttribute('aria-invalid', 'true'));
+    }
+    const price = field('price');
+    if (!price.value.trim() || !price.validity.valid) mark('price', '參考單價請填 0 至 1,000,000,000 的整數');
+    else if (Number(price.value) > 0 && Number(price.value) < 10000 && field('category').value === 'PROPERTY') mark('category', '單價未滿 1 萬元，種類請改選物品－消耗品或物品－非消耗品');
+    return errors;
+  }
+  function bindItemSheet() {
+    const sheet = $('.item-sheet');
+    if (!sheet) return;
+    const fieldsOf = row => [...row.querySelectorAll('.sheet-input')];
+    sheet.addEventListener('change', event => {
+      const field = event.target.closest('[data-sheet]');
+      if (!field) return;
+      const row = field.closest('tr');
+      const caption = equipmentLabel(state.data.equipment.find(entry => entry.id === row.dataset.sheetRow));
+      const errors = sheetErrors(row);
+      if (errors.length) { notify('「' + caption + '」' + errors.join('；') + '。', true); return; }
+      sheetQueued++;
+      row.classList.add('sheet-saving');
+      notify('正在儲存…');
+      sheetChain = sheetChain.then(async () => {
+        try {
+          const payload = sheetPayload(row);
+          if (!payload) return;
+          fresh = null;
+          const saved = await call('saveCatalog', payload);
+          if (fresh) { state.data = fresh; fresh = null; }
+          // 單價 1 萬元以上自動改為財產：依伺服器存好的資料更新種類，原始值改為已存的值（Esc 還原到此）。
+          const category = row.querySelector('[data-sheet="category"]');
+          if (category && category.value === category.dataset.original) category.value = categoryOf(saved);
+          row.querySelectorAll('[data-sheet]').forEach(entry => { entry.dataset.original = entry.type === 'checkbox' ? String(entry.checked) : entry.value; });
+          row.classList.remove('sheet-error');
+          notify('「' + equipmentLabel(saved) + '」已儲存。');
+        } catch (error) {
+          row.classList.add('sheet-error');
+          field.setAttribute('aria-invalid', 'true');
+          notify('「' + caption + '」未儲存：' + (error.message || '系統操作失敗。'), true);
+        } finally {
+          sheetQueued--;
+          row.classList.remove('sheet-saving');
+        }
+      });
+    });
+    sheet.addEventListener('keydown', event => {
+      const field = event.target.closest('.sheet-input');
+      if (!field) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (field.value !== field.dataset.original) { field.value = field.dataset.original; field.dispatchEvent(new Event('change', { bubbles: true })); }
+        return;
+      }
+      // Enter：與試算表相同，移到下一列（Shift＋Enter 為上一列）的同一欄。
+      if (event.key !== 'Enter' || field.tagName === 'SELECT') return;
+      event.preventDefault();
+      const rows = [...sheet.querySelectorAll('tr[data-sheet-row]')].filter(row => !row.hidden && row.offsetParent);
+      const index = fieldsOf(field.closest('tr')).indexOf(field);
+      const next = rows[rows.indexOf(field.closest('tr')) + (event.shiftKey ? -1 : 1)];
+      const target = next && fieldsOf(next)[index];
+      if (target) { target.focus(); target.select?.(); } else field.blur();
+    });
+  }
+  // 離開表格編輯或切換分頁前，等背景存檔完成再重畫。
+  const sheetSettled = () => sheetChain;
 
   function bindGroupOrder() {
     const table = $('.group-table');
@@ -3694,7 +3828,7 @@
         unitQtyGrid() + '</details>' +
         '<div id="clear-item-filter" hidden><button type="button" class="btn small">取消帶入，顯示全部品項</button></div>' +
         help('備品含在採購數量內，例如採購 10 條其中備品 2 條；系統需要量只計非備品，備品配發時另外記錄去向。') +
-        help('同一器材限選一款；有耗材的器材可另外選「只買耗材」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') +
+        help('同一器材限選一款；有耗材或配件的器材可另外選「只買耗材」「只買配件」或「只買主件」。選擇同群組的其他品牌或型號時，會替換原選品。') +
         help('採購單價預設為該品項的最新價格；改填的單價會成為最新價格，同步到器材主清冊與其他草稿採購案（已確認的採購案不變）。選品可超過預算，確認採購時須在預算內。') + '<div>' + btn('儲存選品', 'primary') + '</div>')) : '';
       const lines = data.planKits.filter(line => line.planId === plan.id);
       const needs = planNeedsOf(plan.id);
@@ -3752,7 +3886,7 @@
         amt(entry.quantity) + ' ' + text(purchaseMeasure(entry.groupId, entry.scope)),
         action('帶入選品', 'fillNeed', purchaseKey(entry.groupId, entry.scope) + '|demands')
       ])) : [];
-      const refillPanel = refillRows.length ? panel('年度耗材需求', table(['器材', '購買內容', '需求數量', '操作'], refillRows)) : '';
+      const refillPanel = refillRows.length ? panel(refillDemand(plan).some(entry => isAccessory(entry.groupId, entry.scope)) ? '年度耗材、配件需求' : '年度耗材需求', table(['器材', '購買內容', '需求數量', '操作'], refillRows)) : '';
       const setPanel = lines.length || kitForm ? fold('procurement-system-details', '系統明細與編輯', stack(table(['系統', '單位', '等級', '組合選項', '套數', ...(editable ? ['操作'] : [])], lineRows, '尚未加入系統。') +
         (combos.length ? '<h3>' + plan.year + ' 年度需求</h3>' + table(['系統', '填報單位', '等級與組合分布', '操作'], combos) : '') +
         (needRows.length ? '<h3>系統需要的器材</h3>' + table(['器材', '需要數量', '目前選品', '狀態', ...(editable ? ['操作'] : [])], needRows) +
@@ -4740,6 +4874,7 @@
     bindPersonal();
     bindBoard();
     bindGroupOrder();
+    bindItemSheet();
     document.querySelectorAll('[data-group-picker]').forEach(bindGroupPicker);
     for (const scope of [$('#catalog-form'), document.querySelector('tr.edit-row .row-editor')].filter(Boolean)) {
       if (!scope.querySelector('[data-category]')) continue;
@@ -5230,6 +5365,15 @@
       formElement?.querySelector('[name="brand"], [name="name"]')?.focus({ preventScroll: true });
     },
     editEquipment: id => editInline('Equipment', id),
+    toggleItemSheet: async () => {
+      await sheetSettled();
+      state.itemSheet = !state.itemSheet;
+      state.inline = null;
+      try { localStorage.setItem('fem-item-sheet', state.itemSheet ? '1' : ''); } catch { /* 無法記住時仍可使用。 */ }
+      render();
+      $('[data-action="toggleItemSheet"]')?.focus();
+      if (state.itemSheet) notify('已進入表格編輯：點格子直接修改，離開欄位即自動儲存。');
+    },
     editGroups: id => editInline('Groups', id),
     cancelInline: () => leaveInline(),
     editFromBoard: id => { returnTo = window.scrollY; editInline('Equipment', id); },

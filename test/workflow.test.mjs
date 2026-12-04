@@ -1333,6 +1333,32 @@ test('一項器材可有多種耗材；電池耗材由品項以下拉清單指�
   assert.equal(JSON.parse(target.act('dashboard').groups.find(entry => entry.id === saw.id).consumables).length, 2);
 });
 
+test('配件平常隨主件購買，遺失時可單獨補買；不可同時是電池與配件', () => {
+  const { act } = fresh();
+  assert.throws(() => act('saveCatalog', { table: 'Groups', name: '模擬錯誤配件', measure: '組', active: true, baseName: '主機',
+    consumables: [{ name: '電池', battery: true, accessory: true }] }, role.INSTRUCTOR), /同時是電池與配件/);
+  const tool = act('saveCatalog', { table: 'Groups', name: '模擬油壓三合一', measure: '組', active: true, baseName: '本體',
+    consumables: [{ name: '延長管', measure: '支', accessory: true }] }, role.INSTRUCTOR);
+  same(JSON.parse(tool.consumables).map(item => [item.scope, item.name, item.battery, item.accessory]), [['REFILL', '延長管', false, true]]);
+  assert.equal(FEM.scopeLabel(tool, 'REFILL'), '只買配件：延長管');
+  assert.equal(FEM.scopeLabel(tool, 'BASE'), '只買主件：本體');
+  // 一般耗材不存 accessory 欄位，舊資料與備份不受影響。
+  const saw = act('saveCatalog', { table: 'Groups', name: '模擬軍刀鋸', measure: '支', active: true, baseName: '鋸機',
+    consumables: [{ name: '鋸片', measure: '片' }, { name: '收納箱', measure: '個', accessory: true }] }, role.INSTRUCTOR);
+  same(JSON.parse(saw.consumables).map(item => 'accessory' in item), [false, true]);
+  assert.equal(FEM.scopeLabel(saw, 'REFILL'), '只買耗材：鋸片');
+  // 系統以全套配發；延長管遺失時，需求與採購可「只買配件」。
+  const kit = act('saveKit', { name: '模擬破壞系統', active: true });
+  act('saveKitLayout', { kitId: kit.id, parts: [{ groupId: tool.id, scope: '', q1: 1, q2: 1, q3: 1 }] });
+  const model = act('saveCatalog', { table: 'Equipment', groupIds: [tool.id], brand: '模擬甲牌', model: 'H-1', price: 90000, basePrice: 85000, refillPrice: 6000, active: true });
+  let plan = act('savePlan', { year, name: '模擬配件補買', budget: 1000000 }, role.PROCUREMENT);
+  plan = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: model.id, scope: 'REFILL', quantity: 1, unitPrice: 6000 });
+  assert.match(act('dashboard').items.find(item => item.planId === plan.id).itemLabel, /只買配件：延長管/);
+  const target = memoryEnvironment({ admin: 'newadmin@example.invalid' });
+  target.act('restoreBackup', { content: act('exportBackup').content });
+  assert.equal(JSON.parse(target.act('dashboard').groups.find(entry => entry.id === tool.id).consumables)[0].accessory, true);
+});
+
 test('指定單位在基礎分級外加配固定組合，需求與採購保留組數快照', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);

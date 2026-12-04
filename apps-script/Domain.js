@@ -4,7 +4,7 @@ const FEM = (() => {
     // pending：自行申請、等待管理員核准的帳號（此時 active 為 false，不能登入）。
     Users: ['email', 'role', 'unitId', 'active', 'pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'],
     UnitTransfers: ['id', 'accountId', 'fromUnitId', 'toUnitId', 'fromUnitName', 'toUnitName', 'status', 'requestedAt', 'reviewedAt', 'reviewedBy'],
-    // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery），第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
+    // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery、accessory），accessory 為配件（平常隨主件購買，遺失時可單獨補買）；第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
     // ranking：教官團推薦的品項優先順序（品項 ID 以「、」串接，第一個為首選）；空白為未設定。
     Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'],
     // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一器材的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
@@ -239,7 +239,9 @@ const FEM = (() => {
     ensure(scopesOf(group).includes(scope), '「' + group.name + '」沒有這項耗材，請重新選擇。');
     return scope;
   }
-  const scopeLabel = (group, scope) => !group?.baseName ? '' : isRefill(scope) ? '只買耗材：' + scopeName(group, scope) : scope === 'BASE' ? '只買主件：' + group.baseName :
+  // 耗材清單中的配件（accessory）平常隨主件購買，遺失或損壞時才單獨補買，顯示為「配件」。
+  const refillWord = (group, scope) => consumableOf(group, scope)?.accessory ? '配件' : '耗材';
+  const scopeLabel = (group, scope) => !group?.baseName ? '' : isRefill(scope) ? '只買' + refillWord(group, scope) + '：' + scopeName(group, scope) : scope === 'BASE' ? '只買主件：' + group.baseName :
     '全套：' + group.baseName + '＋' + consumablesOf(group).map(item => item.name).join('＋');
   // 品項的耗材設定：{ "REFILL:2": { price, battery } }；第一項耗材（REFILL）的單價存於 refillPrice。
   function equipmentConsumables(equipment) {
@@ -321,7 +323,7 @@ const FEM = (() => {
     if (given === undefined) {
       const refillName = input.refillName ?? old?.refillName ?? '';
       if (!refillName) return '';
-      given = [{ scope: 'REFILL', name: refillName, measure: input.refillMeasure ?? old?.refillMeasure ?? '', battery: previous[0]?.battery || false }, ...previous.slice(1)];
+      given = [{ scope: 'REFILL', name: refillName, measure: input.refillMeasure ?? old?.refillMeasure ?? '', battery: previous[0]?.battery || false, accessory: previous[0]?.accessory || false }, ...previous.slice(1)];
     }
     ensure(Array.isArray(given) && given.length >= 1 && given.length <= 10, '每項器材的耗材為 1 至 10 項。');
     // 新增的耗材依序編號（REFILL:2、REFILL:3…），已刪除的編號不重用；第一項固定為 REFILL。
@@ -329,7 +331,9 @@ const FEM = (() => {
     const list = given.map((item, index) => {
       const known = previous.find(entry => entry.scope === item?.scope);
       const scope = index === 0 ? 'REFILL' : known && known.scope !== 'REFILL' ? known.scope : 'REFILL:' + next++;
-      return { scope, name: label(item?.name, '耗材名稱', 40), measure: optionalText(item?.measure ?? '', '耗材計量單位', 20), battery: item?.battery === true };
+      const accessory = item?.accessory === true;
+      ensure(!(accessory && item?.battery === true), '同一項不可同時是電池與配件。');
+      return { scope, name: label(item?.name, '耗材名稱', 40), measure: optionalText(item?.measure ?? '', '耗材計量單位', 20), battery: item?.battery === true, ...(accessory ? { accessory } : {}) };
     });
     // 第一項換成別的耗材時，原第一項若仍保留，改用新編號。
     ensure(new Set(list.map(item => item.name)).size === list.length, '同一器材的耗材名稱不可重複。');
