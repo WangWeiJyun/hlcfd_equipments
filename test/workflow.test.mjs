@@ -1359,6 +1359,38 @@ test('配件平常隨主件購買，遺失時可單獨補買；不可同時是�
   assert.equal(JSON.parse(target.act('dashboard').groups.find(entry => entry.id === tool.id).consumables)[0].accessory, true);
 });
 
+test('器材與品項大表整批儲存：多列一次存檔，任一列有誤則全部不存並一次列出錯誤', () => {
+  const { act } = fresh();
+  const before = act('dashboard');
+  const group = before.groups.find(entry => entry.id === 'group-light');
+  const [first, second] = before.equipment.filter(entry => entry.groupId.split('、').includes(group.id));
+  const item = entry => ({ table: 'Equipment', id: entry.id, brand: entry.brand, model: entry.model, name: entry.name, spec: entry.spec, price: entry.price, category: entry.category, tags: entry.tag, note: entry.note, active: entry.active });
+  act('saveCatalog', { ...item(first), colors: ['模擬紅', '模擬黑'] }, role.INSTRUCTOR);
+  // 第二列品牌、型號、名稱全空，加上器材計量單位空白：兩個錯誤一起列出，第一列的修改也不保存。
+  assert.throws(() => act('saveCatalogBatch', { entries: [
+    { table: 'Groups', id: group.id, name: group.name, measure: '', tags: group.tag, note: '', active: true, label: '器材「' + group.name + '」' },
+    { ...item(first), spec: '模擬整批規格' },
+    { ...item(second), brand: '', model: '', name: '', label: '品項「模擬空白」' }
+  ] }, role.INSTRUCTOR), error => /器材「.+」：計量單位/.test(error.message) && /品項「模擬空白」：請填寫品牌與型號/.test(error.message));
+  assert.notEqual(act('dashboard').equipment.find(entry => entry.id === first.id).spec, '模擬整批規格');
+  const result = act('saveCatalogBatch', { entries: [
+    { table: 'Groups', id: group.id, name: group.name, measure: '把', tags: ['模擬標籤', group.tag].filter(Boolean), note: '模擬備註', active: true },
+    { ...item(first), spec: '模擬整批規格', price: 12000, category: '' },
+    { ...item(second), note: '模擬品項備註' }
+  ] }, role.INSTRUCTOR);
+  assert.equal(result.saved, 3);
+  const after = act('dashboard');
+  const saved = after.groups.find(entry => entry.id === group.id);
+  assert.equal(saved.measure, '把');
+  assert.match(saved.tag, /模擬標籤/);
+  // 未送出的欄位（耗材、顏色、所屬器材）保留原值；單價 1 萬元以上自動改為財產。
+  const model = after.equipment.find(entry => entry.id === first.id);
+  same([model.spec, model.category, model.groupId, model.colors], ['模擬整批規格', 'PROPERTY', first.groupId, '模擬紅、模擬黑']);
+  assert.equal(after.equipment.find(entry => entry.id === second.id).note, '模擬品項備註');
+  assert.throws(() => act('saveCatalogBatch', { entries: [{ ...item(first), table: 'Units' }] }, role.INSTRUCTOR), /只能修改既有的器材或品項/);
+  assert.throws(() => act('saveCatalogBatch', { entries: [item(first)] }, role.UNIT), /無權/);
+});
+
 test('指定單位在基礎分級外加配固定組合，需求與採購保留組數快照', () => {
   const { act } = fresh();
   const kit = act('saveKit', { name: '模擬火災搶救系統', active: true }, role.INSTRUCTOR);

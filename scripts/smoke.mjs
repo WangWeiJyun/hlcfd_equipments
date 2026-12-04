@@ -49,7 +49,8 @@ try {
   // 器材搜尋支援多個關鍵字、英文字母大小寫及全半形型號。
   const catalogSearch = pageSearch('catalog');
   await catalogSearch.fill('救援繩 ｒ－１００');
-  const catalogMatches = page.locator('.item-table tbody tr:visible');
+  // 品項列在器材的品項清單內；搜尋時符合的品項自動顯示，收合的器材也看得到。
+  const catalogMatches = page.locator('.group-table tr.model-row:visible');
   assert.equal(await catalogMatches.count(), 1);
   assert.match(await catalogMatches.first().innerText(), /R-100/);
   await catalogSearch.fill('無此模擬器材');
@@ -57,7 +58,8 @@ try {
   const clearCatalog = catalogSearch.locator('xpath=../..').getByRole('button', { name: '清除搜尋' });
   await clearCatalog.click();
   assert.equal(await catalogSearch.inputValue(), '');
-  assert.ok(await catalogMatches.count() > 1);
+  // 清除搜尋後品項清單回到收合。
+  assert.equal(await catalogMatches.count(), 0);
   // 已有資料時新增區預設收合；表格標題列的「＋ 新增器材」一鍵展開並帶入資料類型。
   assert.equal(await page.locator('#catalog-form').isVisible(), false);
   await page.getByRole('button', { name: '＋ 新增器材' }).click();
@@ -90,6 +92,8 @@ try {
   assert.equal(await catalogMatches.count(), 1);
   await clearCatalog.click();
   assert.equal(await groupRows.count() > 2, true);
+  // 器材表的標籤篩選列就在表格上方。
+  assert.ok(await page.locator('.catalog-panel > .tag-filter').isVisible());
   const ropeSection = groupTable.locator('tbody', { has: page.locator('.section-row', { hasText: '繩索救援' }) });
   const ropeGroups = ropeSection.locator('tr[data-catalog-group]');
   const groupOrder = () => ropeGroups.evaluateAll(rows => rows.map(row => row.dataset.catalogGroup));
@@ -107,7 +111,7 @@ try {
   await ropeGroups.nth(1).locator('[data-group-drag]').press('ArrowUp');
   await status('器材順序已儲存。');
   assert.deepEqual(await groupOrder(), originalGroupOrder);
-  await spareRow.getByRole('button', { name: '編輯' }).click();
+  await spareRow.getByRole('button', { name: '更多設定' }).click();
   const editRow = page.locator('tr', { has: page.locator('[form="row-edit"][name="measure"]') });
   await editRow.locator('[name="measure"]').fill('組');
   await editRow.locator('[name="note"]').fill('模擬備註');
@@ -124,14 +128,16 @@ try {
   await page.locator('#catalog-form [name="model"]').fill('D-1');
   await page.locator('#catalog-form').getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  await page.locator('.zone[data-group=""]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
-  // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把拖拉區捲到畫面中。
+  // 未分組品項列在表格最上方；拖曳品項列的 ⠿ 到器材列即歸入。
+  const dragRow = page.locator('.group-table tr[data-equipment]', { hasText: '模擬拖曳器材' });
+  await page.locator('.zone[data-group=""]').locator('tr[data-equipment]', { hasText: '模擬拖曳器材' }).waitFor();
+  // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把器材表捲到畫面中。
   await page.setViewportSize({ width: 1366, height: 1800 });
   await page.locator('.group-table').evaluate(board => board.scrollIntoView({ block: 'start' }));
   // 伺服器回應慢時，放開後畫面立即移動，前一筆尚未存完也能接著拖曳，兩筆依序儲存。
   await page.route('**/api', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
   const dragTo = async group => {
-    await page.locator('.chip', { hasText: '模擬拖曳器材' }).locator('[data-drag]').hover();
+    await dragRow.locator('[data-drag]').hover();
     await page.mouse.down();
     // 放在器材列上（品項收合時也可以），品項移到該器材。
     const dropZone = await page.locator('.group-table tr[data-catalog-group="' + group + '"]').first().boundingBox();
@@ -140,23 +146,22 @@ try {
     await page.mouse.up();
   };
   await dragTo('group-pulley');
-  assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 1);
-  assert.equal(await page.locator('.zone[data-group=""] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
+  assert.equal(await page.locator('.zone[data-group="group-pulley"] tr[data-equipment]', { hasText: '模擬拖曳器材' }).count(), 1);
+  assert.equal(await page.locator('.zone[data-group=""] tr[data-equipment]', { hasText: '模擬拖曳器材' }).count(), 0);
   assert.equal(await page.locator('[data-model-fold="group-pulley"] .count').first().textContent(), '2');
   await page.locator('[data-model-fold="group-pulley"]').first().click();
   assert.equal(await page.locator('[data-model-fold="group-pulley"]').first().getAttribute('aria-expanded'), 'true');
   await dragTo('group-carabiner');
-  assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
+  assert.equal(await page.locator('.zone[data-group="group-pulley"] tr[data-equipment]', { hasText: '模擬拖曳器材' }).count(), 0);
   await status('品項已移至「繩索救援鉤環」。');
   await page.unroute('**/api');
-  assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
+  assert.equal(await page.locator('.zone[data-group="group-pulley"] tr[data-equipment]', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('[data-model-fold="group-carabiner"]').first().click();
-  await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
-  // 在拖拉區點器材名稱直接開啟編輯；按 Esc 取消後回到拖拉區原本的位置。
-  const boardChip = page.locator('.zone[data-group="group-carabiner"] .chip', { hasText: '模擬拖曳器材' });
+  await page.locator('.zone[data-group="group-carabiner"]').locator('tr[data-equipment]', { hasText: '模擬拖曳器材' }).waitFor();
+  // 品項列的「更多設定」就地展開；按 Esc 取消後回到原本的位置。
   // 先把按鈕捲到畫面中間再以 DOM 點擊，避免測試工具點擊前自動捲動（捲動量依瀏覽器字型與版面而異，Chromium 與 Google Chrome 不同）。
-  const boardEdit = boardChip.locator('[data-action="editFromBoard"]');
+  const boardEdit = dragRow.first().getByRole('button', { name: '更多設定' });
   await boardEdit.evaluate(button => button.scrollIntoView({ block: 'center' }));
   const boardY = await page.evaluate(() => window.scrollY);
   await boardEdit.evaluate(button => button.click());
@@ -165,9 +170,9 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('tr.edit-row').count(), 0);
   const restoredY = await page.evaluate(() => window.scrollY);
-  assert.ok(Math.abs(restoredY - boardY) < 5, '取消編輯後應回到拖拉區（點擊前 ' + boardY + '，取消後 ' + restoredY + '）');
-  const dragModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'D-1' });
-  await dragModel.getByRole('button', { name: '編輯' }).click();
+  assert.ok(Math.abs(restoredY - boardY) < 5, '取消編輯後應回到原本位置（點擊前 ' + boardY + '，取消後 ' + restoredY + '）');
+  const dragModel = dragRow.first();
+  await dragModel.getByRole('button', { name: '更多設定' }).click();
   const picker = page.locator('.row-editor [data-group-picker]');
   const ropeCategory = picker.getByRole('button', { name: /繩索救援/ });
   const heightCategory = picker.getByRole('button', { name: /高處救援/ });
@@ -183,16 +188,26 @@ try {
   await heightCategory.click();
   assert.equal(await picker.getByLabel('模擬備用鉤環').isChecked(), false);
   await page.getByRole('button', { name: '取消', exact: true }).last().click();
-  await dragModel.getByRole('button', { name: '編輯' }).click();
+  await dragModel.getByRole('button', { name: '更多設定' }).click();
   assert.equal(await ropeCategory.textContent(), '繩索救援（1）');
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('[form="row-edit"][name="groupIds"][value="group-pulley"]').check();
   await heightCategory.click();
   await page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') }).getByRole('button', { name: '儲存' }).click();
   await status('清冊已儲存。');
-  await dragModel.getByText('繩索救援鉤環、繩索救援滑輪').waitFor();
-  await page.locator('.zone[data-group="group-pulley"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
-  await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
+  // 同一品項屬於兩個器材時，兩個器材的品項清單都列出它。
+  await page.locator('.zone[data-group="group-pulley"]').locator('tr[data-equipment]', { hasText: '模擬拖曳器材' }).waitFor();
+  await page.locator('.zone[data-group="group-carabiner"]').locator('tr[data-equipment]', { hasText: '模擬拖曳器材' }).waitFor();
+  // 整張表編輯時，同一品項的兩列格子同步修改；取消後不保存。
+  await page.getByRole('button', { name: '編輯整張表' }).click();
+  const dragNotes = page.locator('.group-table [data-edit="Equipment"][data-key="note"][aria-label^="模擬己牌 D-1"]');
+  assert.equal(await dragNotes.count(), 2);
+  await dragNotes.first().fill('模擬同步備註');
+  assert.equal(await dragNotes.nth(1).inputValue(), '模擬同步備註');
+  await page.getByText('已修改 1 列，尚未儲存').waitFor();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await status('已取消，表格維持原本的資料。');
+  assert.equal(await page.getByText('模擬同步備註').count(), 0);
   await nav('系統分級');
   const kitForm = page.locator('#kit-form');
   await kitForm.locator('[name="name"]').fill('模擬繩索救援系統');
@@ -461,32 +476,45 @@ try {
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('主件：本體；配件：延長管', { exact: true }).waitFor();
-  // 品項表格編輯：格內直接修改，離開欄位即儲存；Enter 跳到下一列同一欄、Esc 還原；錯誤一次列出且不送出。
-  await page.getByRole('button', { name: '表格編輯', exact: true }).click();
-  const sheetRows = page.locator('.item-sheet tr[data-sheet-row]');
-  const firstSpec = sheetRows.nth(0).locator('[data-sheet="spec"]');
+  // 整張表編輯：按「編輯整張表」後格子都可輸入；Enter 跳到下一列同一欄、Esc 還原；錯誤一次列出且不送出；「儲存」一次存檔。
+  const expandAll = async (context = page) => { const button = context.getByRole('button', { name: '全部展開品項' }); if (await button.count()) await button.click(); };
+  await expandAll();
+  await page.getByRole('button', { name: '編輯整張表' }).click();
+  const sheetRows = page.locator('.zone[data-group="group-light"] tr[data-equipment]');
+  const firstSpec = sheetRows.nth(0).locator('[data-key="spec"]');
   const originalSpec = await firstSpec.inputValue();
-  const sheetItem = (await firstSpec.getAttribute('aria-label')).replace(/的規格$/, '');
+  const secondSpec = sheetRows.nth(1).locator('[data-key="spec"]');
+  const secondOriginal = await secondSpec.inputValue();
   await firstSpec.fill('模擬表格規格');
   await firstSpec.press('Enter');
-  await status('「' + sheetItem + '」已儲存。');
-  assert.equal(await sheetRows.nth(1).locator('[data-sheet="spec"]').evaluate(field => field === document.activeElement), true);
-  await firstSpec.fill('暫時的值');
-  await firstSpec.press('Escape');
-  assert.equal(await firstSpec.inputValue(), '模擬表格規格');
-  const sheetFields = ['brand', 'model', 'name'].map(key => sheetRows.nth(0).locator('[data-sheet="' + key + '"]'));
+  assert.equal(await secondSpec.evaluate(field => field === document.activeElement), true);
+  assert.equal(await sheetRows.nth(0).locator('td.changed').count(), 1);
+  await secondSpec.fill('暫時的值');
+  await secondSpec.press('Escape');
+  assert.equal(await secondSpec.inputValue(), secondOriginal);
+  // 群組名稱也在同一張表直接修改。
+  const lightName = page.locator('.group-table [data-edit="Groups"][data-entity="group-light"][data-key="note"]');
+  await lightName.fill('模擬表格備註');
+  const sheetFields = ['brand', 'model', 'name'].map(key => sheetRows.nth(0).locator('[data-key="' + key + '"]'));
   const sheetOriginals = await Promise.all(sheetFields.map(field => field.inputValue()));
   for (const field of sheetFields) await field.fill('');
   await sheetFields[2].press('Tab');
-  await page.getByRole('status').getByText('請填寫品牌與型號').waitFor();
+  await page.getByRole('status').getByText(/請填品牌與型號/).waitFor();
   assert.equal(await sheetRows.nth(0).locator('[aria-invalid="true"]').count(), 3);
+  await page.getByRole('button', { name: '儲存', exact: true }).click();
+  await page.getByRole('status').getByText(/^請先修正：品項「.+」請填品牌與型號/).waitFor();
+  assert.equal(await page.locator('[data-edit-count]').textContent(), '已修改 2 列，尚未儲存');
   for (const [index, field] of sheetFields.entries()) await field.fill(sheetOriginals[index]);
+  await page.getByRole('button', { name: '儲存', exact: true }).click();
+  await status('已儲存 2 列修改。');
+  await page.getByText('模擬表格規格', { exact: true }).waitFor();
+  await page.getByText('模擬表格備註', { exact: true }).waitFor();
+  assert.equal(await page.locator('.group-table [data-edit]').count(), 0);
+  await page.getByRole('button', { name: '編輯整張表' }).click();
   await firstSpec.fill(originalSpec);
-  await firstSpec.press('Tab');
-  await status('「' + sheetItem + '」已儲存。');
-  assert.equal(await sheetRows.nth(0).locator('[aria-invalid="true"]').count(), 0);
-  await page.getByRole('button', { name: '完成表格編輯' }).click();
-  await page.locator('.item-table').waitFor();
+  await lightName.fill('');
+  await page.getByRole('button', { name: '儲存', exact: true }).click();
+  await status('已儲存 2 列修改。');
   await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.getByRole('button', { name: '未設標籤' }).click();
   await catalogForm.getByLabel('模擬封箱膠帶').check();
@@ -516,8 +544,8 @@ try {
   await catalogForm.locator('[name="category"]').selectOption('DURABLE');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  const sawModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'SAW-1' });
-  await sawModel.getByRole('button', { name: '編輯' }).click();
+  const sawModel = page.locator('.group-table tr[data-equipment]', { hasText: 'SAW-1' });
+  await sawModel.getByRole('button', { name: '更多設定' }).click();
   const sawEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
   await sawEdit.getByLabel('鋸片參考單價（元，選填）').fill('300');
   await sawEdit.getByLabel('電池參考單價（元，選填）').fill('2400');
@@ -541,10 +569,10 @@ try {
   await catalogForm.locator('[name="name"]').fill('模擬副廠膠帶');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
-  const genericRow = page.locator('.item-table tbody tr', { hasText: '模擬副廠膠帶' });
+  const genericRow = page.locator('.group-table tr[data-equipment]', { hasText: '模擬副廠膠帶' });
   assert.equal(await genericRow.locator('.item-name').textContent(), '模擬副廠膠帶');
   await genericRow.getByText('48 mm × 40 m').waitFor();
-  const tapeRow = page.locator('.item-table tbody tr', { hasText: '模擬膠帶組' });
+  const tapeRow = page.locator('.group-table tr[data-equipment]', { hasText: '模擬膠帶組' });
   // 有品牌型號時第一行為品牌＋型號，名稱在第二行。
   assert.equal(await tapeRow.locator('.item-name').textContent(), '模擬戊牌 T-1');
   await tapeRow.locator('.tag', { hasText: '物品－消耗品' }).waitFor();
@@ -553,7 +581,7 @@ try {
   const specBox = await tapeRow.locator('.item-spec').first().boundingBox();
   assert.ok(specBox.y >= nameBox.y + nameBox.height - 1, '型號名稱與廠商型號應分兩行');
   // 器材表上方的標籤篩選：只顯示該標籤的器材。
-  const groupPanel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材', exact: true }) });
+  const groupPanel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材與品項', exact: true }) });
   await groupPanel.getByRole('button', { name: '照明', exact: true }).click();
   const filteredTags = await groupPanel.locator('tr[data-catalog-group]').evaluateAll(rows => rows.map(row => row.cells[1].textContent));
   assert.ok(filteredTags.length && filteredTags.every(value => value.includes('照明')), '篩選後只顯示照明器材：' + filteredTags.join('／'));
@@ -566,9 +594,10 @@ try {
   await page.locator('#quick-form [name="model"]').fill('Q-1');
   await page.locator('#quick-form').getByRole('button', { name: '建立品項' }).click();
   await status('已新增品項「模擬器材表牌 Q-1」。');
-  await groupPanel.locator('tr[data-models-of="group-light"] .chip', { hasText: '模擬器材表牌 Q-1' }).waitFor();
+  const quickRow = groupPanel.locator('tr[data-models-of="group-light"] tr[data-equipment]', { hasText: '模擬器材表牌 Q-1' });
+  await quickRow.waitFor();
   assert.equal(Number(await lightFold.locator('.count').textContent()), lightCount + 1);
-  await page.locator('.item-table tr', { hasText: '模擬器材表牌 Q-1' }).getByRole('button', { name: '刪除' }).click();
+  await quickRow.getByRole('button', { name: '刪除' }).click();
   await status('品項已刪除。');
   await groupPanel.getByRole('button', { name: '清除篩選' }).click();
   await nav('建議配發量');
@@ -856,14 +885,15 @@ try {
 
   await page.getByLabel('預覽角色').selectOption('ADMIN');
   await nav('器材主清冊');
-  await page.getByRole('heading', { name: '品項', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '器材與品項', exact: true }).waitFor();
+  await expandAll();
   await page.locator('[data-action="deleteGroups"][data-id="group-rope"]').click();
   await page.getByRole('status').getByText(/已用於品項.*無法刪除/).waitFor();
   await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).first().getByRole('button', { name: '刪除' }).click();
   await status('器材已刪除。');
   assert.equal(await page.getByRole('row').filter({ hasText: '模擬備用鉤環' }).count(), 0);
-  const ropeModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'R-100' });
-  await ropeModel.getByRole('button', { name: '編輯' }).click();
+  const ropeModel = page.locator('.group-table tr[data-equipment]', { hasText: 'R-100' });
+  await ropeModel.getByRole('button', { name: '更多設定' }).click();
   const ropeEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
   await ropeEdit.locator('[name="hasColors"]').check();
   await ropeEdit.getByLabel('紅', { exact: true }).check();
@@ -876,8 +906,8 @@ try {
   // 型號標籤與器材標籤相同時只顯示一次。
   assert.equal(await ropeModel.locator('.tag', { hasText: '繩索救援' }).count(), 1);
   // 型號可設自己的尺寸（同群組其他型號可為單一尺寸）；取消勾選即改回單一尺寸。
-  const lightModel = page.locator('section.panel', { has: page.getByRole('heading', { name: '品項', exact: true }) }).getByRole('row').filter({ hasText: 'L-100' });
-  await lightModel.getByRole('button', { name: '編輯' }).click();
+  const lightModel = page.locator('.group-table tr[data-equipment]', { hasText: 'L-100' });
+  await lightModel.getByRole('button', { name: '更多設定' }).click();
   const lightEdit = page.locator('tr', { has: page.locator('[form="row-edit"][name="brand"]') });
   assert.equal(await lightEdit.locator('.size-area').isHidden(), true);
   await lightEdit.getByLabel('這個型號有分尺寸').check();
@@ -885,7 +915,7 @@ try {
   await lightEdit.getByRole('button', { name: '儲存' }).click();
   await status('清冊已儲存。');
   assert.equal(await lightModel.locator('.size-chip').textContent(), '尺寸 S／M');
-  await lightModel.getByRole('button', { name: '編輯' }).click();
+  await lightModel.getByRole('button', { name: '更多設定' }).click();
   assert.equal(await lightEdit.getByLabel('尺寸清單（以「、」分隔）').inputValue(), 'S、M');
   await lightEdit.getByLabel('這個型號有分尺寸').uncheck();
   await lightEdit.getByRole('button', { name: '儲存' }).click();
@@ -1175,7 +1205,7 @@ try {
   assert.ok(bar.y + bar.height <= 844 && bar.y > 844 - 120, '手機導覽列不在畫面底部');
   await phone.getByRole('navigation').getByRole('button', { name: '器材主清冊', exact: true }).click();
   assert.equal(await phone.locator('main input, main select').evaluateAll(fields => fields.filter(field => field.offsetParent && field.type !== 'checkbox' && parseFloat(getComputedStyle(field).fontSize) < 16).length), 0);
-  await phone.locator('.data-table').first().getByRole('button', { name: '編輯' }).first().click();
+  await phone.locator('.group-table').getByRole('button', { name: '更多設定' }).first().click();
   const editor = phone.locator('tr.edit-row .row-editor');
   assert.ok((await editor.boundingBox()).width > 300, '手機就地編輯區太窄');
   await phone.locator('[form="row-edit"][name="name"]').press('Escape');
@@ -1196,7 +1226,7 @@ try {
 
   const mobileSearch = pageSearch('catalog', phone);
   await mobileSearch.fill('R-100');
-  assert.equal(await phone.locator('.item-table tbody tr:visible').count(), 1);
+  assert.equal(await phone.locator('.group-table tr.model-row:visible').count(), 1);
   const mobileClear = mobileSearch.locator('xpath=../..').getByRole('button', { name: '清除搜尋' });
   assert.ok((await mobileSearch.boundingBox()).height >= 44 && (await mobileClear.boundingBox()).height >= 44);
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

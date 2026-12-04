@@ -143,11 +143,11 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
     const args = ['create-deployment', '-V', String(versionNumber), '-d', label];
     if (previous) args.push('-i', previous.deploymentId);
     const deployed = run(dir, args, true);
-    // Google 的部署清單更新後可能短暫回傳舊版本，最多重查 6 次（間隔 5 秒）再判定失敗。
+    // Google 的部署清單更新後可能短暫回傳舊版本，最多重查 10 次（間隔 6 秒）再判定失敗。
     const matches = entry => entry && validId(entry.deploymentId) && entry.deploymentId === deployed.deploymentId && entry.versionNumber === versionNumber;
     let verified = find();
-    for (let attempt = 1; attempt < 6 && !matches(verified); attempt++) {
-      wait(5000);
+    for (let attempt = 1; attempt < 10 && !matches(verified); attempt++) {
+      wait(6000);
       verified = find();
     }
     if (!verified || !validId(verified.deploymentId) || verified.deploymentId !== deployed.deploymentId ||
