@@ -676,10 +676,16 @@ b.short { color: var(--danger); }
 .sheet-table td { padding: .2rem .25rem; vertical-align: middle; }
 .sheet-table .cell-label { display: none; }
 .sheet-table .sheet-input { min-width: 0; border-color: #d3dfdc; background: #fff; }
-.group-table.sheet-table > thead th:nth-child(3), .group-table.sheet-table > thead th:last-child { width: 6.5rem; }
+.group-table.sheet-table > thead th:nth-child(3), .group-table.sheet-table > thead th:nth-child(5) { width: 6.5rem; }
 .model-table.sheet-table > thead th:nth-child(5) { width: 7rem; }
 .model-table.sheet-table > thead th:nth-child(6) { width: 8.5rem; }
-.model-table.sheet-table > thead th:last-child { width: 5.5rem; }
+.model-table.sheet-table > thead th:nth-child(9) { width: 5.5rem; }
+.sheet-table > thead th:last-child { width: 3.6rem; }
+.sheet-table td.actions { text-align: center; }
+.sheet-table tr.new-row > td { background: #f2f8f5; }
+.sheet-table tr.add-row > td { padding: .35rem .3rem .6rem; }
+.sheet-table .zone > .buttons { justify-content: flex-start; }
+.drop-row { min-width: 2.4rem; }
 .sheet-table td.changed { background: var(--warn-bg); }
 .group-table.editing tr.group-models > td { padding-left: 1.6rem; }
 .edit-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem .8rem; margin-top: .6rem; padding: .55rem .75rem;

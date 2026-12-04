@@ -272,6 +272,12 @@ export async function auditLayout(browser, url) {
             await page.evaluate(() => document.querySelector('#screen [data-action="toggleAllModels"]')?.click());
             await page.waitForTimeout(150);
             record(width + 'px ' + role + '／' + title + '／editCatalogTable／全部展開', await page.evaluate(inspect));
+            // 插入新的器材列與品項列。
+            await page.evaluate(() => document.querySelector('#screen [data-action="addCatalogGroup"]')?.click());
+            await page.waitForTimeout(150);
+            await page.evaluate(() => [...document.querySelectorAll('#screen [data-action="addCatalogItem"]')].find(button => button.offsetParent && button.dataset.id.startsWith('new-'))?.click());
+            await page.waitForTimeout(150);
+            record(width + 'px ' + role + '／' + title + '／editCatalogTable／新增列', await page.evaluate(inspect));
           }
           await page.goto(url + '/?role=' + role);
           await visit(tab);

@@ -425,24 +425,34 @@ const FEM = (() => {
     return entry;
   }
 
-  // 器材與品項大表整批儲存：依序套用每一列，錯誤一次列出（例如「第 2 列 器材「破壞器材」：計量單位必填」）；
-  // 任一列有誤即全部不儲存。
+  // 器材與品項大表整批儲存：依序套用每一列（器材先存），錯誤一次列出（例如「器材「破壞器材」：計量單位必填」）；
+  // 任一列有誤即全部不儲存。新增的列以 ref 標記；新品項可用 groupRef 指向同批新增的器材。
   function saveCatalogBatch(data, context, input) {
     const entries = input.entries;
     ensure(Array.isArray(entries) && entries.length && entries.length <= 500, '沒有要儲存的修改，或一次超過 500 列。');
+    for (const entry of entries) {
+      ensure(entry && ['Groups', 'Equipment'].includes(entry.table), '整批儲存只能修改或新增器材與品項。');
+      ensure(Boolean(entry.id) !== Boolean(entry.ref) && (!entry.ref || /^new-[\w-]{1,40}$/.test(entry.ref)), '整批儲存的資料列格式有誤。');
+    }
+    const ordered = [...entries.filter(entry => entry.table === 'Groups'), ...entries.filter(entry => entry.table === 'Equipment')];
     const errors = [];
-    const saved = [];
-    for (const [index, entry] of entries.entries()) {
-      ensure(entry && ['Groups', 'Equipment'].includes(entry.table) && entry.id, '整批儲存只能修改既有的器材或品項。');
+    const created = {};
+    for (const entry of ordered) {
       try {
-        saved.push(saveCatalog(data, context, entry));
+        const { ref, groupRef, label: _label, ...fields } = entry;
+        if (groupRef !== undefined) {
+          ensure(created[groupRef], '所屬的新器材未建立');
+          fields.groupIds = [...(fields.groupIds || []), created[groupRef]];
+        }
+        const saved = saveCatalog(data, context, fields);
+        if (ref) created[ref] = saved.id;
       } catch (error) {
         if (error.name !== 'BusinessError') throw error;
-        errors.push((entry.label ? String(entry.label).slice(0, 80) : '第 ' + (index + 1) + ' 列') + '：' + error.message.replace(/。$/, ''));
+        errors.push((entry.label ? String(entry.label).slice(0, 80) : '第 ' + (entries.indexOf(entry) + 1) + ' 列') + '：' + error.message.replace(/。$/, ''));
       }
     }
     ensure(!errors.length, '下列資料未儲存，請修正後再按「儲存」：' + errors.join('；') + '。');
-    return { saved: saved.length };
+    return { saved: ordered.length, created };
   }
 
   // 品項可先不設器材，之後再歸入群組；已用於採購選品的器材群組固定，以保留採購紀錄。
