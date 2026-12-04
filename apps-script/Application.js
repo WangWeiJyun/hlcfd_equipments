@@ -25,9 +25,12 @@ function createFEMApp_() {
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
-    saveStocks: admin,
+    saveStocks: ['ADMIN', 'UNIT'],
     saveSettings: admin,
     approveUser: admin,
+    reviewAccountEmail: admin,
+    requestUnitTransfer: readRoles,
+    reviewUnitTransfer: admin,
     deleteUser: admin,
     saveDemand: [...FEM.staff, 'UNIT'],
     savePlan: FEM.staff,
@@ -56,7 +59,8 @@ function createFEMApp_() {
   const writers = { saveSurvey: FEM.saveSurvey, closeSurvey: FEM.closeSurvey, deleteSurvey: FEM.deleteSurvey, answerSurvey: FEM.answerSurvey, savePersonalRate: FEM.savePersonalRate, savePersonalStandards: FEM.savePersonalStandards, saveKitRecommendations: FEM.saveKitRecommendations, saveUnitLocation: FEM.saveUnitLocation, allocatePersonal: FEM.allocatePersonal, saveCatalog: FEM.saveCatalog, saveUnitOrder: FEM.saveUnitOrder, moveCatalogGroup: FEM.moveCatalogGroup, deleteCatalog: FEM.deleteCatalog, moveEquipment: FEM.moveEquipment, saveKit: FEM.saveKit, saveKitPart: FEM.saveKitPart, saveKitLayout: FEM.saveKitLayout, saveKitOption: FEM.saveKitOption, saveUser: FEM.saveUser, deleteUser: FEM.deleteUser,
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
-    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser };
+    allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser, reviewAccountEmail: FEM.reviewAccountEmail,
+    requestUnitTransfer: FEM.requestUnitTransfer, reviewUnitTransfer: FEM.reviewUnitTransfer };
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {
@@ -77,7 +81,12 @@ function createFEMApp_() {
     if (canReport) for (const plan of data.Plans.filter(plan => plan.status === 'DRAFT')) {
       FEM.syncPlanSpares({ ...data, PlanItems: planItems }, plan.id);
     }
-    return { environment, user, history, demands, surveys, surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
+    const publicAccount = ({ authEpoch, ...entry }) => ({ ...entry, membershipUnitId: entry.viewing ? entry.accountUnitId || '' : FEM.membershipUnit(entry) });
+    const unitTransfers = [...data.UnitTransfers].reverse();
+    return { environment, user: publicAccount(user), history, demands, surveys,
+      myUnitTransfers: user.accountId ? unitTransfers.filter(transfer => transfer.accountId === user.accountId).slice(0, 20) : [],
+      pendingUnitTransfers: user.role === 'ADMIN' ? unitTransfers.filter(transfer => transfer.status === 'PENDING') : [],
+      surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
       // 最新數量與缺額所有角色都可查閱；單位名錄供依大隊篩選。
       inventory: FEM.inventory(data), stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
       surveyItems: Object.fromEntries(surveys.map(entry => [entry.id, FEM.surveyItems(data, entry)])),
@@ -90,7 +99,7 @@ function createFEMApp_() {
       kitOptions: data.KitOptions,
       kitOptionItems: data.KitOptionItems,
       batteryTypes: data.BatteryTypes,
-      users: user.role === 'ADMIN' ? data.Users : [],
+      users: user.role === 'ADMIN' ? data.Users.map(publicAccount) : [],
       settings: user.role === 'ADMIN' ? { signupApproval: FEM.signupApproval(data) } : {},
       demandSummary: scoped ? [] : FEM.demandSummary(demands),
       plans: canReport ? data.Plans : [],
@@ -173,6 +182,7 @@ function createFEMApp_() {
 
   function exportBackup(runtime, data, context) {
     const contents = structuredCopy(data);
+    contents.Users = contents.Users.map(entry => ({ ...entry, authEpoch: '', pendingEmail: '' }));
     const files = {};
     let total = 0;
     for (const quote of contents.Quotes) {
@@ -208,7 +218,7 @@ function createFEMApp_() {
   function validateTables(data) {
     const numeric = ['price', 'year', 'quantity', 'size', 'budget', 'version', 'unitPrice', 'q1', 'q2', 'q3', 'level', 'length', 'staffQuota', 'staffActual', 'perPeople', 'basePrice', 'refillPrice', 'spare', 'perPerson', 'sets', 'onHand'];
     const optional = ['unitId', 'note', 'driveId', 'deletedAt', 'recommendedQuantity', 'exceptionReason', 'tag', 'groupId', 'kitId', 'choices', 'length', 'colorCoded', 'staffQuota', 'staffActual', 'basis', 'perPeople', 'colors',
-      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode'];
+      'baseName', 'refillName', 'refillMeasure', 'basePrice', 'refillPrice', 'scope', 'owned', 'spare', 'kind', 'category', 'spec', 'parentId', 'perPerson', 'personalSet', 'lat', 'lng', 'desc1', 'desc2', 'desc3', 'sets', 'onHand', 'stockKey', 'kits', 'groups', 'dueDate', 'creatorUnitId', 'unitAddon', 'variants', 'size', 'color', 'sizes', 'pending', 'spareMode', 'accountUnitId', 'pendingEmail', 'authEpoch', 'fromUnitId', 'fromUnitName', 'reviewedAt', 'reviewedBy'];
     const ranges = { lat: [21, 27], lng: [118, 123] };
     FEM.ensure(data && Object.keys(data).length === Object.keys(FEM.schema).length, '備份資料表不完整。');
     for (const [table, columns] of Object.entries(FEM.schema)) {
@@ -222,6 +232,10 @@ function createFEMApp_() {
             continue;
           }
           if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
+          if (table === 'Users' && ['accountId', 'fullName', 'jobTitle'].includes(column)) {
+            if (value !== '') FEM.label(value, column, column === 'accountId' ? 60 : 80);
+            continue;
+          }
           if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
@@ -327,9 +341,23 @@ function createFEMApp_() {
         (value.price === undefined || Number.isSafeInteger(value.price))), '備份品項的耗材設定有誤。');
     }
     FEM.ensure([...data.Demands, ...data.PlanItems].every(scopeOk), '備份的購買內容有誤。');
+    const accountIdValid = value => /^[A-Za-z0-9_-]{1,60}$/.test(value) && value !== '__proto__';
+    const identified = data.Users.filter(user => user.accountId);
+    unique(identified, user => user.accountId);
+    const accounts = new Map(identified.map(user => [user.accountId, user]));
+    const pending = data.UnitTransfers.filter(transfer => transfer.status === 'PENDING');
+    unique(pending, transfer => transfer.accountId);
+    for (const transfer of data.UnitTransfers) {
+      FEM.ensure(accountIdValid(transfer.accountId) && ['PENDING', 'APPROVED', 'REJECTED'].includes(transfer.status) &&
+        transfer.fromUnitId !== transfer.toUnitId && Number.isFinite(Date.parse(transfer.requestedAt)), '備份單位變更資料有誤。');
+      FEM.ensure(transfer.status === 'PENDING' ?
+        accounts.has(transfer.accountId) && maps.Units.has(transfer.toUnitId) && !transfer.reviewedAt && !transfer.reviewedBy :
+        (Number.isFinite(Date.parse(transfer.reviewedAt)) && Boolean(FEM.email(transfer.reviewedBy))), '備份單位變更審核資料有誤。');
+    }
     for (const user of data.Users) {
       FEM.ensure(FEM.email(user.email) === user.email && FEM.roles.includes(user.role) &&
-        (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === ''), '備份角色或填報單位有誤。');
+        (user.role === 'UNIT' ? maps.Units.has(user.unitId) : user.unitId === '') &&
+        (!user.accountUnitId || maps.Units.has(user.accountUnitId)) && (!user.accountId || accountIdValid(user.accountId)) && !user.pendingEmail && !user.authEpoch, '備份角色或帳號單位有誤。');
     }
     // 單位隸屬：上級單位須存在且不可形成循環。
     for (const unit of data.Units) {
@@ -441,8 +469,10 @@ function createFEMApp_() {
       return { quote, bytes: content.bytes };
     });
     const data = bundle.data;
-    const users = data.Users.filter(entry => entry.email !== context.user.email);
-    data.Users = [...users, context.user];
+    const users = data.Users.filter(entry => entry.email !== context.user.email).map(user => ({ ...user, authEpoch: context.id() }));
+    const originalOwner = data.Users.find(user => user.email === context.user.email);
+    data.Users = [...users, { ...context.user, accountUnitId: FEM.membershipUnit(originalOwner) || FEM.membershipUnit(context.user),
+      accountId: originalOwner?.accountId || context.user.accountId || context.id() }];
     FEM.audit(data, context, 'RESTORE_BACKUP', runtime.environment);
     const created = [];
     try {
@@ -466,9 +496,12 @@ function createFEMApp_() {
   function dispatch(runtime, identity, action, input = {}, reply = {}) {
     FEM.ensure(Object.prototype.hasOwnProperty.call(actions, action), '查無此操作。');
     FEM.ensure(input && typeof input === 'object' && !Array.isArray(input), '請求格式有誤。');
+    // viewAs：管理員切換的角色視角，不屬於各操作的輸入內容。
+    const { viewAs, ...payload } = input;
+    input = payload;
     return runtime.lock(() => {
       const before = runtime.read();
-      const user = FEM.authorize(before, identity, actions[action]);
+      const user = FEM.authorize(before, identity, actions[action], viewAs);
       const context = { user, now: runtime.now(), id: runtime.id };
       if (action === 'dashboard') return dashboard(before, user, runtime.environment);
       if (action === 'exportPlan') return FEM.exportPlan(before, input.planId);
@@ -484,7 +517,7 @@ function createFEMApp_() {
       const data = structuredCopy(before);
       const result = change(runtime, before, data, context, action, input);
       try {
-        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles), runtime.environment);
+        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles, viewAs), runtime.environment);
       } catch (error) {
         // 例如管理員停用自己的帳號：異動已完成，畫面資料改由前端重新讀取並顯示權限訊息。
         if (error.name !== 'BusinessError') throw error;
@@ -513,7 +546,7 @@ function createFEMApp_() {
     return { id: quote.id };
   }
 
-  // 自行申請帳號（信箱驗證碼確認後呼叫）：不需登入，只能建立單位填報人帳號；單位名稱不在清冊時新增該單位。
+  // 自行申請帳號只會加入清冊中的單位。
   function signupUnits(runtime) {
     const data = runtime.read();
     return data.Units.filter(unit => unit.active).map(({ id, name, parentId }) => ({ id, name, parentId }));

@@ -1,8 +1,9 @@
-function doGet() {
+function doGet(e) {
   const page = HtmlService.createTemplateFromFile('Index');
   page.styles = HtmlService.createHtmlOutputFromFile('Styles').getContent();
   // 地圖底圖資料（MapData）放在主程式之前，供戰力地圖使用。
-  page.client = HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
+  const signup = e?.parameter?.signup !== undefined ? '<script>window.FEM_SIGNUP = true;</script>' : '';
+  page.client = signup + HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
   return page.evaluate().setTitle('消防局器材需求管理系統')
     .setFaviconUrl('https://wangweijyun.github.io/hlcfd_equipments/favicon.png')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -18,9 +19,13 @@ function api(action, input, sessionToken) {
       if (action === 'loginVerify') return { ok: true, value: mailLoginVerify_(config, input) };
       if (action === 'signupUnits') return { ok: true, value: mailSignupUnits_(config) };
       if (action === 'signupSend') return { ok: true, value: mailSignupSend_(config, input) };
-      if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(config, input) };
+      if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(input) };
+      if (action === 'signupRegister') return { ok: true, value: mailSignupRegister_(config, input) };
       identity = mailSession_(sessionToken);
-      if (!identity) return { ok: false, login: true, error: '請以名單上的信箱登入。' };
+      if (!identity) return { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
+      if (action === 'emailChangeSend' || action === 'emailChangeVerify') {
+        return { ok: true, value: mailEmailChange_(config, identity, input, action === 'emailChangeVerify') };
+      }
       if (action === 'logout') {
         mailLogout_(sessionToken);
         return { ok: true, value: true };
@@ -33,7 +38,7 @@ function api(action, input, sessionToken) {
     const value = createFEMApp_().dispatch(runtime_(config_(true)), identity, action, input, reply);
     return { ok: true, pilot: mailMode, value, board: reply.board };
   } catch (error) {
-    if (error.name === 'BusinessError') return { ok: false, error: error.message };
+    if (error.name === 'BusinessError') return { ok: false, login: error.login || undefined, error: error.message };
     console.error(error);
     return { ok: false, error: '系統操作失敗，請稍後重試或請管理員查看執行記錄。' };
   }
@@ -171,7 +176,7 @@ function bindFolder_(config, create) {
 
 function values_(entries, columns) {
   return entries.map(entry => ({ values: columns.map(column => {
-    const value = entry[column];
+    const value = entry[column] ?? '';
     if (value === '') return {};
     const type = typeof value;
     const field = type === 'boolean' ? 'boolValue' : type === 'number' ? 'numberValue' : 'stringValue';

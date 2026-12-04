@@ -29,7 +29,8 @@ test('網頁允許匿名開啟，名單成員以信箱驗證碼登入，逐次�
     config_ = () => ({ environment: mode_() });
     lock_ = fn => fn();
     read_ = () => data;
-    runtime_ = config => ({environment: config.environment, read: read_, lock: lock_});
+    runtime_ = config => ({environment: config.environment, read: read_, lock: lock_, id: Utilities.getUuid,
+      write: (_before, next) => Object.assign(data, next)});
     api
   `, { data, FEM, mode_: () => mode, console,
     CacheService: { getScriptCache: () => ({ put: (k, v) => cache.set(k, v), get: k => cache.get(k) ?? null, remove: k => cache.delete(k) }) },
@@ -89,7 +90,7 @@ test('網頁允許匿名開啟，名單成員以信箱驗證碼登入，逐次�
   assert.equal(api('dashboard', {}, viewer).login, true);
 });
 
-test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗證碼確認；需核准時待管理員核准後才能登入，關閉核准則立即登入', () => {
+test('自行申請帳號須先驗證信箱，再以一次性憑證確認單位及姓名職稱', () => {
   const files = pilotSource();
   const cache = new Map();
   const properties = new Map();
@@ -102,7 +103,8 @@ test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗�
     config_ = () => ({ environment: 'DEV' });
     lock_ = fn => fn();
     read_ = () => data;
-    runtime_ = config => ({environment: config.environment, read: read_, lock: lock_});
+    runtime_ = config => ({environment: config.environment, read: read_, lock: lock_, id: Utilities.getUuid,
+      write: (_before, next) => Object.assign(data, next)});
     api
   `, { data, FEM, console,
     CacheService: { getScriptCache: () => ({ put: (k, v) => cache.set(k, v), get: k => cache.get(k) ?? null, remove: k => cache.delete(k) }) },
@@ -128,8 +130,15 @@ test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗�
   assert.match(mails.at(-1).body, /模擬西區分隊/);
   assert.match(api('signupSend', { email: 'new@example.invalid', unitId: 'unit-west' }).error, /稍候/);
   assert.match(api('signupVerify', { email: 'new@example.invalid', code: '000000' === lastCode() ? '111111' : '000000' }).error, /錯誤/);
-  // 預設需經核准：驗證後為待審核帳號，通知管理員；核准前收不到登入驗證碼。
-  const queued = api('signupVerify', { email: 'new@example.invalid', code: lastCode() }).value;
+  const verified = api('signupVerify', { email: 'new@example.invalid', code: lastCode() }).value;
+  assert.match(verified.ticket, /^[0-9a-f]{64}$/);
+  assert.equal(verified.unitName, '模擬西區分隊');
+  assert.equal(data.Users.some(user => user.email === 'new@example.invalid'), false);
+  assert.match(api('signupRegister', { ticket: 'a'.repeat(64), fullName: '模擬同仁', jobTitle: '隊員' }).error, /已失效/);
+  assert.match(api('signupRegister', { ticket: verified.ticket, fullName: '模擬同仁' }).error, /職稱/);
+  const signup = { ticket: verified.ticket, fullName: ' 模擬同仁 ', jobTitle: '隊員' };
+  const queued = api('signupRegister', { ...signup, unitId: 'unit-east', role: 'ADMIN' }).value;
+  assert.match(api('signupRegister', signup).error, /已失效/);
   assert.equal(queued.pending, true);
   assert.equal(queued.unitName, '模擬西區分隊');
   assert.match(mails.at(-1).subject, /待審核/);
@@ -138,6 +147,9 @@ test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗�
   const pendingUser = data.Users.find(user => user.email === 'new@example.invalid');
   assert.equal(pendingUser.active, false);
   assert.equal(pendingUser.pending, true);
+  assert.equal(pendingUser.fullName, '模擬同仁');
+  assert.equal(pendingUser.jobTitle, '隊員');
+  assert.equal(pendingUser.unitId, 'unit-west');
   assert.match(api('signupSend', { email: 'new@example.invalid', unitId: 'unit-west' }).error, /等待管理員核准/);
   const before = mails.length;
   cache.delete('login-wait:new@example.invalid');
@@ -153,18 +165,15 @@ test('自行申請帳號：選擇單位或自行輸入新單位，以信箱驗�
   const session = api('dashboard', {}, token).value;
   assert.equal(session.role, 'UNIT');
   assert.equal(session.unitId, 'unit-west');
-  // 管理員關閉核准：驗證後立即建立啟用帳號並登入。
+  // 管理員關閉核准時，填妥資料後可立即登入。
   FEM.saveSettings(data, { user: { email: 'admin@example.invalid', role: 'ADMIN' }, now: new Date().toISOString(), id: randomUUID }, { signupApproval: false });
-  // 自行輸入清冊沒有的單位名稱時新增該單位；名稱與現有單位相同（忽略空白）時沿用現有單位。
-  api('signupSend', { email: 'brand-new@example.invalid', unitName: '模擬北區分隊' });
-  assert.match(api('signupVerify', { email: 'brand-new@example.invalid', code: lastCode() }).value, /^[0-9a-f]{64}$/);
-  const north = data.Units.find(unit => unit.name === '模擬北區分隊');
-  assert.ok(north?.active);
-  assert.equal(data.Users.find(user => user.email === 'brand-new@example.invalid').unitId, north.id);
-  api('signupSend', { email: 'same@example.invalid', unitName: '模擬 東區 分隊' });
-  api('signupVerify', { email: 'same@example.invalid', code: lastCode() });
-  assert.equal(data.Users.find(user => user.email === 'same@example.invalid').unitId, 'unit-east');
-  assert.equal(data.Units.length, 3);
+  assert.match(api('signupSend', { email: 'second@example.invalid', unitName: '模擬新分隊' }).error, /單位/);
+  assert.equal(data.Units.length, 2);
+  api('signupSend', { email: 'second@example.invalid', unitId: 'unit-west' });
+  const second = api('signupVerify', { email: 'second@example.invalid', code: lastCode() }).value;
+  const enabled = api('signupRegister', { ticket: second.ticket, fullName: '模擬第二位', jobTitle: '小隊長' }).value;
+  assert.match(enabled, /^[0-9a-f]{64}$/);
+  assert.equal(api('dashboard', {}, enabled).value.unitId, 'unit-west');
 });
 
 test('發布固定部署可重跑、保留私人原始碼，並從更新後回應中斷復原', t => {
@@ -260,4 +269,164 @@ test('外部網頁入口以 POST 呼叫，只在信箱驗證碼登入的部署�
     assert.match(run(true, bad).error, /請求格式有誤/);
   }
   assert.ok(pilotSource()['Code.js'].includes('function doPost('));
+});
+
+test('個人信箱驗證碼登入、調任及換信箱審核沿用同一帳號，既有需求保留原單位', () => {
+  const files = pilotSource();
+  const cache = new Map(), properties = new Map(), mail = [];
+  let data = FEM.empty();
+  FEM.seed(data, new Date().toISOString(), randomUUID);
+  const adminAddress = 'admin@example.invalid';
+  const oldAddress = 'unit@example.invalid';
+  const newAddress = 'new-unit@example.invalid';
+  data.Users.push({ email: adminAddress, role: 'ADMIN', unitId: '', active: true });
+  const runtime = {
+    environment: 'DEV',
+    lock: fn => fn(),
+    id: randomUUID,
+    now: () => new Date().toISOString(),
+    read: () => structuredClone(data),
+    write: (_before, next) => { data = structuredClone(next); },
+    byteLength: Buffer.byteLength
+  };
+  const sources = ['Domain.js', 'Application.js', 'Session.js', 'Code.js'];
+  const api = runInNewContext(sources.map(name => files[name]).join('\n') + `
+    config_ = () => ({ environment: runtime.environment });
+    lock_ = runtime.lock;
+    read_ = runtime.read;
+    runtime_ = () => runtime;
+    api
+  `, {
+    runtime, console,
+    CacheService: { getScriptCache: () => ({ put: (k, v) => cache.set(k, v), get: k => cache.get(k) ?? null, remove: k => cache.delete(k) }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperties: () => Object.fromEntries(properties), getProperty: k => properties.get(k) ?? null,
+      setProperty: (k, v) => properties.set(k, v), deleteProperty: k => properties.delete(k) }) },
+    MailApp: { getRemainingDailyQuota: () => 100, sendEmail: message => mail.push(message) },
+    Utilities: { getUuid: randomUUID, DigestAlgorithm: { SHA_256: 'sha256' },
+      computeDigest: (_algorithm, value) => [...createHash('sha256').update(value).digest()] }
+  });
+  const ok = (action, input, token) => {
+    const result = api(action, input, token);
+    assert.equal(result.ok, true, result.error);
+    return result.value;
+  };
+  const code = (address = mail.at(-1).to) => /([0-9]{6})$/.exec(mail.findLast(message => message.to === address).subject)[1];
+  const anotherCode = right => right === '000000' ? '111111' : '000000';
+  const signin = email => {
+    cache.clear();
+    ok('loginSend', { email });
+    return ok('loginVerify', { email, code: code(email) });
+  };
+  const unitToken = signin(oldAddress);
+  const initial = ok('dashboard', {}, unitToken);
+  const accountId = initial.user.accountId;
+  assert.match(accountId, /^[0-9a-f-]{36}$/);
+  assert.equal(initial.user.membershipUnitId, 'unit-east');
+  const adminToken = signin(adminAddress);
+  const brigade = ok('saveCatalog', { table: 'Units', name: '模擬特搜大隊', active: true }, adminToken);
+  const unit = ok('saveCatalog', { table: 'Units', name: '模擬調任分隊', parentId: brigade.id, active: true }, adminToken);
+  assert.equal(api('saveCatalog', { table: 'Units', name: '未授權分隊', active: true }, unitToken).ok, false);
+  const groupId = data.Groups[0].id;
+  ok('saveDemand', { year: 2026, unitId: 'unit-east', groupId, quantity: 1 }, unitToken);
+
+  // 同一分隊的十位同仁各自申請、核准與登入，寫入相同的分隊紀錄。
+  let firstMemberToken = '', lastMemberToken = '';
+  const sharedStock = { unitId: unit.id, groupId };
+  for (let index = 1; index <= 10; index++) {
+    const email = 'member-' + index + '@example.invalid';
+    ok('signupSend', { email, unitId: unit.id });
+    const { ticket } = ok('signupVerify', { email, code: code(email) });
+    assert.equal(ok('signupRegister', { ticket, fullName: '模擬隊員 ' + index, jobTitle: '隊員' }).pending, true);
+    ok('approveUser', { email }, adminToken);
+    const token = signin(email);
+    firstMemberToken ||= token;
+    lastMemberToken = token;
+    assert.equal(ok('dashboard', {}, token).user.unitId, unit.id);
+    ok('saveStocks', { entries: [{ ...sharedStock, quantity: index }] }, token);
+    ok('saveDemand', { year: 2026, groupId, quantity: index }, token);
+  }
+  const sharedBoard = ok('dashboard', {}, firstMemberToken);
+  assert.equal(sharedBoard.demands.length, 1);
+  assert.equal(sharedBoard.demands[0].quantity, 10);
+  assert.equal(sharedBoard.demands[0].updatedBy, 'member-10@example.invalid');
+  assert.equal(sharedBoard.users.length, 0);
+  const sharedRows = sharedBoard.stocks.filter(entry => entry.unitId === unit.id && entry.groupId === groupId);
+  assert.equal(sharedRows.length, 1);
+  assert.equal(sharedRows[0].quantity, 10);
+  assert.equal(sharedRows[0].source, 'UNIT');
+  assert.equal(sharedRows[0].updatedBy, 'member-10@example.invalid');
+  assert.match(api('saveStocks', { entries: [
+    { ...sharedStock, quantity: 11 }, { ...sharedStock, unitId: 'unit-west', quantity: 99 }
+  ] }, firstMemberToken).error, /所屬單位/);
+  assert.equal(ok('dashboard', {}, firstMemberToken).stocks.find(entry => entry.unitId === unit.id && entry.groupId === groupId).quantity, 10);
+  assert.equal(ok('dashboard', {}, firstMemberToken).stocks.some(entry => entry.unitId === 'unit-west' && entry.groupId === groupId), false);
+
+  const survey = ok('saveSurvey', { title: '模擬同隊調查', unitIds: [unit.id], groupIds: ['group-carabiner'] }, adminToken);
+  const reply = { surveyId: survey.id, entries: [{ groupId: 'group-carabiner', quantity: 4 }] };
+  ok('answerSurvey', reply, firstMemberToken);
+  ok('answerSurvey', { ...reply, entries: [{...reply.entries[0], quantity: 7}] }, lastMemberToken);
+  const replies = ok('dashboard', {}, firstMemberToken).surveyReplies;
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].answeredBy, 'member-10@example.invalid');
+  assert.equal(replies[0].unitId, unit.id);
+
+  assert.match(api('requestUnitTransfer', { unitId: 'unit-east' }, unitToken).error, /不同的單位/);
+  const rejected = ok('requestUnitTransfer', { unitId: unit.id }, unitToken);
+  assert.equal(rejected.status, 'PENDING');
+  assert.equal(rejected.toUnitName, '模擬特搜大隊／模擬調任分隊');
+  assert.equal(ok('dashboard', {}, unitToken).user.unitId, 'unit-east');
+  assert.deepEqual(Array.from(ok('dashboard', {}, unitToken).pendingUnitTransfers), []);
+  assert.equal(ok('dashboard', {}, adminToken).pendingUnitTransfers[0].id, rejected.id);
+  assert.match(api('requestUnitTransfer', { unitId: 'unit-west' }, unitToken).error, /待審核/);
+  assert.match(api('reviewUnitTransfer', { id: rejected.id, approve: true }, unitToken).error, /無權/);
+  assert.match(api('deleteCatalog', { table: 'Units', id: unit.id }, adminToken).error, /待審核單位變更/);
+  ok('reviewUnitTransfer', { id: rejected.id, approve: false }, adminToken);
+  assert.equal(ok('dashboard', {}, unitToken).myUnitTransfers[0].status, 'REJECTED');
+  const approved = ok('requestUnitTransfer', { unitId: unit.id }, unitToken);
+  ok('reviewUnitTransfer', { id: approved.id, approve: true }, adminToken);
+  assert.equal(api('dashboard', {}, unitToken).login, true);
+  assert.match(api('reviewUnitTransfer', { id: approved.id, approve: true }, adminToken).error, /已審核/);
+
+  const session = signin(oldAddress);
+  const moved = ok('dashboard', {}, session);
+  assert.equal(moved.user.accountId, accountId);
+  assert.equal(moved.user.unitId, unit.id);
+  assert.equal(moved.user.role, 'UNIT');
+  assert.equal(moved.myUnitTransfers[0].status, 'APPROVED');
+  assert.equal(moved.demands[0].quantity, 10);
+  assert.equal(ok('dashboard', {}, adminToken).demands[0].unitId, 'unit-east');
+  const demand = ok('saveDemand', { year: 2026, unitId: 'unit-east', groupId, quantity: 2 }, session);
+  assert.equal(demand.unitId, unit.id);
+  assert.equal(ok('dashboard', {}, adminToken).demands.find(entry => entry.unitId === 'unit-east').quantity, 1);
+
+  const review = { email: oldAddress, newEmail: newAddress };
+  ok('emailChangeSend', { newEmail: newAddress }, session);
+  const verify = { newEmail: newAddress, currentCode: code(oldAddress), newCode: code(newAddress) };
+  assert.match(api('emailChangeVerify', { ...verify, newCode: anotherCode(verify.newCode) }, session).error, /驗證碼錯誤/);
+  ok('emailChangeVerify', verify, session);
+  assert.equal(ok('dashboard', {}, session).user.pendingEmail, newAddress);
+  assert.match(api('reviewAccountEmail', { ...review, approve: true }, session).error, /無權/);
+  ok('reviewAccountEmail', { ...review, approve: true }, adminToken);
+  assert.equal(api('dashboard', {}, session).login, true);
+  const updated = ok('dashboard', {}, signin(newAddress));
+  assert.equal(updated.user.accountId, accountId);
+  assert.equal(updated.user.unitId, unit.id);
+  assert.equal(updated.myUnitTransfers[0].id, approved.id);
+  assert.equal(updated.demands[0].unitId, unit.id);
+  assert.match(api('passwordLogin', { email: newAddress }).error, /請使用登記信箱/);
+  assert.doesNotMatch(JSON.stringify(ok('dashboard', {}, adminToken)), /authEpoch/);
+
+  const backup = JSON.parse(ok('exportBackup', {}, adminToken).content);
+  assert.equal(backup.data.Users.find(user => user.email === newAddress).accountId, accountId);
+  assert.ok(backup.data.Users.every(user => !user.pendingEmail && !user.authEpoch));
+  assert.equal(backup.data.UnitTransfers.length, 2);
+  data = FEM.empty();
+  data.Users.push({ email: adminAddress, role: 'ADMIN', unitId: '', active: true });
+  // 模擬另一個專案的登入驗證，沿用原始帳號 ID 和調任紀錄。
+  const destinationOwner = signin(adminAddress);
+  ok('restoreBackup', { content: JSON.stringify(backup) }, destinationOwner);
+  assert.equal(ok('dashboard', {}, destinationOwner).user.role, 'ADMIN');
+  assert.equal(ok('dashboard', {}, signin(newAddress)).myUnitTransfers[0].id, approved.id);
+  assert.equal(ok('dashboard', {}, signin('member-10@example.invalid')).user.fullName, '模擬隊員 10');
 });

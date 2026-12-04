@@ -10,7 +10,15 @@ assert.equal(manifest.timeZone, 'Asia/Taipei');
 assert.equal(manifest.webapp.access, 'DOMAIN');
 assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
 assert.ok(manifest.dependencies.enabledAdvancedServices.some(service => service.userSymbol === 'Sheets'));
-for (const file of ['Domain.js', 'Application.js', 'Code.js']) new Script(read(file), { filename: file });
+// 伺服器端程式由 Apps Script 解析，語法比 Node.js 舊：邏輯指定運算子（||=、&&=、??=）在 Node.js 可執行，
+// 但推送到 Apps Script 時會出現 ParseError，導致正式版部署失敗（PR #57～#62 曾因此無法上線）。
+const server = { 'Domain.js': read('Domain.js'), 'Application.js': read('Application.js'), 'Code.js': read('Code.js'),
+  'Session.js': readFileSync(new URL('../config/pilot/Session.js', import.meta.url), 'utf8') };
+for (const [file, source] of Object.entries(server)) {
+  new Script(source, { filename: file });
+  const unsupported = source.split('\n').map((line, index) => [index + 1, line]).filter(([, line]) => /(\|\||&&|\?\?)=/.test(line.replace(/\/\/.*$/, '')));
+  assert.equal(unsupported.length, 0, file + ' 使用 Apps Script 不支援的邏輯指定運算子（||=、&&=、??=），請改寫：' + unsupported.map(([line]) => '第 ' + line + ' 行').join('、'));
+}
 const client = read('Client.html').match(/^<script>\s*([\s\S]*)<\/script>\s*$/)?.[1];
 assert.ok(client, 'Client.html 的 script 標籤有誤');
 new Script(client, { filename: 'Client.html' });
