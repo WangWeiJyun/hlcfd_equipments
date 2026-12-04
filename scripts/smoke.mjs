@@ -32,6 +32,9 @@ try {
   const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
   const pageSearch = (tab, context = page) => context.locator('input[data-equipment-query="' + tab + '"]');
   const status = message => page.getByRole('status').getByText(message, { exact: true }).waitFor();
+  // 組合內容逐項分行：讀成「名稱 ×數量」並以頓號串接，方便比對。
+  const gridText = locator => locator.evaluate(element => [...element.querySelectorAll('.grid-name')]
+    .map(name => name.textContent + ' ' + name.nextElementSibling.textContent).join('、') || element.textContent);
 
   await page.goto(url + '/?role=INSTRUCTOR');
   await nav('器材主清冊');
@@ -270,15 +273,15 @@ try {
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
   await liftRow.locator('[name="setGroup"]').selectOption('group-pulley');
   await liftRow.locator('[name="setQty"]').fill('3');
-  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6');
+  assert.equal(await gridText(liftRow.locator('td[data-level="3"] .set-detail')), '繩索救援滑輪 ×6');
   // 組合內容選有耗材的器材時，主件、耗材分開兩個數量；可改為全套。
   await liftRow.getByRole('button', { name: '＋ 器材' }).click();
   const stretcherItem = liftRow.locator('.set-list .part-row').last();
   await stretcherItem.locator('select').selectOption({ label: '模擬軟式擔架' });
   await liftRow.getByLabel('模擬軟式擔架｜耗材：模擬固定帶每組數量').fill('3');
-  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架｜主件：模擬擔架本體 2、模擬軟式擔架｜耗材：模擬固定帶 6');
+  assert.equal(await gridText(liftRow.locator('td[data-level="3"] .set-detail')), '繩索救援滑輪 ×6、模擬軟式擔架｜主件：模擬擔架本體 ×2、模擬軟式擔架｜耗材：模擬固定帶 ×6');
   await liftRow.getByRole('button', { name: '改為全套（同一數量）' }).click();
-  assert.equal(await liftRow.locator('td[data-level="3"] .set-detail').textContent(), '繩索救援滑輪 6、模擬軟式擔架 6');
+  assert.equal(await gridText(liftRow.locator('td[data-level="3"] .set-detail')), '繩索救援滑輪 ×6、模擬軟式擔架 ×6');
   await liftRow.locator('.set-list .part-row').last().getByRole('button', { name: '移除' }).click();
   // 器材列可用右鍵（手機長按、或「⋯」按鈕）選單併入組合；每組數量依各級數量÷組合組數換算。
   await pickGroups(kitGrid, 'group-carabiner');
@@ -310,9 +313,9 @@ try {
   assert.equal(await kitCard.locator('input, select, [data-row-drag]').count(), 0);
   assert.equal(await kitCard.getByRole('button', { name: '刪除' }).count(), 0);
   const viewSet = page.locator('tr.set-row', { hasText: '提拉組合' });
-  await viewSet.getByText('每組：繩索救援滑輪 ×3').waitFor();
+  assert.equal(await gridText(viewSet.locator('.set-items')), '繩索救援滑輪 ×3');
   assert.equal(await viewSet.locator('.tag', { hasText: '擇一' }).count(), 0);
-  assert.equal((await viewSet.locator('td[data-level="3"]').innerText()).replace(/\s+/g, ' '), '2 組 繩索救援滑輪 6');
+  assert.equal((await viewSet.locator('td[data-level="3"]').innerText()).replace(/\s+/g, ' '), '2 組 繩索救援滑輪 ×6');
   assert.equal(await page.locator('tr.option-row').count(), 0);
   assert.match(await page.locator('tr[data-group="group-rope"] td[data-level="3"]').innerText(), /^4 條/);
   await page.locator('details.kit-grid-card > summary').click();
@@ -354,12 +357,12 @@ try {
   await optionForm.getByRole('button', { name: '儲存選項' }).click();
   await status('組合選項已儲存。');
   const optionRow = page.locator('tr.option-row', { hasText: '選項二' });
-  assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
+  assert.equal(await optionRow.locator('[data-level="3"]').evaluate(element => element.innerText.replace(/\s+/g, ' ').trim()), '繩索救援滑輪 ×4 繩索救援鉤環 ×4');
   assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), false);
   await page.locator('tr.choice-row [data-row-toggle]').click();
   assert.equal(await optionRow.getByRole('button', { name: '編輯選項' }).isVisible(), true);
   await page.locator('tr.choice-row [name="q3"]').fill('3');
-  assert.equal(await optionRow.locator('[data-level="3"]').textContent(), '繩索救援滑輪 6、繩索救援鉤環 6');
+  assert.equal(await optionRow.locator('[data-level="3"]').evaluate(element => element.innerText.replace(/\s+/g, ' ').trim()), '繩索救援滑輪 ×6 繩索救援鉤環 ×6');
   await page.locator('tr.choice-row [name="q3"]').fill('2');
   const order = () => page.locator('form[id^="grid-"] tr[data-row]').evaluateAll(rows => rows.map(row => row.dataset.group || 'choice'));
   assert.deepEqual(await order(), ['group-rope', 'choice']);
@@ -378,7 +381,7 @@ try {
   await kitCard.getByRole('button', { name: '取消', exact: true }).click();
   await page.locator('tr.choice-row .tag', { hasText: '擇一' }).waitFor();
   assert.equal(await kitCard.locator('input, select').count(), 0);
-  assert.equal(await page.locator('tr.option-row', { hasText: '選項二' }).locator('[data-level="3"]').textContent(), '繩索救援滑輪 4、繩索救援鉤環 4');
+  assert.equal(await page.locator('tr.option-row', { hasText: '選項二' }).locator('[data-level="3"]').evaluate(element => element.innerText.replace(/\s+/g, ' ').trim()), '繩索救援滑輪 ×4 繩索救援鉤環 ×4');
   // 有耗材的器材：一個群組設定主件與耗材，器材另填主件與耗材單價。
   await nav('器材主清冊');
   await page.getByRole('button', { name: '＋ 新增器材' }).click();
