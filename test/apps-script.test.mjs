@@ -13,6 +13,7 @@ function googleFixture() {
   let batches = 0;
   let bound = '';
   let reads = 0;
+  let lastRequests = [];
   const cache = new Map();
   const sheets = new Map([['Sheet1', { properties: { sheetId: 0, title: 'Sheet1' }, entries: [] }]]);
   const iter = items => {
@@ -57,6 +58,7 @@ function googleFixture() {
         batchGet: (_id, request) => { reads++; return { valueRanges: request.ranges.map(range => values(range, request)) }; } },
       batchUpdate: ({ requests }) => {
         assert.equal(locked, true);
+        lastRequests = requests;
         // 與 Sheets API 相同：任一請求失敗時整批不套用。
         const snapshot = structuredClone([...sheets]);
         try {
@@ -101,7 +103,7 @@ function googleFixture() {
   // Deliberately load the Apps Script files in a different order from clasp.
   const code = ['Code.js', 'Application.js', 'Domain.js'].map(file => readFileSync(new URL('../apps-script/' + file, import.meta.url), 'utf8')).join('\n');
   const { initializeEnvironment, api } = runInNewContext(code + '\n({ initializeEnvironment, api })', context);
-  return { initializeEnvironment, api, sheets, properties, setEmail: value => { email = value; }, countBatches: () => batches, countReads: () => reads };
+  return { initializeEnvironment, api, sheets, properties, setEmail: value => { email = value; }, countBatches: () => batches, countReads: () => reads, lastRequests: () => lastRequests };
 }
 
 test('Apps Script 介接初始化、環境綁定、Sheets 類型、異動批次及實際入口角色檢查', () => {
@@ -181,7 +183,7 @@ test('舊試算表缺少器材標籤欄時照常讀取，寫入時自動補上�
   assert.equal(groups.properties.gridProperties.columnCount, 14);
   assert.equal(JSON.stringify(groups.entries[0]), JSON.stringify(['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking']));
   assert.equal(JSON.stringify(groups.entries.find(row => row[0] === 'group-rope')), JSON.stringify(['group-rope', '主繩', '條', true, '繩索救援', '', '', '', '', '', '', '', '', '']));
-  assert.equal(groups.entries.find(row => row[0] === 'group-fan')[4], '');
+  assert.equal(groups.entries.find(row => row[0] === 'group-fan')[4] ?? '', '');
   assert.equal(api('dashboard').value.groups.find(group => group.id === 'group-rope').tag, '繩索救援');
 });
 
@@ -240,4 +242,40 @@ test('異動回應附上更新後的畫面資料，快取工作表資訊後每�
   assert.equal(api('saveKit', { name: '模擬系統', active: true }).board.kits.length, 1);
   assert.equal(sheets.get('Kits').entries.length, 2);
 
+});
+
+test('寫入只送出變動的列：新增列只寫新列，修改只寫該列，刪除時清除表尾，工作表中間有空白列時整張重寫', () => {
+  const { api, initializeEnvironment, sheets, lastRequests } = googleFixture();
+  initializeEnvironment();
+  const sheetId = name => sheets.get(name).properties.sheetId;
+  const writes = name => lastRequests().filter(request => request.updateCells?.range?.sheetId === sheetId(name)).map(request => request.updateCells);
+  const audit = sheets.get('Audit').entries.length;
+  assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩', measure: '條', active: true }).ok, true);
+  const [groupWrite] = writes('Groups');
+  const ropeRow = sheets.get('Groups').entries.findIndex(row => row[0] === 'group-rope');
+  assert.equal(groupWrite.range.startRowIndex, ropeRow);
+  assert.equal(groupWrite.range.endRowIndex, ropeRow + 1);
+  assert.equal(groupWrite.rows.length, 1);
+  const [auditWrite] = writes('Audit');
+  assert.equal(auditWrite.range.startRowIndex, audit);
+  assert.equal(auditWrite.rows.length, 1);
+  assert.equal(sheets.get('Audit').entries.length, audit + 1);
+
+  const created = api('saveCatalog', { table: 'Groups', name: '模擬暫時器材', measure: '個', active: true }).value;
+  const total = sheets.get('Groups').entries.length;
+  assert.equal(writes('Groups')[0].rows.length, 1);
+  assert.equal(api('deleteCatalog', { table: 'Groups', id: created.id }).ok, true);
+  assert.equal(sheets.get('Groups').entries.filter(row => row.some(value => value !== '')).length, total - 1);
+  assert.equal(api('dashboard').value.groups.some(group => group.id === created.id), false);
+
+  // 有人在工作表中間清空一列：讀取時略過空白列，下次寫入整張重寫並清除原本的最後一列，資料不重複。
+  const groups = sheets.get('Groups');
+  groups.entries.splice(2, 0, Array(14).fill(''));
+  const names = api('dashboard').value.groups.map(group => group.name);
+  assert.equal(api('saveCatalog', { table: 'Groups', id: 'group-rope', name: '模擬主繩二', measure: '條', active: true }).ok, true);
+  assert.equal(writes('Groups')[0].range.startRowIndex, 1);
+  const after = api('dashboard').value.groups.map(group => group.name);
+  assert.equal(after.length, names.length);
+  assert.equal(new Set(after).size, after.length);
+  assert.equal(groups.entries.filter(row => row.some(value => value !== '')).length, names.length + 1);
 });

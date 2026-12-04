@@ -153,6 +153,10 @@ details[open] > summary::before, .row-toggle[aria-expanded="true"] .row-caret::b
 
 /* 表格：短欄不換行，長文字欄（備註、標籤）才換行；中文不在字與字之間斷行。 */
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* 長清冊分段顯示：表格下方列出已顯示筆數與「再顯示」「全部顯示」。 */
+.table-more { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem 0 0; color: var(--muted); font-size: .9rem; }
+.table-more span { margin-right: auto; }
+.search-active .table-more { display: none; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { color: #3f5553; background: #f3f7f6; font-weight: 650; white-space: nowrap; font-size: .84rem; }

@@ -74,6 +74,8 @@
     if (!field) return;
     const terms = searchTerms(field.value);
     const active = terms.length > 0;
+    // 搜尋時要比對整張清冊，先把尚未顯示的列加入畫面。
+    if (active) for (const wrap of own('[data-pending-rows]')) showMoreRows(wrap.dataset.pendingRows);
     let found = false;
     scope.classList.toggle('search-active', active);
     own('[data-clear-query]')[0].disabled = !field.value;
@@ -182,12 +184,54 @@
     return content.full !== undefined ? '<tr class="edit-row"' + attrs + '><td colspan="' + headers.length + '">' + content.full + '</td></tr>' :
       '<tr' + attrs + '>' + content.map((cell, index) => cellHtml(headers[index], cell)).join('') + '</tr>';
   };
-  const table = (headers, rows, empty = '目前沒有資料。', className = '', scrollLabel = '') => rows.length ?
-    '<div class="table-wrap' + (scrollLabel ? ' table-scroll" role="region" tabindex="0" aria-label="' + text(scrollLabel) : '') +
-    '"' + (rows.some(row => row.match) ? ' data-search-section' : '') + '><table class="data-table' + (className ? ' ' + className : '') + '"><thead><tr>' +
-    headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') + '</tr></thead><tbody>' +
-    rows.map(row => rowHtml(headers, row)).join('') + '</tbody></table></div>' :
-    '<p class="empty">' + text(empty) + '</p>';
+  // 長清冊（例如需求明細、配發明細）先顯示前 page 列，其餘按「再顯示」或搜尋時才加入畫面，切換分頁與儲存後不必一次產生上萬個元素。
+  const pendingRows = new Map();
+  let pendingSerial = 0;
+  const moreRows = (id, shown, total) => '<div class="table-more" data-table-more="' + id + '"><span role="status">已顯示 ' + amt(shown) + ' 筆，共 ' + amt(total) + ' 筆</span>' +
+    '<button type="button" class="btn small" data-more-rows>再顯示 ' + amt(Math.min(total - shown, tablePage)) + ' 筆</button><button type="button" class="btn small" data-all-rows>全部顯示</button></div>';
+  const tablePage = 100;
+  const table = (headers, rows, empty = '目前沒有資料。', className = '', scrollLabel = '', paged = false) => {
+    if (!rows.length) return '<p class="empty">' + text(empty) + '</p>';
+    const html = rows.map(row => rowHtml(headers, row));
+    const id = paged && html.length > tablePage ? 'rows-' + (++pendingSerial) : '';
+    if (id) pendingRows.set(id, { rows: html.slice(tablePage), total: html.length });
+    return '<div class="table-wrap' + (scrollLabel ? ' table-scroll" role="region" tabindex="0" aria-label="' + text(scrollLabel) : '') +
+      '"' + (rows.some(row => row.match) ? ' data-search-section' : '') + (id ? ' data-pending-rows="' + id + '"' : '') + '><table class="data-table' + (className ? ' ' + className : '') + '"><thead><tr>' +
+      headers.map(name => '<th scope="col">' + text(name) + '</th>').join('') + '</tr></thead><tbody>' +
+      (id ? html.slice(0, tablePage) : html).join('') + '</tbody></table></div>' + (id ? moreRows(id, tablePage, html.length) : '');
+  };
+  // 把尚未顯示的列加入表格：count 省略時全部加入。
+  function showMoreRows(id, count) {
+    const pending = pendingRows.get(id);
+    const wrap = document.querySelector('[data-pending-rows="' + id + '"]');
+    if (!pending || !wrap) return;
+    const next = pending.rows.splice(0, count ?? pending.rows.length);
+    wrap.querySelector('tbody').insertAdjacentHTML('beforeend', next.join(''));
+    const footer = document.querySelector('[data-table-more="' + id + '"]');
+    if (!pending.rows.length) {
+      pendingRows.delete(id);
+      wrap.removeAttribute('data-pending-rows');
+      footer?.remove();
+    } else footer?.replaceWith(document.createRange().createContextualFragment(moreRows(id, pending.total - pending.rows.length, pending.total)));
+  }
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-more-rows], [data-all-rows]');
+    if (!button) return;
+    const footer = button.closest('[data-table-more]');
+    const id = footer.dataset.tableMore;
+    const scope = footer.closest('[data-equipment-search]');
+    const wrap = document.querySelector('[data-pending-rows="' + id + '"]');
+    const all = button.hasAttribute('data-all-rows');
+    showMoreRows(id, all ? undefined : tablePage);
+    if (scope) applySearch(scope);
+    // 按鈕被換掉後，把焦點留在新的「再顯示」按鈕；全部顯示後移到表格。
+    const next = document.querySelector('[data-table-more="' + id + '"] [' + (all ? 'data-all-rows' : 'data-more-rows') + ']');
+    if (next) next.focus();
+    else if (wrap) {
+      if (!wrap.hasAttribute('tabindex')) wrap.tabIndex = -1;
+      wrap.focus({ preventScroll: true });
+    }
+  });
   // 可收合的輸入區：記住使用者展開或收合的狀態；編輯時強制展開。
   const openFolds = () => { try { return JSON.parse(localStorage.getItem('fem-open-folds') || '{}'); } catch { return {}; } };
   function rememberFold(id, open) {
@@ -201,7 +245,6 @@
     return '<details class="panel fold" data-fold="' + id + '"' + (searchExpand ? ' data-search-expand' : '') + (open ? ' open' : '') + '><summary><h2>' + text(title) + '</h2></summary>' + content + '</details>';
   };
   const headcountText = value => value === '' || value === undefined || value === null || !Number.isFinite(Number(value)) ? '—' : amt(Number(value));
-  const activeOptions = (items, selected = '') => items.filter(entry => entry.active || entry.id === selected).map(entry => [entry.id, entry.name]);
   // 消防單位依隸屬關係排成樹狀：上級單位在前，下轄單位緊接在後並縮排，同層依設定的順序。
   function unitTree(units = state.data.units) {
     const known = new Set(units.map(unit => unit.id));
@@ -295,6 +338,7 @@
   loginEmail = stored('fem-login-email');
 
   function setSession(value) {
+    if (value !== sessionToken) boardParts.clear();
     sessionToken = value;
     keep('fem-session', value);
   }
@@ -434,24 +478,57 @@
     }
   }
 
-  async function request(name, input) {
+  // 畫面資料的各項目依內容摘要保留在記憶體（每項最多兩個版本），伺服器只傳送摘要不同的項目。
+  const boardParts = new Map();
+  const knownParts = () => Object.fromEntries([...boardParts].map(([key, versions]) => [key, [...versions.keys()].at(-1)]));
+  const unpackRows = value => value && Array.isArray(value.$columns) && Array.isArray(value.$rows) ?
+    value.$rows.map(row => Object.fromEntries(value.$columns.map((key, index) => [key, row[index]]))) : value;
+  function unpackBoard({ hashes, parts }) {
+    const board = {};
+    for (const [key, hash] of Object.entries(hashes)) {
+      const versions = boardParts.get(key) || new Map();
+      if (Object.prototype.hasOwnProperty.call(parts, key)) {
+        versions.delete(hash);
+        versions.set(hash, unpackRows(parts[key]));
+        while (versions.size > 2) versions.delete(versions.keys().next().value);
+        boardParts.set(key, versions);
+      }
+      if (!versions.has(hash)) return null;
+      board[key] = versions.get(hash);
+    }
+    return board;
+  }
+
+  async function request(name, input, retry = true) {
     if (view && !accountActions.has(name)) input = { ...input, viewAs: view };
+    const known = accountActions.has(name) ? {} : knownParts();
     let response;
     if (window.FEM_API) {
       // 外部網頁入口：不帶任何 Google 帳號 Cookie，Chrome 同時登入多個 Google 帳號也不受影響。
       let reply;
       try {
         reply = await fetch(window.FEM_API, { method: 'POST', credentials: 'omit', redirect: 'follow', cache: 'no-store',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: name, input, token: sessionToken }) });
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: name, input, token: sessionToken, known }) });
         response = await reply.json();
       } catch {
         throw new Error('無法連線到器材系統，請確認網路後再試一次。');
       }
     } else if (window.google?.script?.run) {
-      response = await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(name, JSON.parse(JSON.stringify(input)), sessionToken));
+      response = JSON.parse(await new Promise((resolve, reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).apiText(name, JSON.parse(JSON.stringify(input)), sessionToken, known)));
     } else {
-      const reply = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: new URL(location.href).searchParams.get('role') }) });
+      const reply = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: new URL(location.href).searchParams.get('role'), known }) });
       response = await reply.json();
+    }
+    // 舊版伺服器（部署更新前）回傳完整畫面資料，不經 unpackBoard。
+    if (response.board?.hashes && response.board.parts) {
+      const board = unpackBoard(response.board);
+      // 記憶體中找不到伺服器略過的項目時（例如兩個請求交錯），讀取操作重新取得完整資料；異動已完成，之後的 refresh 會重新讀取畫面資料。
+      if (!board) {
+        boardParts.clear();
+        if (name === 'dashboard' && retry) return request(name, input, false);
+        response.board = undefined;
+      } else response.board = board;
+      if (response.boardValue) response.value = response.board;
     }
     if (!response.ok) {
       // 帳號已不是系統管理員或視角單位已停用：取消視角。讀取畫面時直接重讀，異動則不以管理員身分重送。
@@ -695,7 +772,6 @@
     const people = Number(state.data.units.find(unit => unit.id === unitId)?.[peopleKey[part.basis]]) || 0;
     return Math.ceil(count * people / (part.perPeople || 1));
   }
-  const kitHasBasis = kitId => partsOf(kitId).some(part => part.basis);
   // 系統等級是配發標準；已有數量以 {"系統內容ID":數量} 記錄，需補＝標準－已有，最少 0。
   const ownedOf = (owned, part) => Number(choiceMap(owned)[part.id]) || 0;
   const partName = part => part.groupId ? purchaseName(part.groupId, part.scope) + (part.size ? '（' + part.size + '）' : '') : part.name;
@@ -1022,8 +1098,6 @@
   const isSet = part => !part.groupId && optionsOf(part.id).length <= 1;
   const setItems = part => part ? itemsOfOption(optionsOf(part.id)[0]?.id) : [];
   const rowName = (name, measure) => '<span class="part-name">' + text(name) + '</span>' + (measure ? '<small class="measure">' + text(measure) + '</small>' : '');
-  const levelInputs = (values, kind) => [1, 2, 3].map(level => '<td><input class="level-input" name="q' + level + '" type="number" min="0" max="10000" step="1" required value="' +
-    text(values?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + kind + '"></td>').join('');
   // 顏色代號：每條依序標第 1、2、3…色，以不同色塊顯示，實際顏色依採購型號的顏色順序對應。
   // 大清冊尚未決定型號，以「第 1、2、3…色」表示需要幾種不同顏色；採購時依選定型號的顏色順序對應實際顏色。
   const codeChips = count => count > 0 ? '<span class="chips-line" title="第 1～' + Math.min(count, 26) + ' 色，依採購型號的顏色順序對應">' +
@@ -2261,7 +2335,6 @@
   // 品項可屬於多個器材，groupId 以「、」串接。
   const groupIdsOf = item => String(item?.groupId || '').split('、').filter(Boolean);
   const groupsFor = item => groupIdsOf(item).map(id => state.data.groups.find(group => group.id === id)).filter(Boolean);
-  const groupNames = item => groupsFor(item).map(group => group.name).join('、');
   const groupTag = item => [...new Set(groupsFor(item).flatMap(group => tagList(group.tag)))].join('、');
   const equipmentActive = item => item.active && groupsFor(item).every(group => group.active);
   const modelFields = item => item ? [item.name, item.brand, item.model, item.spec, item.sizes, item.colors, item.tag] : [];
@@ -2288,9 +2361,6 @@
     const untagged = groups.filter(group => !tagList(group.tag).length);
     return untagged.length ? [...sections, ['未設標籤', untagged]] : sections;
   }
-  // 依標籤分組的器材選項（下拉選單用 optgroup）。
-  const groupOptgroups = (groups, selected) => groupsByTag(groups).map(([name, list]) => '<optgroup label="' + text(name) + '">' +
-    list.map(group => option(group.name, group.id, selected, componentFields(group.id))).join('') + '</optgroup>').join('');
   function groupChecks(selectedIds, formId = '') {
     const owner = formId ? ' form="' + formId + '"' : '';
     const groups = state.data.groups.filter(group => group.active || selectedIds.includes(group.id));
@@ -2911,7 +2981,8 @@
           (entry.addons ? '<small class="item-spec">' + text(addonLabel(entry.addons)) + '</small>' : '') +
           (entry.owned ? '<small class="item-spec">已有：' + text(ownedLabel(entry.owned)) + '</small>' : '') + (entry.onHand !== '' && entry.onHand !== undefined ? '<small class="item-spec">現有：' + amt(entry.onHand) + '</small>' : ''), text(choiceLabel(entry.choices) || '—'),
         entry.recommendedQuantity === '' ? '—' : text(targetAmount(entry, entry.recommendedQuantity)),
-        entry.exceptionReason ? tag(entry.kitId ? '高於建議' : '超量', 'warn') + ' ' + text(entry.exceptionReason) : '—', entry.note ? text(entry.note) : '—', ...(editable ? [action('編輯', 'editDemand', entry.id)] : [])])));
+        entry.exceptionReason ? tag(entry.kitId ? '高於建議' : '超量', 'warn') + ' ' + text(entry.exceptionReason) : '—', entry.note ? text(entry.note) : '—', ...(editable ? [action('編輯', 'editDemand', entry.id)] : [])])),
+      '目前沒有資料。', '', '', true);
   }
 
   function summaryTable(rows) {
@@ -4237,7 +4308,7 @@
   function historyTable(rows, editable = false) {
     return table(['配發日期', '消防單位', '採購案', '品項', '數量', '用途', ...(editable ? ['操作'] : [])], rows.map(entry => matchedRow(allocationFields(entry),
       [text(entry.date), text(entry.unitName), text(entry.planName), text(entry.itemLabel), amt(entry.quantity) + ' ' + text(entry.measure) + (specText(entry) ? '<small class="item-spec">' + text(specText(entry)) + '</small>' : ''), kindTag(entry.kind),
-        ...(editable ? [remove('deleteAllocation', entry.id)] : [])])), '尚無配發紀錄。');
+        ...(editable ? [remove('deleteAllocation', entry.id)] : [])])), '尚無配發紀錄。', '', '', true);
   }
 
   // 局倉庫備品庫存：存入減去調撥，依採購選品列出。
@@ -4780,6 +4851,7 @@
       modelsByGroup.get(id).push(item);
     }
     const draft = catalogDraft();
+    pendingRows.clear();
     const content = screens[state.tab]();
     const searchable = !['map', 'settings', 'profile'].includes(state.tab);
     $('#screen').innerHTML = pageHeader(state.tab) +

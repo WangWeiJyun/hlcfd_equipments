@@ -44,6 +44,17 @@ function api(action, input, sessionToken) {
   }
 }
 
+// 網頁以 google.script.run 呼叫：回傳 JSON 字串（比讓 Apps Script 轉換大型物件快），
+// 並只傳送前端尚未有的畫面資料項目（known 為前端已有項目的內容摘要）。
+function apiText(action, input, sessionToken, known) {
+  return transport_(api(action, input, sessionToken), action, known);
+}
+
+function transport_(result, action, known) {
+  const digest = content => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, content, Utilities.Charset.UTF_8));
+  return createFEMApp_().transport(result, action, known, digest);
+}
+
 // 外部網頁入口（例如 GitHub Pages）以 fetch 呼叫，不帶 Google 帳號 Cookie，因此 Chrome 同時登入多個 Google 帳號時也能使用。
 // 只在信箱驗證碼登入的部署開放；身分一律以請求內的登入憑證判斷。
 function doPost(e) {
@@ -56,6 +67,8 @@ function doPost(e) {
     const valid = body && typeof body === 'object' && !Array.isArray(body) && typeof body.action === 'string' &&
       (body.input === undefined || (body.input && typeof body.input === 'object' && !Array.isArray(body.input)));
     result = valid ? api(body.action, body.input || {}, typeof body.token === 'string' ? body.token : '') : { ok: false, error: '請求格式有誤。' };
+    // 送出 known 的新版網頁才使用精簡格式；舊版網頁（例如瀏覽器快取的頁面）仍收到原本的格式。
+    if (valid && body.known && typeof body.known === 'object' && !Array.isArray(body.known)) return ContentService.createTextOutput(transport_(result, body.action, body.known)).setMimeType(ContentService.MimeType.JSON);
   }
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -203,8 +216,12 @@ function createTables_(config, sheets) {
   Sheets.Spreadsheets.batchUpdate({ requests }, config.spreadsheet);
 }
 
+// 讀取時記下各表在工作表上實際占用的列數；中間有空白列時，下次寫入改為整張重寫，讓資料列與工作表列重新對齊。
+let sheetRows_ = {};
+
 function read_(config) {
   return withBook_(config, existing => {
+    sheetRows_ = {};
     // 後來新增的資料表在舊試算表可能尚未建立，視為空表，第一次寫入時再建立。
     const tables = Object.entries(FEM.schema).filter(([name]) => {
       FEM.ensure(existing[name] || FEM.addedTables.includes(name), '資料表欄位不符，請聯絡管理員。');
@@ -224,9 +241,24 @@ function read_(config) {
       FEM.ensure(header.length >= required && header.length <= columns.length && header.every((column, cell) => column === columns[cell]),
         '資料表欄位不符，請聯絡管理員。');
       const rows = values.slice(1).map(entry => entry.slice(0, header.length)).filter(entry => entry.some(value => value !== ''));
+      sheetRows_[name] = { used: Math.max(values.length - 1, 0), gaps: rows.length !== Math.max(values.length - 1, 0) };
       return [name, rows.map(entry => Object.fromEntries(columns.map((column, cell) => [column, entry[cell] ?? ''])))];
     })));
   });
+}
+
+// 只寫入有變動的列：從第一個不同的列寫到最後一個不同的列（列數不變時），或寫到表尾並清除多出的舊列。
+// 稽核紀錄等只新增列的表只送出新列，不再每次重寫整張表。
+function changedSpan_(before, after, columns, layout) {
+  const cells = entry => JSON.stringify(columns.map(column => entry[column] ?? ''));
+  const end = Math.max(before.length, after.length, layout?.used || 0);
+  if (layout?.gaps) return { start: 0, end };
+  let start = 0;
+  while (start < before.length && start < after.length && cells(before[start]) === cells(after[start])) start++;
+  if (before.length !== after.length) return { start, end };
+  let last = after.length;
+  while (last > start && cells(before[last - 1]) === cells(after[last - 1])) last--;
+  return { start, end: last };
 }
 
 function write_(config, before, data) {
@@ -247,7 +279,8 @@ function write_(config, before, data) {
       }
       const sheet = sheets[name];
       const grid = sheet.gridProperties;
-      const rowCount = Math.max(before[name].length, data[name].length) + 1;
+      const span = changedSpan_(before[name], data[name], columns, sheetRows_[name]);
+      const rowCount = span.end + 1;
       if (rowCount > grid.rowCount) {
         requests.push({ appendDimension: { sheetId: sheet.sheetId, dimension: 'ROWS', length: rowCount - grid.rowCount } });
         grid.rowCount = rowCount;
@@ -259,14 +292,15 @@ function write_(config, before, data) {
       // 舊試算表可能缺少新增欄位的欄名，寫入資料時一併補齊。
       requests.push({ updateCells: { start: { sheetId: sheet.sheetId, rowIndex: 0, columnIndex: 0 },
         rows: values_([Object.fromEntries(columns.map(column => [column, column]))], columns), fields: 'userEnteredValue' } });
-      requests.push({ updateCells: {
-        range: { sheetId: sheet.sheetId, startRowIndex: 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: columns.length },
-        rows: values_(data[name], columns),
+      if (span.end > span.start) requests.push({ updateCells: {
+        range: { sheetId: sheet.sheetId, startRowIndex: span.start + 1, endRowIndex: rowCount, startColumnIndex: 0, endColumnIndex: columns.length },
+        rows: values_(data[name].slice(span.start, span.end), columns),
         fields: 'userEnteredValue'
       } });
     }
     // batchUpdate 全部成功或全部不套用，快取過時被拒絕後可安全重試。
     Sheets.Spreadsheets.batchUpdate({ requests }, config.spreadsheet);
+    for (const [name] of changes) sheetRows_[name] = { used: data[name].length, gaps: false };
     keepBook_(config, sheets);
   });
 }

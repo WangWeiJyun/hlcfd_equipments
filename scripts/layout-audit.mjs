@@ -341,7 +341,7 @@ export async function auditLayout(browser, url) {
       return signed ? { ok: true, pilot: true, value: board } : { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
     });
     await pilot.addInitScript(() => {
-      window.google = { script: { run: { withSuccessHandler: done => ({ withFailureHandler: fail => ({ api: (...args) => window.mockLayoutApi(...args).then(done, fail) }) }) } } };
+      window.google = { script: { run: { withSuccessHandler: done => ({ withFailureHandler: fail => ({ apiText: (...args) => window.mockLayoutApi(...args).then(result => done(JSON.stringify(result)), fail) }) }) } } };
     });
     await pilot.goto(url);
     await pilot.locator('#account-login').waitFor();

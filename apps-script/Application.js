@@ -66,6 +66,7 @@ function createFEMApp_() {
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser, reviewAccountEmail: FEM.reviewAccountEmail,
     requestUnitTransfer: FEM.requestUnitTransfer, reviewUnitTransfer: FEM.reviewUnitTransfer };
+  const readOnly = new Set(['dashboard', 'exportPlan', 'viewPhoto']);
   const backupVersion = 1;
 
   function dashboard(data, user, environment) {
@@ -602,7 +603,10 @@ function createFEMApp_() {
     // viewAs：管理員切換的角色視角，不屬於各操作的輸入內容。
     const { viewAs, ...payload } = input;
     input = payload;
-    return runtime.lock(() => {
+    // 只讀取的操作不必等候指令碼鎖：Sheets 的批次讀取與批次寫入都是整批生效，讀到的是寫入前或寫入後的完整資料。
+    // 多人同時開啟畫面時不再排隊，也不會因等候逾時而出現「系統忙碌中」。
+    const guarded = readOnly.has(action) ? task => task() : runtime.lock;
+    return guarded(() => {
       const before = runtime.read();
       const user = FEM.authorize(before, identity, actions[action], viewAs);
       const context = { user, now: runtime.now(), id: runtime.id };
@@ -684,5 +688,35 @@ function createFEMApp_() {
   function adminEmails(runtime) {
     return runtime.read().Users.filter(user => user.role === 'ADMIN' && user.active).map(user => user.email);
   }
-  return { dispatch, signupUnits, signupCheck, register, adminEmails };
+  // 傳輸格式：畫面資料（board）每一項附上內容摘要，前端已有相同摘要的項目不再傳送；
+  // 同欄位的物件陣列改以欄名＋值陣列傳送，省去重複的欄名。前端的 unpackBoard 還原。
+  function packRows(list) {
+    if (!Array.isArray(list) || list.length < 2 || !list.every(entry => entry && typeof entry === 'object' && !Array.isArray(entry))) return list;
+    const columns = Object.keys(list[0]);
+    const same = list.every(entry => {
+      const keys = Object.keys(entry);
+      return keys.length === columns.length && keys.every((key, index) => key === columns[index] && entry[key] !== undefined);
+    });
+    return same ? { $columns: columns, $rows: list.map(entry => columns.map(key => entry[key])) } : list;
+  }
+  function transport(result, action, known, digest) {
+    const reply = { ...result };
+    const board = action === 'dashboard' && reply.ok ? reply.value : reply.board;
+    if (!board || typeof board !== 'object') return JSON.stringify(reply);
+    if (action === 'dashboard' && reply.ok) {
+      delete reply.value;
+      reply.boardValue = true;
+    }
+    const have = known && typeof known === 'object' ? known : {};
+    const parts = {};
+    const hashes = {};
+    for (const [key, value] of Object.entries(board)) {
+      const content = JSON.stringify(value === undefined ? null : value);
+      hashes[key] = digest(content);
+      if (have[key] !== hashes[key]) parts[key] = packRows(value);
+    }
+    reply.board = { hashes, parts };
+    return JSON.stringify(reply);
+  }
+  return { dispatch, signupUnits, signupCheck, register, adminEmails, transport };
 }

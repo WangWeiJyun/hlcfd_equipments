@@ -1400,7 +1400,7 @@ try {
   });
   await pilotPage.addInitScript(() => {
     window.google = {script: {run: {withSuccessHandler: done => ({
-      withFailureHandler: fail => ({api: (...args) => window.mockPilotApi(...args).then(done, fail)})
+      withFailureHandler: fail => ({apiText: (...args) => window.mockPilotApi(...args).then(result => done(JSON.stringify(result)), fail)})
     })}}};
   });
   await pilotPage.goto(url);
@@ -2114,6 +2114,38 @@ try {
   await rankPage.locator('.photo-frame img').waitFor();
   assert.equal(await rankPage.locator('[data-photo-remove], [data-photo-upload]').count(), 0);
   await rankPage.close();
+
+  // 長清冊分段顯示：需求明細先列 100 筆，可再顯示或全部顯示；搜尋時比對尚未顯示的列。
+  const longPage = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  longPage.on('pageerror', error => errors.push(error.message));
+  await longPage.goto(emptyUrl + '/?role=ADMIN');
+  await longPage.evaluate(async () => {
+    const act = async (name, input) => {
+      const reply = await (await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: 'ADMIN' }) })).json();
+      if (!reply.ok) throw new Error(name + '：' + reply.error);
+      return reply.value;
+    };
+    const unit = await act('saveCatalog', { table: 'Units', name: '模擬長清冊分隊', active: true });
+    const groups = [await act('saveCatalog', { table: 'Groups', name: '模擬長清冊甲', measure: '個', active: true }),
+      await act('saveCatalog', { table: 'Groups', name: '模擬長清冊乙', measure: '個', active: true })];
+    for (const group of groups) for (let year = 2000; year < 2065; year++) await act('saveDemand', { year, unitId: unit.id, groupId: group.id, quantity: 1 });
+  });
+  await longPage.reload();
+  await longPage.getByRole('navigation').getByRole('button', { name: '需求填報', exact: true }).click();
+  const demandRows = longPage.locator('.panel', { hasText: '需求明細' }).locator('tbody tr');
+  assert.equal(await demandRows.count(), 100);
+  const more = longPage.locator('.table-more');
+  assert.equal(await more.getByRole('status').innerText(), '已顯示 100 筆，共 130 筆');
+  await more.getByRole('button', { name: '再顯示 30 筆' }).click();
+  assert.equal(await demandRows.count(), 130);
+  assert.equal(await longPage.locator('.table-more').count(), 0);
+  await longPage.reload();
+  await longPage.getByRole('navigation').getByRole('button', { name: '需求填報', exact: true }).click();
+  await longPage.locator('input[data-equipment-query="demands"]').fill('長清冊乙');
+  await longPage.locator('.panel', { hasText: '需求明細' }).locator('tbody tr:visible').first().waitFor();
+  assert.equal(await demandRows.count(), 130);
+  assert.equal(await longPage.locator('.panel', { hasText: '需求明細' }).locator('tbody tr:visible').count(), 65);
+  await longPage.close();
 
   const forged = await fetch(url + '/api', {
     method: 'POST',
