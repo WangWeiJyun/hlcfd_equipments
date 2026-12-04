@@ -221,7 +221,9 @@ async function extraStates(page, tab) {
   }
   if (tab === 'kits') {
     const states = [];
-    if (!await click('#screen [data-action="editGrid"]')) return [];
+    // 頁首「使用說明」展開的說明列。
+    if (await click('#screen [data-guide-toggle]')) states.push('使用說明');
+    if (!await click('#screen [data-action="editGrid"]')) return states;
     await page.waitForTimeout(100);
     await click('#screen [data-rows="open"]');
     await page.waitForTimeout(100);

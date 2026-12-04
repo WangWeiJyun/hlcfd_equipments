@@ -88,7 +88,13 @@ main { width: 100%; max-width: 1440px; margin-inline: auto; padding: 1rem clamp(
 #demo-switch select { width: auto; padding: .25rem .5rem; min-height: 32px; }
 
 /* 頁首：模組色條＋標題，壓縮高度讓資料更早出現在畫面中。 */
-.header { clear: both; display: flex; align-items: center; gap: .8rem; padding: .9rem 0 1rem; }
+.header { clear: both; display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .9rem 0 1rem; }
+.header-text { flex: 1 1 18rem; min-width: 0; }
+/* 頁面動作與「使用說明」放在標題右側，篩選列只留搜尋與標籤。 */
+.header-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; margin-left: auto; }
+.guide-panel { margin: -.4rem 0 1rem; }
+.guide-panel > p { max-width: 80ch; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); font-size: .86rem; }
+.guide-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .module-mark { flex: none; width: 6px; align-self: stretch; min-height: 2.6rem; border-radius: 3px; background: var(--module); }
 h1 { font-size: clamp(1.35rem, 3vw, 1.7rem); letter-spacing: .04em; line-height: 1.25; color: var(--ink); }
 h2 { font-size: 1.05rem; color: var(--ink); }
@@ -144,10 +150,6 @@ summary::before, .row-caret::before { content: ''; display: inline-block; flex: 
   border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-.1em) rotate(-45deg); transition: transform .15s; vertical-align: middle; }
 details[open] > summary::before, .row-toggle[aria-expanded="true"] .row-caret::before { transform: translateY(-.25em) rotate(45deg); }
 @media (prefers-reduced-motion: reduce) { summary::before, .row-caret::before { transition: none; } }
-details.guide { font-size: .86rem; color: var(--muted); max-width: 70ch; }
-details.guide > summary { cursor: pointer; display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .7rem; border: 1px solid var(--border); border-radius: 99px; background: #fff; color: var(--accent); font-weight: 600; }
-details.guide[open] > summary { margin-bottom: .5rem; }
-details.guide > p { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: .7rem .9rem; }
 
 /* 表格：短欄不換行，長文字欄（備註、標籤）才換行；中文不在字與字之間斷行。 */
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -815,6 +817,7 @@ b.spare { color: var(--label); }
   .account-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9.5rem; }
   #demo-switch { float: none; margin-top: .4rem; }
   .header { padding: .6rem 0 .7rem; gap: .6rem; }
+  .header-tools { flex-basis: 100%; justify-content: flex-start; }
   .header p { font-size: .8rem; }
   .module-mark { min-height: 2.1rem; width: 5px; }
   h1 { font-size: 1.3rem; }

@@ -145,7 +145,25 @@
   const grid = content => '<div class="grid">' + content + '</div>';
   const stack = content => '<div class="stack">' + content + '</div>';
   const help = message => '<p class="help">' + text(message) + '</p>';
-  const guideBox = message => '<details class="guide"><summary>使用說明</summary><p>' + text(message) + '</p></details>';
+  // 頁首右側的頁面動作與「使用說明」：說明按鈕展開頁首下方整列的說明，不和篩選列擠在一起。
+  const pageGuides = {
+    kits: () => isCataloger() ? '每套系統是一張大清冊：每一列是一項配發內容，第一、二、三級並排填數量，按「儲存大清冊」一次存好；點系統名稱可收合或展開。' +
+      '器材列是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標第 1、2、3…色，採購時對應選定型號設定的顏色；依人數配發的器材可選「依編制人數」或「依實際人數」，各級改填每 N 人配幾個。' +
+      '「組合」是成套配發的器材（例如個人行進組合），直接列出每組內容並填每級幾組；需要可互相替代的內容時，按「新增替代選項」改為擇一組合，例如提拉組合可選電動上升器組或手動滑輪組。' +
+      '指定單位才需要的組合可用「加入單位加配組合」，再到建議配發大清冊填組數。' +
+      '平時為精簡的檢視模式，按系統右上方的「編輯」才可修改。' :
+      '各系統依等級配發的內容。組合列出每組內容與各級數量；擇一組合列出各選項在各級的實際數量；以長度計的器材列出條數與第幾色。'
+  };
+  const pageTools = { kits: () => action('個人裝備配發', 'openPersonal', '') };
+  function pageHeader(tab) {
+    const guide = pageGuides[tab]?.();
+    const open = state.guideOpen === tab;
+    const tools = (pageTools[tab]?.() || '') + (guide ? '<button type="button" class="btn small guide-toggle" data-guide-toggle aria-expanded="' + open +
+      '" aria-controls="page-guide">使用說明</button>' : '');
+    return '<header class="header"><span class="module-mark" aria-hidden="true"></span><div class="header-text"><h1>' + text(tabs[tab]) + '</h1><p>' + text(descriptions[tab]) + '</p></div>' +
+      (tools ? '<div class="header-tools">' + tools + '</div>' : '') + '</header>' +
+      (guide ? '<div class="guide-panel" id="page-guide"' + (open ? '' : ' hidden') + '><p>' + text(guide) + '</p></div>' : '');
+  }
   const input = (name, caption, value = '', type = 'text', attributes = '') => '<label>' + text(caption) +
     '<input name="' + name + '" type="' + type + '" value="' + text(value) + '" ' + attributes + '></label>';
   const whole = (name, caption, value, min, max) => input(name, caption, value, 'number', 'required step="1" min="' + min + '" max="' + max + '"');
@@ -2210,14 +2228,8 @@
       tagField('標籤（選填，可複選）', kit?.tag) + input('note', '備註（選填）', kit?.note, 'text', 'maxlength="500"') +
       enabled(kit?.active ?? true) + '<div class="buttons">' + btn(kit ? '儲存' : '新增系統', 'primary') + (kit ? action('取消', 'newKit', '') : '') + '</div>'),
       !data.kits.length, Boolean(kit)) : '';
-    const guide = guideBox(canEdit ? '每套系統是一張大清冊：每一列是一項配發內容，第一、二、三級並排填數量，按「儲存大清冊」一次存好；點系統名稱可收合或展開。' +
-      '器材列是固定配發的器材；以長度採購的器材（例如主繩）可填「每條長度」，各級改填條數，並可勾選「顏色代號區分」，每條依序標第 1、2、3…色，採購時對應選定型號設定的顏色；依人數配發的器材可選「依編制人數」或「依實際人數」，各級改填每 N 人配幾個。' +
-      '「組合」是成套配發的器材（例如個人行進組合），直接列出每組內容並填每級幾組；需要可互相替代的內容時，按「新增替代選項」改為擇一組合，例如提拉組合可選電動上升器組或手動滑輪組。' +
-      '指定單位才需要的組合可用「加入單位加配組合」，再到建議配發大清冊填組數。' +
-      '平時為精簡的檢視模式，按系統右上方的「編輯」才可修改。' :
-      '各系統依等級配發的內容。組合列出每組內容與各級數量；擇一組合列出各選項在各級的實際數量；以長度計的器材列出條數與第幾色。');
     const shown = data.kits.filter(entry => tagMatch(entry.tag));
-    return stack('<div class="toolbar">' + tagFilterBar() + action('個人裝備配發', 'openPersonal', '') + guide + '</div>' + adder + (shown.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無系統。') + '</p>')));
+    return stack('<div class="toolbar">' + tagFilterBar() + '</div>' + adder + (shown.map(entry => kitGrid(entry, canEdit)).join('') || panel('系統', '<p class="empty">' + (data.kits.length ? '沒有符合篩選標籤的系統。' : '尚無系統。') + '</p>')));
   }
 
   // 品項可屬於多個器材，groupId 以「、」串接。
@@ -4744,7 +4756,7 @@
     const draft = catalogDraft();
     const content = screens[state.tab]();
     const searchable = !['map', 'settings', 'profile'].includes(state.tab);
-    $('#screen').innerHTML = '<header class="header"><span class="module-mark" aria-hidden="true"></span><div><h1>' + text(tabs[state.tab]) + '</h1><p>' + text(descriptions[state.tab]) + '</p></div></header>' +
+    $('#screen').innerHTML = pageHeader(state.tab) +
       (searchable ? searchBox(content, undefined, state.tab) : content);
     bindScreen();
     restoreCatalogDraft(draft);
@@ -6075,6 +6087,14 @@
       const field = clear.parentElement.querySelector('[data-equipment-query]');
       resetSearch(field);
       field.focus();
+      return;
+    }
+    const guideToggle = event.target.closest('[data-guide-toggle]');
+    if (guideToggle) {
+      const panel = $('#page-guide');
+      panel.hidden = !panel.hidden;
+      guideToggle.setAttribute('aria-expanded', String(!panel.hidden));
+      state.guideOpen = panel.hidden ? '' : state.tab;
       return;
     }
     const button = event.target.closest('[data-action]');

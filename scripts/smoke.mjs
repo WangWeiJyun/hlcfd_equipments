@@ -209,6 +209,14 @@ try {
   await status('已取消，表格維持原本的資料。');
   assert.equal(await page.getByText('模擬同步備註').count(), 0);
   await nav('系統分級');
+  // 頁首右側：「個人裝備配發」與「使用說明」；說明展開在頁首下方整列，篩選列只留標籤。
+  const guideToggle = page.locator('.header-tools').getByRole('button', { name: '使用說明' });
+  assert.equal(await page.locator('.toolbar').first().getByRole('button').filter({ hasText: /個人裝備配發|使用說明/ }).count(), 0);
+  await guideToggle.click();
+  assert.equal(await guideToggle.getAttribute('aria-expanded'), 'true');
+  await page.locator('#page-guide').getByText('每套系統是一張大清冊', { exact: false }).waitFor();
+  await guideToggle.click();
+  assert.equal(await page.locator('#page-guide').isHidden(), true);
   const kitForm = page.locator('#kit-form');
   await kitForm.locator('[name="name"]').fill('模擬繩索救援系統');
   await kitForm.getByLabel('繩索救援', { exact: true }).check();
