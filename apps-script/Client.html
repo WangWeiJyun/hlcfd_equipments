@@ -862,13 +862,7 @@
   // 系統分級大清冊：每套系統一張表，三個等級並排填寫，一次儲存，方便比較各級配發差異。
   const itemsAtLevel = (items, count) => count ? items.filter(item => item.groupId)
     .map(item => itemCaption(item) + ' ' + amt(item.quantity * count)).join('、') || '—' : '—';
-  // 組合內容逐項分行：名稱靠左、數量靠右對齊，方便直接比對各項數量。
-  const itemGrid = (items, count) => {
-    const rows = items.filter(item => item.groupId);
-    return count && rows.length ? '<span class="item-grid">' + rows.map(item => '<span class="grid-name">' + text(itemCaption(item)) + '</span><span class="grid-qty">×' +
-      text(amt(item.quantity * count)) + '</span>').join('') + '</span>' : '—';
-  };
-  const optionGrid = (optionId, count) => itemGrid(state.data.kitOptionItems.filter(item => item.optionId === optionId), count);
+  const optionAtLevel = (optionId, count) => itemsAtLevel(state.data.kitOptionItems.filter(item => item.optionId === optionId), count);
   // 組合：只有一種內容的組合（最多一個選項），一列顯示每組內容；有兩個以上選項才是「擇一」組合。
   const isSet = part => !part.groupId && optionsOf(part.id).length <= 1;
   const setItems = part => part ? state.data.kitOptionItems.filter(item => item.optionId === optionsOf(part.id)[0]?.id) : [];
@@ -1179,9 +1173,9 @@
       '<tr class="choice-row" data-row data-part="' + text(part.id) + '"><th scope="row">' + name + spec + ' ' + tag('擇一', 'kind') + '</th>' + cells + '</tr>';
     if (!part) return head;
     const options = optionsOf(part.id).filter(opt => canEdit || opt.active).map(opt => '<tr class="option-row' + collapsed + '" data-choice="' + text(part.id) + '" data-option="' + text(opt.id) + '"><th scope="row">↳ ' + text(opt.name) +
-      (opt.active ? '' : ' ' + tag('停用', true)) + '<small class="muted set-items">每組' + optionGrid(opt.id, 1) + '</small>' + noteText(opt) +
+      (opt.active ? '' : ' ' + tag('停用', true)) + '<small class="muted">每組：' + text(optionParts(opt.id)) + '</small>' + noteText(opt) +
       (canEdit ? '<span class="buttons">' + action('編輯選項', 'editKitOption', opt.id) + remove('deleteKitOption', opt.id) + '</span>' : '') + '</th>' +
-      [1, 2, 3].map(level => '<td class="option-cell" data-level="' + level + '">' + optionGrid(opt.id, part['q' + level]) + '</td>').join('') + '</tr>').join('');
+      [1, 2, 3].map(level => '<td class="option-cell" data-level="' + level + '">' + text(optionAtLevel(opt.id, part['q' + level])) + '</td>').join('') + '</tr>').join('');
     const add = canEdit ? '<tr class="option-row add-option-row' + collapsed + '"><th scope="row" colspan="4">' + action('＋ 新增「' + part.name + '」的選項', 'newOption', part.id) + '</th></tr>' : '';
     return head + (options || '<tr class="option-row' + collapsed + '"><th scope="row" colspan="4" class="muted">↳ 尚未建立選項</th></tr>') + add;
   }
@@ -1197,10 +1191,10 @@
       (canEdit ? '<input type="hidden" name="q' + level + '" value="0">' : '') + '<div class="level-detail"></div></td>').join('') : [1, 2, 3].map(level => '<td data-level="' + level + '">' + (canEdit ? levelValue(part?.['q' + level], '組') + '<input class="level-input" name="q' + level +
       '" type="number" min="0" max="10000" step="1" required value="' + text(part?.['q' + level] ?? 0) + '" aria-label="' + levelNames[level] + '套數">'
       : '<span class="num">' + amt(part['q' + level]) + ' 組</span>') + '<div class="level-detail">' + basisNote(part, level, '組') +
-      '<small class="set-detail">' + (part?.basis ? '' : itemGrid(items, Number(part?.['q' + level]) || 0)) + '</small></div></td>').join('');
+      '<small class="set-detail">' + text(part?.basis ? '' : itemsAtLevel(items, Number(part?.['q' + level]) || 0)) + '</small></div></td>').join('');
     if (!canEdit) {
       return '<tr class="set-row" data-row data-set' + (addon ? ' data-unit-addon' : '') + ' data-part="' + text(part.id) + '"><th scope="row">' + rowName(part.name) + ' ' + kind +
-        '<small class="muted set-items">' + (items.length ? '每組' + itemGrid(items, 1) : '每組：尚未設定內容') + '</small>' +
+        '<small class="muted set-items">每組：' + text(items.length ? optionParts(optionsOf(part.id)[0].id) : '尚未設定內容') + '</small>' +
         (part.basis ? '<small class="muted basis-note">依' + basisNames[part.basis] + '配發，無條件進位</small>' : '') + noteText(part) + assignments + '</th>' + cells + '</tr>';
     }
     const opened = Boolean(part?.basis || part?.note);
@@ -1773,7 +1767,7 @@
         [1, 2, 3].forEach(level => {
           part['q' + level] = Number(value('q' + level).value) || 0;
           row.querySelector('td[data-level="' + level + '"] .level-detail').innerHTML = row.dataset.group ? levelDetail(part, level, row.dataset.measure) : basisNote(part, level, '組') +
-            (row.dataset.set !== undefined ? '<small class="set-detail">' + (part.basis ? '' : itemGrid(setItemsOf(row), part['q' + level])) + '</small>' : '');
+            (row.dataset.set !== undefined ? '<small class="set-detail">' + text(part.basis ? '' : itemsAtLevel(setItemsOf(row), part['q' + level])) + '</small>' : '');
         });
       };
       const setItemsOf = row => readItemRows(row.querySelector('.set-list'));
@@ -1784,7 +1778,7 @@
         if (!row || !row.dataset.part || !event.target.matches('.level-input')) return;
         const level = event.target.name.slice(1);
         grid.querySelectorAll('.option-row[data-choice="' + CSS.escape(row.dataset.part) + '"]').forEach(optionRow => {
-          optionRow.querySelector('[data-level="' + level + '"]').innerHTML = optionGrid(optionRow.dataset.option, Number(event.target.value) || 0);
+          optionRow.querySelector('[data-level="' + level + '"]').textContent = optionAtLevel(optionRow.dataset.option, Number(event.target.value) || 0);
         });
       });
       const layoutParts = () => [...body.querySelectorAll('tr[data-row]')].map(row => {
