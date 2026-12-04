@@ -218,10 +218,10 @@ try {
   // 在大清冊直接設定耗材：該列改為主件、耗材兩列，沿用原數量並可分開調整。
   await stretcherRow.getByRole('button', { name: '＋ 設定耗材（主件與耗材分開設數量）' }).click();
   await quick.getByLabel('主件', { exact: true }).fill('模擬擔架本體');
-  await quick.getByLabel('耗材項目').fill('模擬固定帶');
-  await quick.getByLabel('耗材計量單位').fill('條');
+  await quick.getByLabel('耗材／配件項目').fill('模擬固定帶');
+  await quick.getByLabel('耗材／配件計量單位').fill('條');
   await quick.getByRole('button', { name: '儲存耗材設定' }).click();
-  await status('已改為主件、耗材兩列，請調整各級數量後按「儲存大清冊」。');
+  await status('已改為主件、耗材分列，請調整各級數量後按「儲存大清冊」。');
   const stretcherBase = kitGrid.locator('tr[data-row][data-scope="BASE"]').filter({ hasText: '模擬軟式擔架｜主件：模擬擔架本體' });
   const stretcherRefill = kitGrid.locator('tr[data-row][data-scope="REFILL"]').filter({ hasText: '模擬軟式擔架｜耗材：模擬固定帶' });
   assert.equal(await stretcherBase.locator('[name="q1"]').inputValue(), '1');
@@ -409,8 +409,8 @@ try {
   assert.equal(await catalogForm.locator('.refill-area').isHidden(), true);
   await catalogForm.locator('[name="hasRefill"]').check();
   await catalogForm.getByLabel('主件', { exact: true }).fill('膠帶台');
-  await catalogForm.getByLabel('耗材項目').fill('膠帶');
-  await catalogForm.getByLabel('耗材計量單位').fill('捲');
+  await catalogForm.getByLabel('耗材／配件項目').fill('膠帶');
+  await catalogForm.getByLabel('耗材／配件計量單位').fill('捲');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('主件：膠帶台；耗材：膠帶', { exact: true }).waitFor();
@@ -420,14 +420,25 @@ try {
   await catalogForm.getByLabel('計量單位', { exact: true }).fill('支');
   await catalogForm.locator('[name="hasRefill"]').check();
   await catalogForm.getByLabel('主件', { exact: true }).fill('鋸機');
-  await catalogForm.getByLabel('耗材項目').fill('鋸片');
-  await catalogForm.getByRole('button', { name: '＋ 新增耗材' }).click();
-  await catalogForm.getByLabel('耗材項目').nth(1).fill('電池');
-  await catalogForm.getByLabel('耗材計量單位').nth(1).fill('顆');
+  await catalogForm.getByLabel('耗材／配件項目').fill('鋸片');
+  await catalogForm.getByRole('button', { name: '＋ 新增耗材或配件' }).click();
+  await catalogForm.getByLabel('耗材／配件項目').nth(1).fill('電池');
+  await catalogForm.getByLabel('耗材／配件計量單位').nth(1).fill('顆');
   await catalogForm.locator('[name="consumableBattery"]').nth(1).selectOption('1');
   await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
   await status('清冊已儲存。');
   await page.getByText('主件：鋸機；耗材：鋸片、電池', { exact: true }).waitFor();
+  // 配件：平常隨主件購買，遺失時可單獨補買（例如油壓三合一的延長管）。
+  await page.getByRole('button', { name: '＋ 新增器材' }).click();
+  await catalogForm.getByLabel('名稱').fill('模擬油壓三合一');
+  await catalogForm.getByLabel('計量單位', { exact: true }).fill('組');
+  await catalogForm.locator('[name="hasRefill"]').check();
+  await catalogForm.getByLabel('主件', { exact: true }).fill('本體');
+  await catalogForm.getByLabel('耗材／配件項目').fill('延長管');
+  await catalogForm.locator('[name="consumableBattery"]').selectOption('A');
+  await catalogForm.getByRole('button', { name: '新增', exact: true }).click();
+  await status('清冊已儲存。');
+  await page.getByText('主件：本體；配件：延長管', { exact: true }).waitFor();
   await page.getByRole('button', { name: '＋ 新增品項' }).click();
   await catalogForm.getByRole('button', { name: '未設標籤' }).click();
   await catalogForm.getByLabel('模擬封箱膠帶').check();
