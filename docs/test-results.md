@@ -796,6 +796,10 @@ GitHub Actions 的瀏覽器流程在 `999bad5` 失敗：新增備註欄後器材
 
 以模擬資料執行 `npm ci`、`npm run check`、`npm test`（51 項）和 `npm run test:browser`，全部通過。驗證桌機滑鼠拖曳、鍵盤上下鍵、390px 手機觸控、標籤區段限制、角色權限與備份保留順序。Google DEV 實機待驗。
 
+## 2026-12-03 全局共用核心設計草案
+
+以 `main` 的 `cc91b0e` 為基準補入消防局共用核心、分隊接入、借用流程及資料搬遷規格。文件相對連結與 Markdown 區塊檢查通過。`npm ci`、`npm run check`、`npm test`（67 項）與 Chromium 桌機和手機 `npm run test:browser` 均通過。本次檢查涵蓋既有器材系統。共用 API、跨系統登入及調閱權限的驗收案例列於設計文件，待試辦開發時執行。
+
 ## 2026-12-03 個人信箱驗證、調任與換信箱
 
 使用模擬單位、信箱及資料，基準為 `main` 的 `cc91b0e`。在本機執行 `npm ci`、`npm run check`、`npm test`（68 項）及 `npm run test:browser`（Chromium 桌機與 390px 手機），皆通過。
