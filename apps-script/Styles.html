@@ -191,6 +191,11 @@ form { display: grid; gap: .75rem; }
 .owned-row { display: contents; }
 .set-items-edit .item-adder .equipment-search > label { font-size: .8rem; gap: .25rem; }
 .set-items-edit .item-adder .equipment-search > label > input, .set-items-edit .item-adder .equipment-search > .btn.small { min-height: 40px; }
+/* 組合內容的加入器材面板：欄位窄時搜尋欄與「清除搜尋」上下排，勾選清單與按鈕填滿欄寬。 */
+.item-picker[open] { display: block; width: 100%; }
+.item-picker .group-picker-body { max-width: none; }
+.set-items-edit .item-picker .equipment-search { grid-template-columns: minmax(0, 1fr); }
+.item-picker .buttons { justify-content: flex-start; flex-wrap: wrap; }
 @media (max-width: 720px), (pointer: coarse) {
   .fields > .search-box, .part-row > .search-box { grid-column: 1 / -1; }
   .equipment-search > label > input, .equipment-search > .btn.small,

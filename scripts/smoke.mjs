@@ -8,6 +8,16 @@ import { previewServer } from './preview.mjs';
 import { webPage } from './build-web.mjs';
 import { auditLayout } from './layout-audit.mjs';
 
+// 組合內容的「＋ 加入器材（可複選）」：勾選一或多個器材（ID 或名稱）後按「加入勾選」。
+async function pickItems(picker, ...names) {
+  if (!await picker.evaluate(node => node.open)) await picker.locator('summary').click();
+  for (const name of names) {
+    const byId = picker.locator('[data-pick-group="' + name + '"]');
+    await (await byId.count() ? byId : picker.getByRole('checkbox', { name, exact: true })).first().check();
+  }
+  await picker.getByRole('button', { name: '加入勾選（' + names.length + '）' }).click();
+}
+
 async function open(server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -274,20 +284,23 @@ try {
   const liftRow = kitGrid.locator('tr.set-row');
   await liftRow.locator('[name="name"]').fill('提拉組合');
   for (const [level, value] of [['q1', '0'], ['q2', '1'], ['q3', '2']]) await liftRow.locator('[name="' + level + '"]').fill(value);
-  // 每組內容只有一個共用的「加入器材」搜尋欄，選取後加入一列，列上只顯示器材名稱。
+  // 每組內容只有一個共用的「＋ 加入器材（可複選）」，勾選後加入，列上只顯示器材名稱。
   assert.equal(await liftRow.locator('[data-equipment-search]').count(), 1);
-  await liftRow.locator('[data-item-add]').selectOption('group-pulley');
+  const liftPicker = liftRow.locator('[data-item-picker]');
+  await pickItems(liftPicker, 'group-pulley');
   assert.equal(await liftRow.locator('.set-list .part-row-name').innerText(), '繩索救援滑輪\n個');
-  assert.equal(await liftRow.locator('[data-item-add]').inputValue(), '');
+  assert.equal(await liftPicker.evaluate(node => node.open), false);
   assert.equal(await page.evaluate(() => document.activeElement?.name), 'setQty');
   await liftRow.locator('[name="setQty"]').fill('3');
-  await liftRow.locator('[data-item-add]').selectOption('group-pulley');
-  await status('「繩索救援滑輪」已在清單中，請直接修改數量。');
+  await liftPicker.locator('summary').click();
+  await liftPicker.locator('[data-pick-group="group-pulley"]').first().locator('xpath=..').getByText('已在清單').waitFor();
+  await pickItems(liftPicker, 'group-pulley');
+  await status('已在清單中：繩索救援滑輪，請直接修改數量。');
   assert.equal(await liftRow.locator('.set-list .part-row').count(), 1);
   const liftDetail = liftRow.locator('td[data-level="3"] .kit-item-list li');
   assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6']);
   // 組合內容選有耗材的器材時，主件、耗材分開兩個數量；可改為全套。
-  await liftRow.locator('[data-item-add]').selectOption({ label: '模擬軟式擔架' });
+  await pickItems(liftPicker, '模擬軟式擔架');
   assert.equal(await liftRow.locator('[data-equipment-search]').count(), 1);
   await liftRow.getByLabel('模擬軟式擔架｜耗材：模擬固定帶每組數量').fill('3');
   assert.deepEqual(await liftDetail.allTextContents(), ['繩索救援滑輪 ×6', '模擬軟式擔架｜主件：模擬擔架本體 ×2', '模擬軟式擔架｜耗材：模擬固定帶 ×6']);
@@ -361,12 +374,16 @@ try {
   await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();
   const optionForm = page.locator('#option-form');
   await optionForm.locator('[name="name"]').fill('選項二');
-  await optionForm.locator('[data-item-add]').selectOption('group-pulley');
+  // 一次勾選多個器材加入選項內容。
+  await pickItems(optionForm.locator('[data-item-picker]'), 'group-pulley', 'group-carabiner');
+  await status('已加入 2 項器材，請填每組數量。');
+  // 依勾選先後加入。
+  assert.deepEqual(await optionForm.locator('[data-item-group]').evaluateAll(fields => fields.map(field => field.value)), ['group-pulley', 'group-carabiner']);
   await optionForm.locator('[name="partQty"]').first().fill('2');
-  await optionForm.locator('[data-item-add]').selectOption('group-carabiner');
   await optionForm.locator('[name="partQty"]').nth(1).fill('2');
   // 選項內容也可直接新增清單中沒有的器材，已填的內容保留。
-  await optionForm.locator('[data-item-add]').selectOption('__new_group__');
+  await optionForm.locator('[data-item-picker] summary').click();
+  await optionForm.getByRole('button', { name: '＋ 新增器材…' }).click();
   await quick.getByLabel('名稱（例如軟式擔架）').fill('模擬選項新器材');
   await quick.getByLabel('計量單位（例如個、件、公尺）').fill('條');
   await quick.getByRole('button', { name: '建立器材' }).click();
@@ -1829,7 +1846,8 @@ try {
   const editorFits = fieldset => fieldset.evaluate(node => {
     const fieldBounds = node.getBoundingClientRect();
     const column = node.closest('th').getBoundingClientRect();
-    const controls = [...node.querySelectorAll('input, select, button')].filter(field => field.getClientRects().length);
+    // 收合的 details 內容在 Chromium 仍有版面方框，以 checkVisibility() 排除看不到的控制項。
+    const controls = [...node.querySelectorAll('input, select, button')].filter(field => field.getClientRects().length && field.checkVisibility());
     return fieldBounds.right <= column.right && document.documentElement.scrollWidth <= innerWidth &&
       controls.every(field => {
         const bounds = field.getBoundingClientRect();
@@ -1841,10 +1859,10 @@ try {
     await kitPhone.setViewportSize({ width, height: 844 });
     await mobileCard.getByRole('button', { name: '＋ 加入組合', exact: true }).click();
     const newSet = mobileCard.locator('tr[data-set]').last();
-    assert.equal(await editorFits(newSet.locator('fieldset')), true);
-    await newSet.locator('[data-item-add]').selectOption(cornerGuard.id);
-    assert.equal(await editorFits(newSet.locator('fieldset')), true);
-    assert.equal(await editorFits(mobileSet.locator('fieldset')), true);
+    assert.equal(await editorFits(newSet.locator('fieldset.set-items-edit')), true);
+    await pickItems(newSet.locator('[data-item-picker]'), cornerGuard.id);
+    assert.equal(await editorFits(newSet.locator('fieldset.set-items-edit')), true);
+    assert.equal(await editorFits(mobileSet.locator('fieldset.set-items-edit')), true);
     await newSet.locator('[data-remove-row]').click();
   }
   await mobileSet.getByLabel(/模擬貼膜捲每組數量/).fill('4');
@@ -1894,7 +1912,7 @@ try {
   await targetCard.getByRole('button', { name: '＋ 加入單位加配組合' }).click();
   const addonRow = targetCard.locator('tr[data-unit-addon]');
   await addonRow.getByLabel('組合名稱').fill('模擬 RIT 組合');
-  await addonRow.locator('[data-item-add]').selectOption('group-fan');
+  await pickItems(addonRow.locator('[data-item-picker]'), 'group-fan');
   await addonRow.locator('[name="setQty"]').fill('2');
   await targetCard.getByRole('button', { name: '儲存大清冊' }).press('Enter');
   await issuePage.getByRole('status').getByText('大清冊已儲存。').waitFor();
