@@ -12,7 +12,7 @@ const widths = [1920, 1366, 390, 320];
 const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
 // 只開啟畫面、不異動資料的按鈕：逐一按下後稽核展開的編輯表單與對話區塊。
 const openers = ['answerSurvey', 'editDemand', 'editEquipment', 'editFromBoard', 'editGrid', 'editGroups', 'editItem', 'editKit', 'editKitOption', 'editPersonal',
-  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newOption', 'newQuote', 'newUser', 'openPersonal', 'openPhotos', 'openReceipt', 'placeUnit', 'rankModels', 'rankOptions'];
+  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newOption', 'newQuote', 'newUser', 'openPersonal', 'openPhotos', 'openReceipt', 'placeUnit', 'rankModels', 'rankOptions', 'toggleItemSheet'];
 const editWidths = [1366, 390, 320];
 
 // 在頁面內執行：回傳所有不對齊的位置。
@@ -253,6 +253,13 @@ export async function auditLayout(browser, url) {
           if (name === 'openPhotos') await page.locator('.photo-frame img').first().waitFor();
           await openAll(page);
           record(width + 'px ' + role + '／' + title + '／' + name, await page.evaluate(inspect));
+          if (name === 'toggleItemSheet') {
+            // 表格編輯中再開「詳細編輯」，之後關閉表格編輯（狀態記在瀏覽器），其他畫面仍以一般清冊稽核。
+            await page.evaluate(() => [...document.querySelectorAll('.item-sheet [data-action="editEquipment"]')].find(button => button.offsetParent)?.click());
+            await page.waitForTimeout(150);
+            record(width + 'px ' + role + '／' + title + '／toggleItemSheet／editEquipment', await page.evaluate(inspect));
+            await page.evaluate(() => localStorage.removeItem('fem-item-sheet'));
+          }
           await page.goto(url + '/?role=' + role);
           await visit(tab);
         }
