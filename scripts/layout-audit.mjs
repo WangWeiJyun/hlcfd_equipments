@@ -161,6 +161,64 @@ function inspect() {
     }
   }
   if (document.documentElement.scrollWidth > window.innerWidth + 1) issues.add('整頁橫向捲動：頁寬 ' + document.documentElement.scrollWidth + 'px，視窗 ' + window.innerWidth + 'px');
+
+  // 以下為人因工程規則（docs/ux-guidelines.md「1. 看得到、點得到」）。
+  const interactive = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="button"], [tabindex]:not([tabindex="-1"])';
+  const targets = [...document.querySelectorAll(interactive)].filter(element => shown(element) && !element.closest('[inert], [aria-hidden="true"]') && !element.closest('svg'));
+  // 6. 觸控目標：手機寬度下按鈕、輸入欄與勾選項至少 44px 高（勾選框以包住它的 label 計算；文字段落中的連結除外）。
+  if (window.innerWidth <= 720 || matchMedia('(pointer: coarse)').matches) {
+    for (const element of targets) {
+      if (element.matches('[tabindex]:not(button, a, input, select, textarea, summary)') && !element.matches('[role="button"]')) continue;
+      if (element.matches('a') && element.closest('p, li, small, .help')) continue;
+      let target = element;
+      if (element.matches('input[type="checkbox"], input[type="radio"]')) target = element.closest('label') || element;
+      if (element.matches('input[type="file"]')) target = element.closest('label') || element;
+      // 外觀精簡、以 ::before 延伸點擊範圍的按鈕（例如列上的「⋯」）。
+      const extended = getComputedStyle(target, '::before');
+      if (extended.content !== 'none' && extended.position === 'absolute' && parseFloat(extended.height) >= 44) continue;
+      const box = target.getBoundingClientRect();
+      if (box.height < 44 - tolerance) issues.add('觸控目標小於 44px：' + describe(target) + ' 高 ' + Math.round(box.height) + 'px');
+    }
+  }
+  // 7. 名稱：輸入欄要有標題（label、aria-label 或 title），按鈕要有文字或 aria-label。
+  const named = element => Boolean((element.getAttribute('aria-label') || '').trim() || element.getAttribute('aria-labelledby') || (element.getAttribute('title') || '').trim() ||
+    (element.labels && [...element.labels].some(label => label.textContent.trim())));
+  for (const element of targets) {
+    if (element.matches('input, select, textarea') && !named(element)) issues.add('輸入欄沒有標題：' + describe(element) + (element.name ? '（name=' + element.name + '）' : ''));
+    if (element.matches('button, [role="button"], a[href]') && !element.textContent.trim() && !named(element) && !element.querySelector('img[alt]:not([alt=""])')) issues.add('按鈕沒有文字或名稱：' + describe(element));
+  }
+  // 8. 對比：文字與背景對比至少 4.5:1（18.66px 粗體或 24px 以上的大字 3:1）；停用的控制項除外。
+  const rgba = value => { const match = /rgba?\(([^)]+)\)/.exec(value); if (!match) return null; const [r, g, b, a = 1] = match[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [r, g, b, a]; };
+  const blend = (top, bottom) => [0, 1, 2].map(index => top[index] * top[3] + bottom[index] * (1 - top[3])).concat(1);
+  const luminance = ([r, g, b]) => { const channel = value => { value /= 255; return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; }; return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
+  const backgroundOf = element => {
+    const layers = [];
+    for (let node = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.backgroundImage !== 'none' && !/gradient/.test(style.backgroundImage)) return null;
+      const color = rgba(style.backgroundColor);
+      if (color && color[3] > 0) { layers.push(color); if (color[3] >= 1) break; }
+    }
+    return layers.reverse().reduce((under, layer) => blend(layer, under), [255, 255, 255, 1]);
+  };
+  const checked = new Set();
+  for (const node of document.querySelectorAll('#screen *, #notice, .header *, nav *, #account *, dialog *, .dialog *')) {
+    if (checked.has(node) || !shown(node) || node.closest('svg, [aria-hidden="true"]')) continue;
+    checked.add(node);
+    if (![...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim())) continue;
+    if (node.closest(':disabled, [aria-disabled="true"], option')) continue;
+    const style = getComputedStyle(node);
+    if (parseFloat(style.opacity) < 1) continue;
+    const color = rgba(style.color);
+    const background = backgroundOf(node);
+    if (!color || !background) continue;
+    const foreground = blend(color, background);
+    const [light, dark] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+    const ratio = (light + 0.05) / (dark + 0.05);
+    const size = parseFloat(style.fontSize);
+    const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+    if (ratio < (large ? 3 : 4.5) - 0.05) issues.add('文字對比不足 ' + ratio.toFixed(2) + ':1：' + describe(node) + ' 色 ' + style.color + ' 底 rgb(' + background.slice(0, 3).map(Math.round).join(',') + ')');
+  }
   return [...issues];
 }
 
@@ -251,7 +309,9 @@ export async function auditLayout(browser, url) {
     for (const issue of issues) found.push(where + '：' + issue);
   };
   for (const width of widths) {
-    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    // 手機寬度以觸控螢幕模擬（pointer: coarse），與實際手機相同。
+    const phone = width <= 720;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     // 預覽伺服器每個瀏覽器工作階段各有一份模擬資料，所以在同一工作階段建立稽核資料。
