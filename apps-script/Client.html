@@ -310,6 +310,7 @@
     $('#navigation').replaceChildren();
     $('#identity').replaceChildren();
     $('#account').replaceChildren();
+    $('#screen').dataset.tab = 'login';
     const fields = entered ? help('若信箱已登記，驗證碼會寄到 ' + loginEmail + '，10 分鐘內有效。') + codeInput() :
       input('email', '登記信箱', loginEmail, 'email', 'required maxlength="254" autocomplete="email"');
     const controls = entered ? action('重新寄送', 'loginResend', '') + action('更換登入信箱', 'loginChange', '') : '';
@@ -343,6 +344,7 @@
     $('#identity').replaceChildren();
     $('#account').replaceChildren();
     if (!signup.units) signup.units = await call('signupUnits');
+    $('#screen').dataset.tab = 'signup';
     const units = unitTree(signup.units);
     const confirmation = '<p>申請單位 <strong>' + text(signup.unitName) + '</strong></p><p class="muted">' + text(signup.email) + '</p>';
     const edit = action('修改單位或信箱', 'openSignup', '');
@@ -1054,9 +1056,9 @@
   function categoryField(item, formId = '') {
     const owner = formId ? ' form="' + formId + '"' : '';
     const current = categoryOf(item);
-    return '<label>種類<select name="category" data-category' + owner + '>' + option('未分類', '', current) + option('物品－消耗品', 'CONSUMABLE', current) +
-      option('物品－非消耗品', 'DURABLE', current) + option('財產（單價 1 萬元以上）', 'PROPERTY', current) + '</select>' +
-      '<small class="muted category-hint" hidden>單價 1 萬元以上，自動列為財產。</small></label>';
+    // 提示放在標題與選單之間，選單仍與同列欄位的底緣對齊。
+    return '<label>種類<small class="muted category-hint" hidden>單價 1 萬元以上，自動列為財產。</small><select name="category" data-category' + owner + '>' + option('未分類', '', current) + option('物品－消耗品', 'CONSUMABLE', current) +
+      option('物品－非消耗品', 'DURABLE', current) + option('財產（單價 1 萬元以上）', 'PROPERTY', current) + '</select></label>';
   }
   // 依目前輸入的單價調整種類選單：1 萬元以上鎖定財產；1～9,999 元不能選財產。
   function syncCategory(scope) {

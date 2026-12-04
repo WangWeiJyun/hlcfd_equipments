@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { once } from 'node:events';
+import { chromium } from 'playwright-core';
+import { previewServer } from './preview.mjs';
+
+// 版面對齊稽核：逐一開啟各角色的每個分頁（展開所有收合區塊）、登入及申請帳號畫面，
+// 在桌機寬螢幕、一般桌機、手機與窄手機寬度檢查容器是否對齊。任何一處不符就失敗並列出位置。
+// 規則見 docs/ux-guidelines.md「7. 對齊」。
+
+const widths = [1920, 1366, 390, 320];
+const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
+// 只開啟畫面、不異動資料的按鈕：逐一按下後稽核展開的編輯表單與對話區塊。
+const openers = ['answerSurvey', 'editDemand', 'editEquipment', 'editFromBoard', 'editGrid', 'editGroups', 'editItem', 'editKit', 'editKitOption', 'editPersonal',
+  'editQuote', 'editRecBoard', 'editRecommendation', 'editUnit', 'editUser', 'newCatalog', 'newKit', 'newOption', 'newQuote', 'newUser', 'openPersonal', 'openReceipt', 'placeUnit'];
+const editWidths = [1366, 390, 320];
+
+// 在頁面內執行：回傳所有不對齊的位置。
+function inspect() {
+  const tolerance = 1.5;
+  const issues = new Set();
+  const shown = element => {
+    if (!element.isConnected) return false;
+    const box = element.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return false;
+    for (let node = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || node.hidden) return false;
+      if (node.tagName === 'DETAILS' && !node.open && node !== element && !element.closest('summary')) return false;
+    }
+    return true;
+  };
+  const describe = element => {
+    const classes = typeof element.className === 'string' && element.className.trim() ? '.' + element.className.trim().split(/\s+/).join('.') : '';
+    const words = (element.getAttribute('aria-label') || element.textContent || element.getAttribute('name') || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    const panel = element.closest('.panel')?.querySelector('h2')?.textContent.trim().slice(0, 20);
+    return (panel ? '［' + panel + '］' : '') + element.tagName.toLowerCase() + classes + (words ? '「' + words + '」' : '');
+  };
+  const controlSelector = 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="color"]), select, textarea';
+  // 同一列的項目：按鈕本身，或包住輸入欄的 label（以輸入欄的位置比較）。
+  const rowItem = element => {
+    if (element.matches('.btn')) return element;
+    if (element.matches(controlSelector)) return element;
+    if (element.matches('label:not(.inline)')) {
+      const control = element.querySelector(':scope > ' + controlSelector.split(', ').join(', :scope > '));
+      return control || null;
+    }
+    return null;
+  };
+
+  // 1. 同一列的按鈕與輸入欄：高度相同、上下緣對齊。
+  const containers = new Set([...document.querySelectorAll('.btn, ' + controlSelector)].map(element => element.closest('label:not(.inline)') ? element.closest('label').parentElement : element.parentElement));
+  for (const container of containers) {
+    if (!container || !shown(container)) continue;
+    const display = getComputedStyle(container).display;
+    if (!/flex|grid/.test(display)) continue;
+    const items = [...container.children].map(child => [child, rowItem(child)]).filter(([child, item]) => item && shown(child) && shown(item));
+    const rows = [];
+    for (const [child, item] of items) {
+      const box = item.getBoundingClientRect();
+      const row = rows.find(entry => box.top < entry.bottom - 4 && box.bottom > entry.top + 4);
+      if (row) { row.items.push([child, item, box]); row.top = Math.min(row.top, box.top); row.bottom = Math.max(row.bottom, box.bottom); }
+      else rows.push({ top: box.top, bottom: box.bottom, items: [[child, item, box]] });
+    }
+    for (const row of rows) {
+      if (row.items.length < 2) continue;
+      const [, first, base] = row.items[0];
+      for (const [, item, box] of row.items.slice(1)) {
+        if (Math.abs(box.height - base.height) > tolerance || Math.abs(box.top - base.top) > tolerance) {
+          issues.add('同一列高度或上下緣不一致：' + describe(first) + ' ' + Math.round(base.height) + 'px／' + describe(item) + ' ' + Math.round(box.height) + 'px');
+        }
+      }
+    }
+  }
+
+  // 2. 標題在上的欄位：輸入欄填滿整個欄位寬度，左右緣與同欄其他欄位對齊。
+  for (const label of document.querySelectorAll('label:not(.inline)')) {
+    if (!shown(label) || getComputedStyle(label).display !== 'grid') continue;
+    const control = label.querySelector(':scope > ' + controlSelector.split(', ').join(', :scope > '));
+    if (!control || !shown(control)) continue;
+    const outer = label.getBoundingClientRect(), inner = control.getBoundingClientRect();
+    if (Math.abs(outer.left - inner.left) > tolerance || Math.abs(outer.right - inner.right) > tolerance) {
+      issues.add('輸入欄沒有填滿欄位寬度：' + describe(label) + ' 欄寬 ' + Math.round(outer.width) + 'px、輸入欄 ' + Math.round(inner.width) + 'px');
+    }
+  }
+
+  // 3. 並排的欄位：同一列各欄位的輸入欄底緣對齊（標題換行時也一樣）。
+  for (const fields of document.querySelectorAll('.fields')) {
+    if (!shown(fields)) continue;
+    const labels = [...fields.children].filter(child => child.matches('label:not(.inline)') && shown(child));
+    const rows = new Map();
+    for (const label of labels) {
+      const control = label.querySelector(':scope > ' + controlSelector.split(', ').join(', :scope > '));
+      if (!control || !shown(control)) continue;
+      const top = Math.round(label.getBoundingClientRect().top);
+      const key = [...rows.keys()].find(value => Math.abs(value - top) <= 4) ?? top;
+      rows.set(key, [...(rows.get(key) || []), control]);
+    }
+    for (const controls of rows.values()) {
+      const bottoms = controls.map(control => control.getBoundingClientRect().bottom);
+      if (Math.max(...bottoms) - Math.min(...bottoms) > tolerance) issues.add('並排欄位的輸入欄沒有對齊：' + controls.map(describe).join('、'));
+    }
+  }
+
+  // 4. 不超出容器：元素不得超出所屬面板或捲動容器，整頁不得橫向捲動。
+  const clipOf = element => {
+    for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (/(auto|scroll|hidden|clip)/.test(style.overflowX) || node.matches('.panel, #view-bar, .topline, nav')) return node;
+    }
+    return null;
+  };
+  const candidates = document.querySelectorAll('#screen *, #view-bar *, .topline *');
+  for (const element of candidates) {
+    if (element.closest('svg, [data-layout-free]') || !shown(element)) continue;
+    const position = getComputedStyle(element).position;
+    if (position === 'absolute' || position === 'fixed') continue;
+    const clip = clipOf(element);
+    if (!clip) continue;
+    const outer = clip.getBoundingClientRect(), inner = element.getBoundingClientRect();
+    const scroller = /(auto|scroll)/.test(getComputedStyle(clip).overflowX);
+    if (scroller) continue;
+    const exceeds = box => box.right > outer.right + tolerance || box.left < outer.left - tolerance;
+    // 只回報最外層超出的元素，內層跟著超出的不重複列出。
+    const parent = element.parentElement;
+    if (exceeds(inner) && parent && parent !== clip && clipOf(parent) === clip && shown(parent) && exceeds(parent.getBoundingClientRect())) continue;
+    if (exceeds(inner)) {
+      issues.add('超出容器：' + describe(element) + ' 超出 ' + describe(clip) + ' ' + Math.round(Math.max(inner.right - outer.right, outer.left - inner.left)) + 'px');
+    }
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth + 1) issues.add('整頁橫向捲動：頁寬 ' + document.documentElement.scrollWidth + 'px，視窗 ' + window.innerWidth + 'px');
+  return [...issues];
+}
+
+// 建立稽核用的模擬資料：含器材、組合與擇一組合的系統、建議與填報、採購案（含系統與選品）、調查。
+async function seed(page) {
+  await page.evaluate(async () => {
+    const act = async (name, input) => {
+      const reply = await (await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: 'ADMIN' }) })).json();
+      if (!reply.ok) throw new Error(name + '：' + reply.error);
+      return reply.value;
+    };
+    const kit = await act('saveKit', { name: '版面稽核模擬系統', active: true, tag: '繩索救援' });
+    await act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', q1: 2, q2: 3, q3: 4 });
+    const set = await act('saveKitPart', { kitId: kit.id, name: '版面稽核固定組合', q1: 1, q2: 2, q3: 2 });
+    await act('saveKitOption', { partId: set.id, name: '內容', active: true, items: [{ groupId: 'group-carabiner', quantity: 4 }, { groupId: 'group-pulley', quantity: 2 }] });
+    const choice = await act('saveKitPart', { kitId: kit.id, name: '版面稽核擇一組合', q1: 0, q2: 1, q3: 2 });
+    const first = await act('saveKitOption', { partId: choice.id, name: '選項一', active: true, items: [{ groupId: 'group-fan', quantity: 1 }, { groupId: 'group-light', quantity: 2 }] });
+    await act('saveKitOption', { partId: choice.id, name: '選項二', active: true, items: [{ groupId: 'group-pulley', quantity: 2 }] });
+    await act('saveRecommendation', { unitId: 'unit-east', kitId: kit.id, quantity: 3 });
+    await act('saveDemand', { year: new Date().getFullYear(), unitId: 'unit-east', kitId: kit.id, quantity: 3, choices: { [choice.id]: first.id } });
+    const plan = await act('savePlan', { year: new Date().getFullYear(), name: '版面稽核採購案', budget: 5000000 });
+    await act('savePlanKit', { planId: plan.id, version: plan.version, kitId: kit.id, level: 3, choices: { [choice.id]: first.id }, quantity: 1, unitId: 'unit-east' });
+    await act('saveSurvey', { title: '版面稽核調查', kitIds: [kit.id], groupIds: ['group-light'], unitIds: ['unit-east', 'unit-west'], dueDate: '2099-12-31' });
+  });
+}
+
+// 各分頁另外要開啟的狀態：選定採購案、器材現況的編輯模式。
+async function extraStates(page, tab) {
+  if (tab === 'procurement') {
+    const chosen = await page.evaluate(() => {
+      const chooser = document.querySelector('[name="planChooser"]');
+      const value = [...(chooser?.options || [])].find(option => option.value)?.value;
+      if (!value) return false;
+      chooser.value = value;
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    });
+    return chosen ? ['選定採購案'] : [];
+  }
+  const click = selector => page.evaluate(selector => { const button = [...document.querySelectorAll(selector)].find(entry => entry.offsetParent); button?.click(); return Boolean(button); }, selector);
+  if (tab === 'stock') {
+    const states = [];
+    if (await click('[data-stock-view="matrix"]')) states.push('單位明細');
+    await page.waitForTimeout(100);
+    if (await click('[data-stock-edit="on"]')) states.push('編輯最新數量');
+    return states.length ? [states.join('／')] : [];
+  }
+  if (tab === 'kits') {
+    const states = [];
+    if (!await click('#screen [data-action="editGrid"]')) return [];
+    await page.waitForTimeout(100);
+    await click('#screen [data-rows="open"]');
+    await page.waitForTimeout(100);
+    // 編輯模式全部展開後先稽核一次，再開啟擇一組合的選項編輯器。
+    await openAll(page);
+    states.push('編輯大清冊（全部展開）');
+    return states;
+  }
+  return [];
+}
+
+async function openAll(page) {
+  await page.evaluate(() => {
+    for (const details of document.querySelectorAll('#screen details:not([open])')) details.open = true;
+    for (const button of document.querySelectorAll('#screen [data-spec-open]')) button.click();
+  });
+  await page.waitForTimeout(50);
+}
+
+export async function auditLayout(browser, url) {
+  const found = [];
+  found.checked = [];
+  const record = (where, issues) => {
+    found.checked.push(where);
+    for (const issue of issues) found.push(where + '：' + issue);
+  };
+  for (const width of widths) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    // 預覽伺服器每個瀏覽器工作階段各有一份模擬資料，所以在同一工作階段建立稽核資料。
+    await page.goto(url + '/?role=ADMIN');
+    await seed(page);
+    for (const role of roles) {
+      await page.goto(url + '/?role=' + role);
+      const tabs = await page.locator('#navigation [data-tab]').evaluateAll(buttons => buttons.map(button => [button.dataset.tab, button.textContent.trim()]));
+      const visit = async tab => {
+        await page.locator('#navigation [data-tab="' + tab + '"]').evaluate(button => button.click());
+        await page.locator('#screen[data-tab="' + tab + '"]').waitFor();
+        await openAll(page);
+      };
+      for (const [tab, title] of tabs) {
+        await visit(tab);
+        record(width + 'px ' + role + '／' + title, await page.evaluate(inspect));
+        for (const extra of await extraStates(page, tab)) {
+          await page.waitForTimeout(150);
+          await openAll(page);
+          record(width + 'px ' + role + '／' + title + '／' + extra, await page.evaluate(inspect));
+          if (tab === 'kits' && await page.evaluate(() => { const button = [...document.querySelectorAll('#screen [data-action="newOption"]')].find(entry => entry.offsetParent); button?.click(); return Boolean(button); })) {
+            await page.waitForTimeout(150);
+            record(width + 'px ' + role + '／' + title + '／編輯大清冊／新增選項', await page.evaluate(inspect));
+          }
+        }
+        if (role !== 'ADMIN' || !editWidths.includes(width)) continue;
+        const found = await page.evaluate(list => [...new Set([...document.querySelectorAll('#screen [data-action]')]
+          .filter(button => button.offsetParent && list.includes(button.dataset.action)).map(button => button.dataset.action))], openers);
+        for (const name of found) {
+          await page.evaluate(name => [...document.querySelectorAll('#screen [data-action="' + name + '"]')].find(button => button.offsetParent)?.click(), name);
+          await page.waitForTimeout(150);
+          await openAll(page);
+          record(width + 'px ' + role + '／' + title + '／' + name, await page.evaluate(inspect));
+          await page.goto(url + '/?role=' + role);
+          await visit(tab);
+        }
+      }
+      if (role === 'ADMIN') {
+        await page.locator('[data-view-open]:visible').first().click();
+        record(width + 'px ADMIN／切換視角', await page.evaluate(inspect));
+      }
+    }
+    // 登入、申請帳號與我的帳號（信箱驗證碼登入時才有）以模擬的 Apps Script 介面開啟。
+    const pilot = await context.newPage();
+    const board = await page.evaluate(async () => (await (await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'dashboard', role: 'ADMIN' }) })).json()).value);
+    let signed = false;
+    await pilot.exposeFunction('mockLayoutApi', name => {
+      if (name === 'signupUnits') return { ok: true, value: [{ id: 'unit-east', name: '模擬東區分隊', parentId: '' }, { id: 'unit-west', name: '模擬西區分隊', parentId: '' }] };
+      if (name === 'loginSend') return { ok: true, value: true };
+      return signed ? { ok: true, pilot: true, value: board } : { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
+    });
+    await pilot.addInitScript(() => {
+      window.google = { script: { run: { withSuccessHandler: done => ({ withFailureHandler: fail => ({ api: (...args) => window.mockLayoutApi(...args).then(done, fail) }) }) } } };
+    });
+    await pilot.goto(url);
+    await pilot.locator('#account-login').waitFor();
+    record(width + 'px 登入', await pilot.evaluate(inspect));
+    await pilot.locator('#account-login [name="email"]').fill('layout@example.invalid');
+    await pilot.locator('#account-login .btn.primary').click();
+    await pilot.locator('#account-login [name="code"]').waitFor();
+    record(width + 'px 登入驗證碼', await pilot.evaluate(inspect));
+    await pilot.goto(url + '/?signup');
+    await pilot.locator('#signup-form').waitFor();
+    record(width + 'px 申請帳號', await pilot.evaluate(inspect));
+    signed = true;
+    await pilot.goto(url);
+    await pilot.locator('#navigation [data-tab="profile"]').evaluate(button => button.click());
+    await pilot.locator('#screen[data-tab="profile"]').waitFor();
+    record(width + 'px 我的帳號', await pilot.evaluate(inspect));
+    await context.close();
+  }
+  return found;
+}
+
+if (import.meta.url === 'file://' + process.argv[1]) {
+  const server = previewServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const executablePath = process.env.FEM_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const found = await auditLayout(browser, 'http://127.0.0.1:' + server.address().port);
+    if (process.env.FEM_AUDIT_LIST) console.log(found.checked.join('\n'));
+    if (found.length) console.log(found.join('\n'));
+    assert.equal(found.length, 0, '版面對齊稽核發現 ' + found.length + ' 處不對齊，見上方清單。');
+    console.log('版面對齊稽核通過：' + found.checked.length + ' 個畫面（' + roles.length + ' 種角色的所有分頁與編輯表單、登入、申請帳號、我的帳號），寬度 ' + widths.join('、') + 'px。');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+}

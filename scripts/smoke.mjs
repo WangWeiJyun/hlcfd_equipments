@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 import { demoPdf } from './model.mjs';
 import { previewServer } from './preview.mjs';
 import { webPage } from './build-web.mjs';
+import { auditLayout } from './layout-audit.mjs';
 
 async function open(server) {
   server.listen(0, '127.0.0.1');
@@ -1900,6 +1901,11 @@ try {
     body: JSON.stringify({ name: 'dashboard' })
   });
   assert.equal(forged.status, 401);
+  // 版面對齊稽核：建立含系統、組合、採購案與調查的模擬資料，逐一檢查所有角色、分頁與編輯表單。
+  const misaligned = await auditLayout(browser, url);
+  assert.equal(misaligned.length, 0, '版面對齊稽核發現不對齊：\n' + misaligned.join('\n'));
+  console.log('版面對齊稽核通過：' + misaligned.checked.length + ' 個畫面。');
+  if (process.env.FEM_AUDIT_LIST) console.log(misaligned.checked.join('\n'));
   assert.deepEqual(errors, []);
   console.log('Chromium 桌機與 390px 手機流程通過，含教官團、超量填報、採購、配發、PDF 與跨預覽備份還原。');
 } finally {
