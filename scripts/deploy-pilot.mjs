@@ -61,7 +61,10 @@ function sourceFiles(dir) {
   return files;
 }
 
-export function releasePilot({ staging, project, owner, run = clasp, log = () => {}, target = targets.DEV }) {
+// 同步等待（部署清單更新可能稍有延遲）。
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+export function releasePilot({ staging, project, owner, run = clasp, log = () => {}, target = targets.DEV, wait = pause }) {
   const original = join(staging, 'original');
   const journal = join(staging, 'restore.json');
   const marker = join(staging, 'project.txt');
@@ -140,7 +143,13 @@ export function releasePilot({ staging, project, owner, run = clasp, log = () =>
     const args = ['create-deployment', '-V', String(versionNumber), '-d', label];
     if (previous) args.push('-i', previous.deploymentId);
     const deployed = run(dir, args, true);
-    const verified = find();
+    // Google 的部署清單更新後可能短暫回傳舊版本，最多重查 10 次（間隔 6 秒）再判定失敗。
+    const matches = entry => entry && validId(entry.deploymentId) && entry.deploymentId === deployed.deploymentId && entry.versionNumber === versionNumber;
+    let verified = find();
+    for (let attempt = 1; attempt < 10 && !matches(verified); attempt++) {
+      wait(6000);
+      verified = find();
+    }
     if (!verified || !validId(verified.deploymentId) || verified.deploymentId !== deployed.deploymentId ||
         verified.versionNumber !== versionNumber) throw new Error('部署結果尚未確認，請從同一個 Codespace 重跑。');
     return verified;

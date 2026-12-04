@@ -181,10 +181,12 @@ test('發布固定部署可重跑、保留私人原始碼，並從更新後回�
   t.after(() => rmSync(staging, {recursive:true,force:true}));
   const original = { 'Initialize.js': 'const personalDev = ' + JSON.stringify({owner, scriptId:project.scriptId, sheetId:project.parentId}) + ';',
     'appsscript.json': JSON.stringify({webapp:{access:'MYSELF',executeAs:'USER_ACCESSING'}}), 'OwnerNote.js':'// 模擬線上編輯\n' };
-  let head = {...original}, loseReply = true;
+  let head = {...original}, loseReply = true, staleReads = 0, snapshot = null, waits = 0;
   const versions = [null], deployments = [];
   function run(dir, [command, ...args]) {
     const value = flag => args[args.indexOf(flag)+1];
+    // 模擬 Google 部署清單更新延遲：更新後的前幾次查詢仍回傳舊版本。
+    if (command === 'list-deployments' && staleReads > 0 && snapshot) { staleReads--; return structuredClone(snapshot); }
     if (command === 'list-deployments') return structuredClone(deployments);
     if (command === 'pull') {
       const files = args.length ? versions[Number(value('--versionNumber'))] : head;
@@ -197,6 +199,7 @@ test('發布固定部署可重跑、保留私人原始碼，並從更新後回�
     }
     if (command === 'create-version') return {versionNumber:versions.push({...head})-1};
     assert.equal(command,'create-deployment');
+    snapshot = structuredClone(deployments);
     const id = args.includes('-i') ? value('-i') : 'mock-deployment-' + (deployments.length + 1);
     const current = deployments.find(d=>d.deploymentId===id) || {};
     Object.assign(current,{deploymentId:id,versionNumber:Number(value('-V')),description:value('-d')});
@@ -204,7 +207,7 @@ test('發布固定部署可重跑、保留私人原始碼，並從更新後回�
     if (loseReply && deployments.length===1) {loseReply=false;throw new Error('模擬回應中斷');}
     return current;
   }
-  const publish = () => releasePilot({staging, project, owner, run});
+  const publish = () => releasePilot({staging, project, owner, run, wait: () => { waits++; }});
   assert.throws(publish,/模擬回應中斷/);
   assert.deepEqual(head,original);
   const released = publish();
@@ -212,7 +215,9 @@ test('發布固定部署可重跑、保留私人原始碼，並從更新後回�
   assert.equal(released.description,'FEM DEV 教官分隊試用');
   assert.equal(versions.length,2);
   versions[released.versionNumber] = {...versions[released.versionNumber], 'Client.html':'舊版本'};
+  snapshot = null; staleReads = 2;
   assert.equal(publish().deploymentId,released.deploymentId);
+  assert.equal(waits,2);
   assert.equal(versions.length,3);
   assert.equal(deployments.length,1);
   assert.deepEqual(head,original);
