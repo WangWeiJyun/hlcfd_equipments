@@ -70,7 +70,7 @@ try {
     ['高處救援', '繩索救援']);
   await spareRow.getByText('高處救援', { exact: true }).waitFor();
   await page.locator('.tag-filter').getByRole('button', { name: '高處救援' }).click();
-  const groupRows = groupTable.locator('tbody tr:not(.section-row)');
+  const groupRows = groupTable.locator('tbody tr[data-catalog-group]');
   assert.equal(await groupRows.count(), 2);
   assert.equal((await groupRows.allTextContents()).every(row => row.includes('模擬備用鉤環')), true);
   await catalogSearch.fill('R-100');
@@ -117,13 +117,14 @@ try {
   await page.locator('.zone[data-group=""]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 拖曳的起點與目標都必須在畫面內；版面高度會因字型與欄位而不同，先放大視窗並把拖拉區捲到畫面中。
   await page.setViewportSize({ width: 1366, height: 1800 });
-  await page.locator('#group-board').evaluate(board => board.scrollIntoView({ block: 'start' }));
+  await page.locator('.group-table').evaluate(board => board.scrollIntoView({ block: 'start' }));
   // 伺服器回應慢時，放開後畫面立即移動，前一筆尚未存完也能接著拖曳，兩筆依序儲存。
   await page.route('**/api', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
   const dragTo = async group => {
     await page.locator('.chip', { hasText: '模擬拖曳器材' }).locator('[data-drag]').hover();
     await page.mouse.down();
-    const dropZone = await page.locator('.zone[data-group="' + group + '"]').boundingBox();
+    // 放在器材列上（品項收合時也可以），品項移到該器材。
+    const dropZone = await page.locator('.group-table tr[data-catalog-group="' + group + '"]').first().boundingBox();
     assert.ok(dropZone.y + 30 < 1800, '拖曳目標不在畫面內');
     await page.mouse.move(dropZone.x + 40, dropZone.y + 30, { steps: 8 });
     await page.mouse.up();
@@ -131,12 +132,16 @@ try {
   await dragTo('group-pulley');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 1);
   assert.equal(await page.locator('.zone[data-group=""] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
+  assert.equal(await page.locator('[data-model-fold="group-pulley"] .count').first().textContent(), '2');
+  await page.locator('[data-model-fold="group-pulley"]').first().click();
+  assert.equal(await page.locator('[data-model-fold="group-pulley"]').first().getAttribute('aria-expanded'), 'true');
   await dragTo('group-carabiner');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await status('品項已移至「繩索救援鉤環」。');
   await page.unroute('**/api');
   assert.equal(await page.locator('.zone[data-group="group-pulley"] .chip', { hasText: '模擬拖曳器材' }).count(), 0);
   await page.setViewportSize({ width: 1366, height: 900 });
+  await page.locator('[data-model-fold="group-carabiner"]').first().click();
   await page.locator('.zone[data-group="group-carabiner"]').locator('.chip', { hasText: '模擬拖曳器材' }).waitFor();
   // 在拖拉區點器材名稱直接開啟編輯；按 Esc 取消後回到拖拉區原本的位置。
   const boardChip = page.locator('.zone[data-group="group-carabiner"] .chip', { hasText: '模擬拖曳器材' });
@@ -530,13 +535,25 @@ try {
   const nameBox = await tapeRow.locator('.item-name').boundingBox();
   const specBox = await tapeRow.locator('.item-spec').first().boundingBox();
   assert.ok(specBox.y >= nameBox.y + nameBox.height - 1, '型號名稱與廠商型號應分兩行');
-  // 拖拉區同一列的分組框等高。
-  const heights = await page.locator('#group-board .zone').evaluateAll(zones => {
-    const rows = {};
-    for (const zone of zones) { const box = zone.getBoundingClientRect(); (rows[Math.round(box.top)] ||= []).push(Math.round(box.height)); }
-    return Object.values(rows).filter(row => row.length > 1);
-  });
-  assert.ok(heights.length && heights.every(row => row.every(height => height === row[0])), '拖拉區同一列的分組框應等高');
+  // 器材表上方的標籤篩選：只顯示該標籤的器材。
+  const groupPanel = page.locator('section.panel', { has: page.getByRole('heading', { name: '器材', exact: true }) });
+  await groupPanel.getByRole('button', { name: '照明', exact: true }).click();
+  const filteredTags = await groupPanel.locator('tr[data-catalog-group]').evaluateAll(rows => rows.map(row => row.cells[1].textContent));
+  assert.ok(filteredTags.length && filteredTags.every(value => value.includes('照明')), '篩選後只顯示照明器材：' + filteredTags.join('／'));
+  // 在器材列展開品項並直接新增品項。
+  const lightFold = groupPanel.locator('[data-model-fold="group-light"]');
+  const lightCount = Number(await lightFold.locator('.count').textContent());
+  if (await lightFold.getAttribute('aria-expanded') !== 'true') await lightFold.click();
+  await groupPanel.locator('tr[data-models-of="group-light"]').getByRole('button', { name: '新增「個人照明」的品項' }).click();
+  await page.locator('#quick-form [name="brand"]').fill('模擬器材表牌');
+  await page.locator('#quick-form [name="model"]').fill('Q-1');
+  await page.locator('#quick-form').getByRole('button', { name: '建立品項' }).click();
+  await status('已新增品項「模擬器材表牌 Q-1」。');
+  await groupPanel.locator('tr[data-models-of="group-light"] .chip', { hasText: '模擬器材表牌 Q-1' }).waitFor();
+  assert.equal(Number(await lightFold.locator('.count').textContent()), lightCount + 1);
+  await page.locator('.item-table tr', { hasText: '模擬器材表牌 Q-1' }).getByRole('button', { name: '刪除' }).click();
+  await status('品項已刪除。');
+  await groupPanel.getByRole('button', { name: '清除篩選' }).click();
   await nav('建議配發量');
   const rec = page.locator('#recommendation-form');
   await rec.getByLabel('消防單位').selectOption('unit-east');
