@@ -25,7 +25,7 @@ function createFEMApp_() {
     saveRecommendation: FEM.catalogers,
     deleteRecommendation: FEM.catalogers,
     saveUser: admin,
-    saveStocks: admin,
+    saveStocks: ['ADMIN', 'UNIT'],
     saveSettings: admin,
     approveUser: admin,
     reviewAccountEmail: admin,
@@ -81,7 +81,7 @@ function createFEMApp_() {
     if (canReport) for (const plan of data.Plans.filter(plan => plan.status === 'DRAFT')) {
       FEM.syncPlanSpares({ ...data, PlanItems: planItems }, plan.id);
     }
-    const publicAccount = ({ authEpoch, ...entry }) => ({ ...entry, membershipUnitId: FEM.membershipUnit(entry) });
+    const publicAccount = ({ authEpoch, ...entry }) => ({ ...entry, membershipUnitId: entry.viewing ? entry.accountUnitId || '' : FEM.membershipUnit(entry) });
     const unitTransfers = [...data.UnitTransfers].reverse();
     return { environment, user: publicAccount(user), history, demands, surveys,
       myUnitTransfers: user.accountId ? unitTransfers.filter(transfer => transfer.accountId === user.accountId).slice(0, 20) : [],
@@ -232,7 +232,10 @@ function createFEMApp_() {
             continue;
           }
           if (table === 'PlanKits' && column === 'level' && value === '' && entry.personalNeeds) continue;
-          if (table === 'Users' && column === 'accountId' && value === '') continue;
+          if (table === 'Users' && ['accountId', 'fullName', 'jobTitle'].includes(column)) {
+            if (value !== '') FEM.label(value, column, column === 'accountId' ? 60 : 80);
+            continue;
+          }
           if ((optional.includes(column) || (table === 'QuoteEquipment' && column === 'price') || (table === 'KitParts' && column === 'name') || (table === 'Equipment' && ['name', 'brand', 'model'].includes(column))) && value === '') continue;
           if (table === 'Units' && ranges[column]) FEM.ensure(typeof value === 'number' && value >= ranges[column][0] && value <= ranges[column][1], '備份單位位置有誤。');
           else if ((numeric.includes(column) && !(['KitParts', 'Stocks', 'Allocations'].includes(table) && column === 'size')) || column === 'recommendedQuantity') FEM.integer(value, column, 0, FEM.maxAmount);
@@ -493,9 +496,12 @@ function createFEMApp_() {
   function dispatch(runtime, identity, action, input = {}, reply = {}) {
     FEM.ensure(Object.prototype.hasOwnProperty.call(actions, action), '查無此操作。');
     FEM.ensure(input && typeof input === 'object' && !Array.isArray(input), '請求格式有誤。');
+    // viewAs：管理員切換的角色視角，不屬於各操作的輸入內容。
+    const { viewAs, ...payload } = input;
+    input = payload;
     return runtime.lock(() => {
       const before = runtime.read();
-      const user = FEM.authorize(before, identity, actions[action]);
+      const user = FEM.authorize(before, identity, actions[action], viewAs);
       const context = { user, now: runtime.now(), id: runtime.id };
       if (action === 'dashboard') return dashboard(before, user, runtime.environment);
       if (action === 'exportPlan') return FEM.exportPlan(before, input.planId);
@@ -511,7 +517,7 @@ function createFEMApp_() {
       const data = structuredCopy(before);
       const result = change(runtime, before, data, context, action, input);
       try {
-        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles), runtime.environment);
+        reply.board = dashboard(data, FEM.authorize(data, identity, readRoles, viewAs), runtime.environment);
       } catch (error) {
         // 例如管理員停用自己的帳號：異動已完成，畫面資料改由前端重新讀取並顯示權限訊息。
         if (error.name !== 'BusinessError') throw error;
@@ -540,7 +546,7 @@ function createFEMApp_() {
     return { id: quote.id };
   }
 
-  // 自行申請帳號（信箱驗證碼確認後呼叫）：不需登入，只能建立單位填報人帳號；單位名稱不在清冊時新增該單位。
+  // 自行申請帳號只會加入清冊中的單位。
   function signupUnits(runtime) {
     const data = runtime.read();
     return data.Units.filter(unit => unit.active).map(({ id, name, parentId }) => ({ id, name, parentId }));

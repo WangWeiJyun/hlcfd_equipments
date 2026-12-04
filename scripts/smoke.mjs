@@ -30,10 +30,23 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
   const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  const pageSearch = (tab, context = page) => context.locator('input[data-equipment-query="' + tab + '"]');
   const status = message => page.getByRole('status').getByText(message, { exact: true }).waitFor();
 
   await page.goto(url + '/?role=INSTRUCTOR');
   await nav('器材主清冊');
+  // 器材搜尋支援多個關鍵字、英文字母大小寫及全半形型號。
+  const catalogSearch = pageSearch('catalog');
+  await catalogSearch.fill('救援繩 ｒ－１００');
+  const catalogMatches = page.locator('.item-table tbody tr:visible');
+  assert.equal(await catalogMatches.count(), 1);
+  assert.match(await catalogMatches.first().innerText(), /R-100/);
+  await catalogSearch.fill('無此模擬器材');
+  await page.locator('#screen > .search-box > [data-search-empty]').waitFor();
+  const clearCatalog = catalogSearch.locator('xpath=../..').getByRole('button', { name: '清除搜尋' });
+  await clearCatalog.click();
+  assert.equal(await catalogSearch.inputValue(), '');
+  assert.ok(await catalogMatches.count() > 1);
   // 已有資料時新增區預設收合；表格標題列的「＋ 新增器材」一鍵展開並帶入資料類型。
   assert.equal(await page.locator('#catalog-form').isVisible(), false);
   await page.getByRole('button', { name: '＋ 新增器材' }).click();
@@ -59,7 +72,12 @@ try {
   const groupRows = groupTable.locator('tbody tr:not(.section-row)');
   assert.equal(await groupRows.count(), 2);
   assert.equal((await groupRows.allTextContents()).every(row => row.includes('模擬備用鉤環')), true);
+  await catalogSearch.fill('R-100');
+  assert.equal(await catalogMatches.count(), 0);
   await page.getByRole('button', { name: '清除篩選' }).click();
+  assert.equal(await catalogSearch.inputValue(), 'R-100');
+  assert.equal(await catalogMatches.count(), 1);
+  await clearCatalog.click();
   assert.equal(await groupRows.count() > 2, true);
   const ropeSection = groupTable.locator('tbody', { has: page.locator('.section-row', { hasText: '繩索救援' }) });
   const ropeGroups = ropeSection.locator('tr[data-catalog-group]');
@@ -273,7 +291,7 @@ try {
   await status('已將「繩索救援鉤環」併入組合「提拉組合」，按「儲存大清冊」後生效。');
   assert.equal(await hookRow2.count(), 0);
   const mergedHook = liftRow.locator('.set-list .part-row').filter({ has: page.locator('select', { has: page.locator('option[value="group-carabiner"]:checked') }) });
-  assert.equal(await mergedHook.locator('input').inputValue(), '2');
+  assert.equal(await mergedHook.getByRole('spinbutton', { name: '數量' }).inputValue(), '2');
   // 組合內容可調整順序：↑ ↓ 按鈕或在 ⠿ 上按上下鍵。
   const setOrder = () => liftRow.locator('.set-list select').evaluateAll(fields => fields.map(field => field.value));
   assert.deepEqual(await setOrder(), ['group-pulley', 'group-carabiner']);
@@ -475,6 +493,9 @@ try {
   assert.equal(await rec.locator('[name="target"] option[value^="kit:"]').count(), 0);
   const recBoard = page.locator('.rec-board-panel');
   assert.equal(await recBoard.locator('select').count(), 0);
+  await pageSearch('recommendations').fill('提拉組合');
+  await recBoard.getByRole('columnheader', { name: '模擬繩索救援系統' }).waitFor();
+  await pageSearch('recommendations').clear();
   await recBoard.getByRole('button', { name: '編輯等級' }).click();
   const eastLevel = recBoard.getByLabel('模擬東區分隊－模擬繩索救援系統建議等級');
   await eastLevel.selectOption('3');
@@ -648,13 +669,13 @@ try {
   await page.getByRole('button', { name: '確認採購' }).click();
   await status('採購案已確認，可開始配發。');
   const allocation = page.locator('#allocate-form');
-  await allocation.getByLabel('品項').selectOption({ index: 1 });
+  await allocation.locator('[name="planItemId"]').selectOption({ index: 1 });
   await allocation.getByLabel('配發單位').selectOption('unit-east');
   await allocation.getByRole('button', { name: '登錄配發' }).click();
   await status('配發已登錄。');
   // 備品存入局倉庫：不需選分隊，備品去向列出局倉庫現存。
-  const spareOption = await allocation.getByLabel('品項').locator('option', { hasText: 'R-200' }).getAttribute('value');
-  await allocation.getByLabel('品項').selectOption(spareOption);
+  const spareOption = await allocation.locator('[name="planItemId"]').locator('option', { hasText: 'R-200' }).getAttribute('value');
+  await allocation.locator('[name="planItemId"]').selectOption(spareOption);
   await allocation.getByLabel('用途').selectOption('STORE');
   assert.equal(await page.locator('#allocate-unit').isHidden(), true);
   await allocation.getByRole('button', { name: '登錄配發' }).click();
@@ -664,8 +685,8 @@ try {
   assert.equal(await spareTrail.locator('td').nth(4).textContent(), '尚未分配0');
   // 多單位配發：帶入採購時的分配（扣除已發），配發時可再修改。
   const distBox = page.locator('#distribution-box');
-  const tapeItem = await distBox.getByLabel('品項').locator('option', { hasText: '只買耗材' }).getAttribute('value');
-  await distBox.getByLabel('品項').selectOption(tapeItem);
+  const tapeItem = await distBox.locator('[name="distributionItem"]').locator('option', { hasText: '只買耗材' }).getAttribute('value');
+  await distBox.locator('[name="distributionItem"]').selectOption(tapeItem);
   const unitsAllocate = page.locator('#units-allocate');
   assert.equal(await unitsAllocate.getByLabel('模擬東區分隊數量').inputValue(), '6');
   assert.equal(await unitsAllocate.getByLabel('模擬西區分隊數量').inputValue(), '4');
@@ -716,14 +737,23 @@ try {
   const quote = page.locator('#quote-form');
   const filename = '模擬瀏覽器估價單.pdf';
   await quote.locator('input[type="file"]').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: demoPdf() });
+  const quoteSearch = quote.getByRole('searchbox', { name: '搜尋估價單關聯品項' });
+  await quoteSearch.fill('R-100');
   await quote.getByRole('checkbox', { name: /^模擬甲牌 R-100（救援繩）/ }).check();
-  await quote.getByRole('checkbox', { name: /^模擬乙牌 R-200（救援繩）/ }).check();
-  // 估價單價即為最新價格，同步到器材主清冊。
+  // 先填第一個品項的價格，搜尋第二個時保留已勾選及價格。
   await quote.getByLabel('模擬甲牌 R-100（救援繩）估價單價').fill('9600');
+  await quoteSearch.fill('R-200');
+  assert.equal(await quote.locator('.quote-item:visible').count(), 1);
+  await quote.getByRole('checkbox', { name: /^模擬乙牌 R-200（救援繩）/ }).check();
+  assert.equal(await quote.locator('[name="equipmentIds"]:checked').count(), 2);
   await quote.getByRole('button', { name: '上傳並關聯' }).click();
   await status('估價單已上傳並關聯品項。');
   const row = page.getByRole('row').filter({ hasText: filename });
+  await pageSearch('quotes').fill('R-100');
   await row.getByText('模擬甲牌 R-100（救援繩）（NT$ 9,600）').waitFor();
+  await row.getByText('模擬乙牌 R-200（救援繩）', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('row').filter({ hasText: '模擬頭燈估價單.pdf' }).count(), 0);
+  await pageSearch('quotes').clear();
   await quote.getByRole('checkbox', { name: /^模擬甲牌 R-100（救援繩）\s*目前價格 NT\$ 9,600/ }).waitFor();
   await row.getByRole('button', { name: '編輯關聯' }).click();
   await quote.getByRole('checkbox', { name: /^模擬乙牌 R-200（救援繩）/ }).uncheck();
@@ -788,7 +818,7 @@ try {
   assert.equal(await approvalToggle.isChecked(), true);
   await page.getByText('目前沒有待審核的申請。').waitFor();
   await approvalToggle.uncheck();
-  await status('已關閉核准：自行申請的帳號驗證後立即啟用。');
+  await status('已關閉核准：完成自行申請後帳號立即啟用。');
   assert.equal(await page.getByLabel('自行申請的帳號需經管理員核准').isChecked(), false);
   await page.getByLabel('自行申請的帳號需經管理員核准').check();
   await status('已開啟：自行申請的帳號需經管理員核准。');
@@ -852,19 +882,29 @@ try {
   await page.locator('details[data-fold="survey"] > summary').click();
   const surveyForm = page.locator('#survey-form');
   await surveyForm.getByLabel('調查名稱').fill('模擬照明盤點');
-  await surveyForm.locator('[data-group-filter]', { hasText: '照明' }).click();
+  await surveyForm.getByLabel('截止日期（選填）').fill('2026-12-31');
+  const surveySearch = surveyForm.getByRole('searchbox', { name: '搜尋器材', exact: true });
+  await surveySearch.fill('個人照明');
   await surveyForm.getByLabel('個人照明').check();
+  await surveyForm.locator('[data-group-filter]', { hasText: '照明' }).click();
+  await surveySearch.fill('滑輪');
+  assert.equal(await surveyForm.locator('[name="groupIds"]:visible').count(), 0);
+  assert.equal(await surveyForm.locator('[name="groupIds"]:checked').count(), 1);
+  await surveySearch.press('Enter');
   await surveyForm.getByRole('button', { name: '全選', exact: true }).click();
   assert.equal(await surveyForm.locator('[name="unitIds"]:checked').count(), 3);
   await surveyForm.getByRole('button', { name: '全不選', exact: true }).click();
   await surveyForm.getByLabel('模擬東區分隊').check();
   await surveyForm.getByRole('button', { name: '發起調查' }).click();
   await status('調查已發起。');
-  await page.locator('.survey-panel').getByRole('row').filter({ hasText: '模擬照明盤點' }).getByText('0／1 已回覆').waitFor();
+  const surveyRow = page.locator('.survey-panel').getByRole('row').filter({ hasText: '模擬照明盤點' });
+  await surveyRow.getByText('0／1 已回覆').waitFor();
+  await surveyRow.getByRole('cell', { name: '2026-12-31', exact: true }).waitFor();
   await page.getByLabel('預覽角色').selectOption('UNIT');
   await nav('需求填報');
   await page.locator('.survey-panel .tag', { hasText: '1 份待填' }).waitFor();
   await page.locator('.survey-panel').getByRole('button', { name: '填寫' }).click();
+  await pageSearch('demands').fill('個人照明');
   await page.getByLabel('個人照明現有數量').fill('5');
   await page.locator('#survey-answer').getByRole('button', { name: '送出回報' }).click();
   await status('調查已回報，最新數量已更新。');
@@ -926,8 +966,15 @@ try {
   assert.equal(await shortage.getByRole('row').filter({ hasText: '繩索救援鉤環' }).count(), 0);
   const itemSelect = page.locator('#item-form [name="equipmentId"]');
   const pickValues = () => itemSelect.locator('option[value]:not([value=""])').evaluateAll(options => options.map(entry => entry.value));
+  const itemSearch = pageSearch('purchase-picker');
+  await itemSearch.fill('ｒ－１００');
+  assert.deepEqual([...new Set(await pickValues())], ['group-rope|equipment-rope-a']);
+  await pageSearch('procurement').fill('R-200');
+  assert.equal(await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 公尺）' }).count(), 1);
   await shortage.getByRole('row').filter({ hasText: '繩索救援繩（每條 50 公尺）' }).getByRole('button', { name: '帶入選品' }).click();
   assert.deepEqual([...new Set(await pickValues())], ['group-rope|equipment-rope-b']);
+  assert.equal(await itemSelect.inputValue(), 'group-rope|equipment-rope-b');
+  await pageSearch('procurement').clear();
   await page.locator('#item-form').getByRole('button', { name: '取消帶入，顯示全部品項' }).click();
   assert.equal(await itemSelect.inputValue(), '');
   assert.ok((await pickValues()).includes('group-carabiner|equipment-carabiner'));
@@ -1058,6 +1105,45 @@ try {
   await phone.getByRole('status').getByText('器材順序已儲存。').waitFor();
   assert.equal(await mobileGroups.nth(1).getAttribute('data-catalog-group'), startingGroup);
 
+  const mobileSearch = pageSearch('catalog', phone);
+  await mobileSearch.fill('R-100');
+  assert.equal(await phone.locator('.item-table tbody tr:visible').count(), 1);
+  const mobileClear = mobileSearch.locator('xpath=../..').getByRole('button', { name: '清除搜尋' });
+  assert.ok((await mobileSearch.boundingBox()).height >= 44 && (await mobileClear.boundingBox()).height >= 44);
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await mobileClear.click();
+
+  // 發起調查：手機三個欄位需各自占一行，空白日期與帶日期時都不能撐出。
+  await phone.getByRole('navigation').getByRole('button', { name: '需求填報', exact: true }).click();
+  await phone.locator('details[data-fold="survey"] > summary').click();
+  const phoneSurvey = phone.locator('#survey-form');
+  const dateField = phoneSurvey.getByLabel('截止日期（選填）');
+  await phoneSurvey.locator('label.tag-option').first().evaluate(label => {
+    label.append(document.createTextNode('模擬長名稱'.repeat(12)));
+  });
+  const surveyFits = () => phoneSurvey.evaluate(form => {
+    const fields = form.querySelector('.fields').getBoundingClientRect();
+    const inputs = Array.from(form.querySelectorAll('.fields input'), input => input.getBoundingClientRect());
+    const card = form.closest('details').getBoundingClientRect();
+    const controls = [...form.querySelectorAll('label, input, button')].filter(element => element.getClientRects().length);
+    return inputs.length === 3 && inputs.every((box, index) => box.left === fields.left && box.right === fields.right &&
+      box.height >= 44 && (!index || box.top >= inputs[index - 1].bottom)) &&
+      controls.every(control => {
+        const box = control.getBoundingClientRect();
+        return box.left >= card.left && box.right <= card.right;
+      }) && document.documentElement.scrollWidth <= window.innerWidth;
+  });
+  for (const width of [320, 390]) {
+    await phone.setViewportSize({ width, height: 844 });
+    await dateField.fill('');
+    assert.equal(await surveyFits(), true, width + 'px 空白日期');
+    await dateField.fill('2026-12-31');
+    assert.equal(await surveyFits(), true, width + 'px 已填日期');
+  }
+  await dateField.clear();
+  assert.equal(await dateField.inputValue(), '');
+
+
   // 模擬 Apps Script 的 RPC 介面，驗證信箱驗證碼登入、重新整理後保持登入與登出。
   const pilotPage = await desktop.newPage();
   pilotPage.setDefaultTimeout(8000);
@@ -1079,10 +1165,18 @@ try {
   await pilotPage.exposeFunction('mockPilotApi', (name, input, token) => {
     if (name === 'loginSend') { sent.push(input.email); return {ok: true, value: {email: input.email}}; }
     if (name === 'signupUnits') return {ok: true, value: [{id: 'unit-east', name: '模擬東區分隊', parentId: ''}, {id: 'unit-west', name: '模擬西區分隊', parentId: ''}]};
-    if (name === 'signupSend') { sent.push('signup:' + input.email + ':' + (input.unitId || input.unitName)); return {ok: true, value: {email: input.email, unitName: input.unitName || '模擬東區分隊'}}; }
+    if (name === 'signupSend') {
+      sent.push('signup:' + input.email + ':' + input.unitId);
+      return {ok: true, value: {email: input.email, unitName: input.unitId === 'unit-east' ? '模擬東區分隊' : '模擬西區分隊'}};
+    }
     if (name === 'signupVerify') {
       if (input.code !== '654321') return {ok: false, error: '驗證碼錯誤，請再確認。'};
-      if (input.email.startsWith('wait')) return {ok: true, value: {pending: true, unitName: '模擬東區分隊'}};
+      return {ok: true, value: {ticket: input.email, unitName: input.email.startsWith('wait') ? '模擬東區分隊' : '模擬西區分隊'}};
+    }
+    if (name === 'signupRegister') {
+      assert.equal(input.fullName, '模擬同仁');
+      assert.equal(input.jobTitle, '隊員');
+      if (input.ticket.startsWith('wait')) return {ok: true, value: {pending: true, unitName: '模擬東區分隊'}};
       signedIn = true;
       return {ok: true, value: session};
     }
@@ -1163,35 +1257,56 @@ try {
   await pilotPage.getByRole('status').getByText('已核准調任。').waitFor();
   assert.equal(await pilotPage.getByRole('button', {name: '核准調任'}).count(), 0);
   await pilotPage.getByRole('button', {name: '登出系統'}).click();
-  // 自行申請帳號：分隊收到含 ?signup 的連結，選擇身分別（清冊沒有時自行輸入單位）並以信箱驗證碼建立帳號。
+  // 一般系統網址可選「申請帳號」。含 ?signup 的網址會直接進入申請。
   await pilotPage.getByRole('button', {name: '申請帳號'}).click();
   await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
   await pilotPage.getByRole('button', {name: '返回登入'}).click();
-  // 需經核准時：驗證後顯示「申請已送出」，等管理員核准後再登入。
-  await pilotPage.goto(url + '?signup');
-  await pilotPage.getByLabel('身分別（所屬單位）').selectOption('unit-east');
-  await pilotPage.getByLabel('電子信箱').fill('wait@example.invalid');
-  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
-  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
-  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  const register = async (unitId, email, unitName) => {
+    await pilotPage.goto(url + '?signup');
+    const unit = pilotPage.getByLabel('所屬單位');
+    await unit.waitFor();
+    assert.deepEqual(await unit.locator('option').allTextContents(), ['請選擇消防單位', '模擬東區分隊', '模擬西區分隊']);
+    await unit.selectOption(unitId);
+    await pilotPage.getByLabel('電子信箱').fill(email);
+    await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
+    await pilotPage.getByRole('status').getByText('驗證碼已寄出，請到信箱查看。').waitFor();
+    assert.equal(sent.at(-1), 'signup:' + email.toLowerCase() + ':' + unitId);
+    assert.equal(await pilotPage.getByLabel('姓名', {exact: true}).count(), 0);
+    await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
+    await pilotPage.getByRole('button', {name: '驗證信箱'}).click();
+    await pilotPage.getByRole('heading', {name: '確認單位與個人資料'}).waitFor();
+    await pilotPage.getByText(unitName, {exact: true}).waitFor();
+    await pilotPage.getByLabel('姓名', {exact: true}).fill('模擬同仁');
+    await pilotPage.getByLabel('職稱', {exact: true}).fill('隊員');
+    await pilotPage.getByRole('button', {name: '確認並送出申請'}).click();
+  };
+  await register('unit-east', 'wait@example.invalid', '模擬東區分隊');
   await pilotPage.getByRole('heading', {name: '申請已送出'}).waitFor();
   await pilotPage.getByText('已收到 wait@example.invalid 申請「模擬東區分隊」的帳號，正在等待管理員核准。').waitFor();
   await pilotPage.getByRole('button', {name: '返回登入'}).click();
-  await pilotPage.goto(url + '?signup');
-  await pilotPage.getByRole('heading', {name: '申請帳號'}).waitFor();
-  const unitPick = pilotPage.getByLabel('身分別（所屬單位）');
-  assert.deepEqual(await unitPick.locator('option').allTextContents(), ['請選擇單位', '模擬東區分隊', '模擬西區分隊', '＋ 清單中沒有，自行輸入單位名稱…']);
-  await unitPick.selectOption('__new__');
-  await pilotPage.getByLabel('單位名稱（例如○○分隊）').fill('模擬北區分隊');
-  await pilotPage.getByLabel('電子信箱').fill('North@Example.invalid');
-  await pilotPage.getByRole('button', {name: '寄送驗證碼'}).click();
-  await pilotPage.getByRole('status').getByText('驗證碼已寄出，請到信箱查看。').waitFor();
-  assert.equal(sent.at(-1), 'signup:north@example.invalid:模擬北區分隊');
-  await pilotPage.getByText('申請「模擬北區分隊」').waitFor();
-  await pilotPage.getByLabel('6 位數驗證碼').fill('654321');
-  await pilotPage.getByRole('button', {name: '建立帳號並登入'}).click();
+  await register('unit-west', 'Member@Example.invalid', '模擬西區分隊');
   await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
   assert.equal(new URL(pilotPage.url()).search, '');
+
+  const member = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  member.setDefaultTimeout(8000);
+  member.on('pageerror', error => errors.push(error.message));
+  await member.goto(url + '?role=UNIT');
+  await member.getByRole('navigation').getByRole('button', { name: '器材現況' }).click();
+  await member.getByRole('button', { name: '單位明細', exact: true }).click();
+  await member.locator('[name="stockUnit"]').selectOption('unit-west');
+  await member.getByRole('button', { name: '編輯本單位最新數量' }).click();
+  assert.equal(await member.locator('[name="stockUnit"]').count(), 0);
+  const scope = await member.locator('.stock-input').evaluateAll(fields => [...new Set(fields.map(field => field.dataset.unit))]);
+  assert.deepEqual(scope, ['unit-east']);
+  const stockField = member.locator('.stock-input[data-group="group-carabiner"]');
+  await stockField.fill('29');
+  await member.getByRole('button', { name: '儲存最新數量' }).click();
+  await member.getByRole('status').getByText('已更新 1 筆最新數量。').waitFor();
+  await member.locator('[name="stockUnit"]').selectOption('unit-east');
+  await member.getByRole('button', { name: '編輯本單位最新數量' }).click();
+  assert.equal(await stockField.inputValue(), '29');
+  await member.close();
 
   // 外部網頁入口（GitHub Pages）：網頁不在 Google 網域，呼叫部署網址時不帶 Google 帳號 Cookie。
   // 桌機 Chrome、iPhone Safari 與 Android Chrome 各跑一次；瀏覽器先放入 Google 帳號 Cookie，確認不會送出。
@@ -1303,8 +1418,10 @@ try {
   await issuePage.locator('#personal-standards [name="set"]').fill('模擬防護組');
   await issuePage.getByRole('button', { name: '儲存配發標準' }).click();
   await issuePage.getByRole('status').getByText('個人裝備配發標準已儲存。').waitFor();
+  await pageSearch('personal', issuePage).fill('模擬防護組');
   await issuePage.locator('.personal-table .set-head', { hasText: '模擬防護組' }).waitFor();
   await issuePage.getByText('10 雙', { exact: true }).waitFor();
+  await pageSearch('personal', issuePage).clear();
   await issueForm.getByLabel('已確認的採購選品').selectOption({ index: 1 });
   assert.match(await issuePage.locator('#personal-issue-detail').textContent(), /unit-east 4 雙、unit-west 6 雙/);
   await issueForm.getByRole('button', { name: '登錄所選單位配發' }).click();
@@ -1358,6 +1475,16 @@ try {
   await issuePage.reload();
   const issueNav = issuePage.getByRole('navigation');
   await issueNav.getByRole('button', { name: '器材現況' }).click();
+  const issueStockSearch = pageSearch('stock', issuePage);
+  await issuePage.getByRole('button', { name: '單位明細', exact: true }).click();
+  const beyondDefault = issuePage.locator('.stock-board th[data-search-default-hidden]').first();
+  const beyondName = (await beyondDefault.textContent()).replace(/\s+（[^（）]+）$/, '').trim();
+  assert.equal(await beyondDefault.isVisible(), false);
+  await issueStockSearch.fill(beyondName);
+  assert.equal(await beyondDefault.isVisible(), true);
+  await issueStockSearch.clear();
+  assert.equal(await beyondDefault.isVisible(), false);
+  await issuePage.getByRole('button', { name: '缺額排行', exact: true }).click();
   await issuePage.locator('[name="stockKit"]').selectOption(stockKit.id);
   await issuePage.locator('[name="stockUnit"]').selectOption('unit-east');
   const cornerRank = issuePage.getByRole('row').filter({ hasText: '模擬銳角保護貼膜' });
@@ -1410,10 +1537,13 @@ try {
   assert.deepEqual(await Promise.all([cornerBase.inputValue(), cornerRoll.inputValue(), cornerSheet.inputValue()]), ['', '', '']);
   await tapeBase.fill('2');
   await tapeRefill.fill('0');
+  await issueStockSearch.fill('模擬貼膜');
+  assert.equal(await tapeBase.isVisible(), false);
   await cornerBase.fill('3');
   await cornerRoll.fill('7');
   await issuePage.getByRole('button', { name: '儲存最新數量' }).click();
   await issuePage.getByRole('status').getByText('已更新 4 筆最新數量。').waitFor();
+  await issueStockSearch.clear();
   await issuePage.getByRole('button', { name: '編輯最新數量' }).click();
   assert.deepEqual(await Promise.all([tapeBase.inputValue(), tapeRefill.inputValue(), cornerSet.inputValue(),
     cornerBase.inputValue(), cornerRoll.inputValue(), cornerSheet.inputValue()]), ['2', '0', '', '3', '7', '']);
@@ -1550,6 +1680,12 @@ try {
   assert.equal(await systemToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await kitRows.first().isVisible(), false);
   assert.equal(await kitRows.last().isVisible(), false);
+  await pageSearch('procurement', issuePage).fill('模擬貼膜主體');
+  assert.equal(await systemToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await kitRows.first().isVisible(), true);
+  assert.equal(await kitRows.last().isVisible(), false);
+  await pageSearch('procurement', issuePage).clear();
+  assert.equal(await systemToggle.getAttribute('aria-expanded'), 'false');
   const looseItem = completionMatrix.getByRole('row').filter({ hasText: '模擬貼膜片' });
   await looseItem.waitFor();
   await systemToggle.click();
@@ -1573,6 +1709,10 @@ try {
   const mobileWidths = await widths();
   for (const row of mobileWidths) assert.deepEqual(row, mobileWidths[0]);
   const frozenGrid = issuePage.getByRole('region', { name: '模擬長清冊 分級清冊' });
+  await pageSearch('kits', issuePage).fill('模擬長清冊');
+  await frozenGrid.waitFor();
+  assert.equal(await issuePage.locator('details.kit-grid-card:visible').count(), 1);
+  await pageSearch('kits', issuePage).clear();
   await frozenGrid.evaluate(region => region.scrollIntoView({ block: 'center' }));
   const frozen = await frozenGrid.evaluate(async region => {
     const header = region.querySelector('thead tr:first-child');
@@ -1716,6 +1856,43 @@ try {
   await planAddonForm.getByRole('button', { name: '加入採購案' }).press('Enter');
   await issuePage.getByRole('status').getByText('已為 1 個單位加入「模擬組合目標」。').waitFor();
   await issuePage.close();
+
+  // 系統管理員切換角色視角：桌機在側欄、手機在頁首開啟；切換中常駐提示，可一鍵回到管理員。
+  const viewPage = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  viewPage.on('pageerror', error => errors.push(error.message));
+  await viewPage.goto(url + '/?role=ADMIN');
+  const viewNav = viewPage.getByRole('navigation');
+  await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).waitFor();
+  const sideSwitch = viewPage.locator('#identity [data-view-open]');
+  await sideSwitch.click();
+  const viewForm = viewPage.locator('#view-form');
+  assert.equal(await viewPage.evaluate(() => document.activeElement?.name), 'viewRole');
+  assert.equal(await viewForm.locator('[name="viewUnit"]').isVisible(), false);
+  await viewForm.getByRole('button', { name: '取消' }).click();
+  assert.equal(await viewPage.locator('#view-bar').isVisible(), false);
+  assert.equal(await viewPage.evaluate(() => document.activeElement?.matches('#identity [data-view-open]')), true);
+  await sideSwitch.click();
+  await viewForm.locator('[name="viewRole"]').selectOption('UNIT');
+  await viewForm.locator('[name="viewUnit"]').selectOption('unit-west');
+  await viewForm.getByRole('button', { name: '套用視角' }).click();
+  await viewPage.getByRole('status').getByText('已切換為「模擬西區分隊・單位填報人」視角。').waitFor();
+  await viewPage.locator('#view-bar').getByText('目前以「模擬西區分隊・單位填報人」視角操作').waitFor();
+  assert.equal(await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).count(), 0);
+  assert.match(await viewPage.locator('#identity b').innerText(), /單位填報人視角/);
+  // 重新整理後仍維持視角；手機頁首也有切換按鈕與回到管理員。
+  await viewPage.setViewportSize({ width: 390, height: 844 });
+  await viewPage.reload();
+  await viewPage.locator('#view-bar').getByText('目前以「模擬西區分隊・單位填報人」視角操作').waitFor();
+  const headerSwitch = viewPage.locator('#account [data-view-open]');
+  assert.ok((await headerSwitch.boundingBox()).height >= 38);
+  const back = viewPage.locator('#view-bar').getByRole('button', { name: '回到系統管理員' });
+  assert.ok((await back.boundingBox()).height >= 38);
+  assert.equal(await viewPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await back.click();
+  await viewPage.getByRole('status').getByText('已回到系統管理員。').waitFor();
+  assert.equal(await viewPage.locator('#view-bar').isVisible(), false);
+  await viewNav.getByRole('button', { name: '帳號與備份', exact: true }).waitFor();
+  await viewPage.close();
 
   const forged = await fetch(url + '/api', {
     method: 'POST',
