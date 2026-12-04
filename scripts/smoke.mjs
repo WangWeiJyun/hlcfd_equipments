@@ -384,6 +384,28 @@ try {
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="q3"]').inputValue(), '4');
   assert.equal(await page.locator('tr[data-group="group-rope"] [name="length"]').inputValue(), '50');
   assert.equal(await page.locator('tr.set-row [name="setQty"]').inputValue(), '3');
+  // 有每條長度、顏色代號的器材列也能併入組合：設定隨器材帶進組合內容，每組 1 條、組數沿用各級條數。
+  await ropeGridRow.locator('.row-title').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '＋ 建立新組合（含此項）' }).click();
+  const ropeSet = page.locator('tr.set-row').filter({ has: page.locator('.set-list [data-item-group][value="group-rope"]') });
+  assert.equal(await ropeSet.locator('[name="setLength"]').inputValue(), '50');
+  assert.equal(await ropeSet.locator('[name="setColor"]').isChecked(), true);
+  assert.deepEqual(await ropeSet.locator('td[data-level="3"] .kit-item-list li').allTextContents(), ['繩索救援繩（每條 50 公尺、顏色代號） ×4 條']);
+  await ropeSet.locator('[name="setLength"]').fill('100');
+  assert.deepEqual(await ropeSet.locator('td[data-level="3"] .kit-item-list li').allTextContents(), ['繩索救援繩（每條 100 公尺、顏色代號） ×4 條']);
+  // 依人數配發的器材列仍不能併入，並指出是哪一列、該怎麼改。
+  await page.getByRole('button', { name: '取消', exact: true }).last().click();
+  await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
+  await ropeGridRow.locator('[data-row-toggle]').click();
+  await ropeGridRow.locator('[name="basis"]').selectOption('ACTUAL');
+  await ropeGridRow.locator('.row-title').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '＋ 建立新組合（含此項）' }).click();
+  await page.getByRole('status').getByText('「繩索救援繩」設了依人數配發，無法併入組合。', { exact: false }).waitFor();
+  // 錯誤提示點一下即關閉，不擋住下方按鈕。
+  await page.locator('#notice').click();
+  assert.equal(await page.locator('#notice').isHidden(), true);
+  await page.getByRole('button', { name: '取消', exact: true }).last().click();
+  await kitCard.getByRole('button', { name: '編輯', exact: true }).click();
   // 新增替代選項後，組合改為擇一組合。
   await page.locator('tr.set-row [data-row-toggle]').click();
   await page.getByRole('button', { name: '＋ 新增替代選項（改為擇一）' }).click();

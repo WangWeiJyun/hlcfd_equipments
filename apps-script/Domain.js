@@ -15,7 +15,7 @@ const FEM = (() => {
     KitParts: ['id', 'kitId', 'groupId', 'name', 'q1', 'q2', 'q3', 'length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size', 'ranking'],
     KitOptions: ['id', 'partId', 'name', 'active', 'note'],
     // scope：有耗材的器材在組合或選項中可指定全套（空白）、只算主件（BASE）或只算耗材（REFILL）。
-    KitOptionItems: ['optionId', 'groupId', 'quantity', 'scope'],
+    KitOptionItems: ['optionId', 'groupId', 'quantity', 'scope', 'length', 'colorCoded', 'size'],
     Recommendations: ['id', 'unitId', 'groupId', 'quantity', 'updatedAt', 'updatedBy', 'kitId', 'sets', 'addons'],
     Demands: ['id', 'year', 'unitId', 'groupId', 'quantity', 'recommendedQuantity', 'exceptionReason', 'note', 'updatedAt', 'updatedBy', 'kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'],
     Quotes: ['id', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy', 'deletedAt'],
@@ -42,7 +42,7 @@ const FEM = (() => {
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
   const addedColumns = { Users: ['pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size', 'ranking'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
-    Stocks: ['size', 'color', 'scope'], PlanItems: ['scope', 'spare', 'distribution', 'spareMode'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope'] };
+    Stocks: ['size', 'color', 'scope'], PlanItems: ['scope', 'spare', 'distribution', 'spareMode'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope', 'length', 'colorCoded', 'size'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
   const allocationKinds = ['', 'SPARE', 'STORE', 'TRANSFER'];
   const storeName = '局倉庫';
@@ -664,9 +664,16 @@ const FEM = (() => {
     const items = list.map(item => {
       const group = row(data.Groups, item?.groupId, '器材');
       ensure(!option.active || group.active, caption + '包含已停用的器材。');
-      return { optionId: option.id, groupId: group.id, quantity: integer(item.quantity, '每組器材數量', 1, 10000), scope: scopeOf(group, item.scope || '') };
+      const scope = scopeOf(group, item.scope || '');
+      // 組合內的器材可像系統內容一樣設每條長度、尺寸與顏色代號（例如每組 2 條 50 公尺主繩、依顏色區分）；主件或耗材按數量設定。
+      const length = item.length === undefined || item.length === null || item.length === '' || item.length === 0 ? '' : integer(item.length, '每條長度', 1, 100000);
+      const entry = { optionId: option.id, groupId: group.id, quantity: integer(item.quantity, '每組器材數量', 1, 10000), scope,
+        length, colorCoded: item.colorCoded === true, size: optionalText(item.size, '尺寸', 40) };
+      ensure(!scope || (!entry.length && !entry.colorCoded && !entry.size), caption + '的主件或耗材按數量設定，不可設每條長度、尺寸或顏色代號。');
+      return entry;
     });
-    ensure(new Set(items.map(item => item.groupId + '|' + item.scope)).size === items.length, caption + '的器材不可重複，請合併數量。');
+    ensure(new Set(items.map(item => [item.groupId, item.scope, item.length, item.size].join('|'))).size === items.length,
+      caption + '的器材不可重複（同器材須以每條長度或尺寸區分），請合併數量。');
     return items;
   }
 
@@ -766,7 +773,7 @@ const FEM = (() => {
       if (part.groupId) add(purchaseKey(part.groupId, part.scope), count * (part.length || 1));
       else if (count) {
         const optionId = kitOptionId(data, part, picked);
-        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId)) add(purchaseKey(item.groupId, item.scope), count * item.quantity);
+        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId)) add(purchaseKey(item.groupId, item.scope), count * item.quantity * (item.length || 1));
       }
     }
     return needs;
@@ -1642,7 +1649,8 @@ const FEM = (() => {
   // 調查可回報的規格只限教官團開出的規格：長度與尺寸取系統分級中該器材設定的每條長度與尺寸，顏色取該群組啟用型號的顏色清單。
   function groupSpecs(data, group) {
     const variants = groupVariants(group);
-    const parts = data.KitParts.filter(part => part.groupId === group.id && !part.scope);
+    // 系統內容的器材列，加上組合內容中的此器材（各自的每條長度與尺寸）。
+    const parts = [...data.KitParts, ...data.KitOptionItems].filter(part => part.groupId === group.id && !part.scope);
     const lengths = variants.includes('LENGTH') ? [...new Set(parts.map(part => part.length).filter(Boolean))].sort((a, b) => a - b) : [];
     // 尺寸：系統分級中該群組各列的尺寸（啟用尺寸分類時），加上各啟用型號自己的尺寸清單；
     // 有型號分尺寸、也有型號單一尺寸時，另列「不分尺寸」。
@@ -1670,7 +1678,7 @@ const FEM = (() => {
       else {
         const optionId = kitOptionId(data, part, picked);
         // 既有需求的「已有」仍同步全套數量，分列的主件與耗材在器材現況登打。
-        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId && !entry.scope)) add(item.groupId, '', count * item.quantity);
+        for (const item of data.KitOptionItems.filter(entry => entry.optionId === optionId && !entry.scope)) add(item.groupId, item.length, count * item.quantity, item.size);
       }
     }
     return [...totals.values()];
@@ -1678,7 +1686,10 @@ const FEM = (() => {
   // 配發的數量以計量單位計；若該單位的系統標準中此器材只有一種每條長度且可整除，改記為條數。
   function allocationLength(data, unitId, groupId, quantity) {
     const kits = new Set(data.Recommendations.filter(entry => entry.unitId === unitId && entry.kitId).map(entry => entry.kitId));
-    const lengths = [...new Set(data.KitParts.filter(part => kits.has(part.kitId) && part.groupId === groupId && part.length).map(part => part.length))];
+    const parts = data.KitParts.filter(part => kits.has(part.kitId));
+    const options = new Set(data.KitOptions.filter(option => parts.some(part => part.id === option.partId)).map(option => option.id));
+    const lengths = [...new Set([...parts, ...data.KitOptionItems.filter(item => options.has(item.optionId))]
+      .filter(part => part.groupId === groupId && part.length).map(part => part.length))];
     return lengths.length === 1 && quantity % lengths[0] === 0 ? lengths[0] : '';
   }
   const descendants = (data, unitId) => {
@@ -1809,7 +1820,7 @@ const FEM = (() => {
         if (part.groupId) { add(part.groupId, part.length, count, part.size, part.scope); continue; }
         const options = data.KitOptions.filter(entry => entry.partId === part.id && entry.active);
         const option = options.find(entry => entry.id === picked[part.id]) || options[0];
-        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, '', count * item.quantity, '', item.scope);
+        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, item.length, count * item.quantity, item.size, item.scope);
       }
       flush();
     }

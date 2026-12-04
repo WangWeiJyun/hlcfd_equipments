@@ -457,10 +457,12 @@
     return response.value;
   }
 
-  // 提示浮在畫面上不推擠版面；成功訊息 6 秒後自動消失，錯誤訊息保留到下一次操作。
+  // 提示浮在畫面上不推擠版面；成功訊息 6 秒後自動消失，錯誤訊息保留到下一次操作；點一下提示即關閉，不會擋住下方按鈕。
   let noticeTimer = 0;
   function notify(message, error = false) {
     const notice = $('#notice');
+    notice.onclick = () => notify('');
+    notice.title = '點一下關閉';
     notice.textContent = message;
     notice.toggleAttribute('data-error', error);
     notice.hidden = !message;
@@ -646,9 +648,11 @@
     return '<button type="button" class="btn small photo-button" data-action="openPhotos" data-id="' + text(kind + ':' + id) + '">照片' + (count ? '（' + amt(count) + '）' : '') + '</button>';
   };
   const itemsOfOption = optionId => state.data.kitOptionItems.filter(item => item.optionId === optionId);
-  const optionParts = optionId => itemsOfOption(optionId).map(item => itemCaption(item) + ' ×' + amt(item.quantity)).join('、');
+  const optionParts = optionId => itemsOfOption(optionId).map(item => itemCaption(item) + ' ×' + amt(item.quantity) + (item.length ? ' 條' : '')).join('、');
   // 組合內容名稱：只算主件或耗材時加註，例如「玻璃覆蓋貼膜｜耗材：貼膜捲」。
-  const itemCaption = item => item.scope ? kitPartName(item.groupId, item.scope) : label(state.data.groups, item.groupId);
+  // 組合內的器材可設每條長度、尺寸與顏色代號（同系統內容的器材列），名稱後面附註。
+  const itemSpecText = item => [item.length ? '每條 ' + amt(item.length) + ' ' + (groupOf(item.groupId)?.measure || '') : '', item.size || '', item.colorCoded ? '顏色代號' : ''].filter(Boolean).join('、');
+  const itemCaption = item => (item.scope ? kitPartName(item.groupId, item.scope) : label(state.data.groups, item.groupId)) + (itemSpecText(item) ? '（' + itemSpecText(item) + '）' : '');
   const choiceMap = value => { try { const parsed = JSON.parse(value || '{}'); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } };
   const choiceLabel = value => Object.entries(choiceMap(value)).filter(([partId]) => optionsOf(partId).length > 1).map(([partId, optionId]) => (partOf(partId)?.name || '—') + '：' + (optionOf(optionId)?.name || '—')).join('；');
   const addonLabel = addons => Object.entries(typeof addons === 'string' ? choiceMap(addons) : addons || {})
@@ -693,7 +697,7 @@
       if (part.groupId) add(purchaseKey(part.groupId, part.scope), count * (part.length || 1));
       else if (count) {
         const optionId = part.unitAddon ? optionsOf(part.id).find(option => option.active)?.id : picked[part.id];
-        state.data.kitOptionItems.filter(item => item.optionId === optionId).forEach(item => add(purchaseKey(item.groupId, item.scope), count * item.quantity));
+        state.data.kitOptionItems.filter(item => item.optionId === optionId).forEach(item => add(purchaseKey(item.groupId, item.scope), count * item.quantity * (item.length || 1)));
       }
     }
     return needs;
@@ -747,8 +751,8 @@
       const option = optionsOf(part.id).find(entry => entry.id === picked[part.id]) || (isSet(part) ? optionsOf(part.id)[0] : null);
       const items = option ? state.data.kitOptionItems.filter(item => item.optionId === option.id && !item.scope) : [];
       if (!standard || !items.length) continue;
-      const have = Math.min(standard, ...items.map(item => Math.floor(pool.get(take(item.groupId, '')) / item.quantity)));
-      items.forEach(item => { const key = take(item.groupId, ''); pool.set(key, pool.get(key) - have * item.quantity); });
+      const have = Math.min(standard, ...items.map(item => Math.floor(pool.get(take(item.groupId, item.length, item.size)) / item.quantity)));
+      items.forEach(item => { const key = take(item.groupId, item.length, item.size); pool.set(key, pool.get(key) - have * item.quantity); });
       if (have) result[part.id] = have;
     }
     return result;
@@ -778,7 +782,18 @@
     const qty = (scope, value) => '<label class="qty-pair"><span>' + text(scope === 'BASE' ? '主件：' + group.baseName : refillWord(groupId, scope) + '：' + (consumableOf(groupId, scope)?.name || '')) + '</span>' +
       '<input name="' + prefix + 'Part" data-item-scope="' + text(scope) + '" type="number" step="1" min="0" max="10000" value="' + text(value ?? 0) + '" aria-label="' + text(kitPartName(groupId, scope)) + '每組數量"></label>';
     const quantities = split ? partScopes(groupId).map(scope => qty(scope, entry.scopes?.[scope])).join('')
-      : input(prefix + 'Qty', '數量', entry.full ?? 1, 'number', 'required step="1" min="1" max="10000"');
+      : input(prefix + 'Qty', entry.length ? '條數' : '數量', entry.full ?? 1, 'number', 'required step="1" min="1" max="10000"');
+    // 全套列可像系統內容的器材列設每條長度、尺寸、顏色代號（依器材分類，或已有設定時顯示），例如每組 2 條 50 公尺主繩。
+    const variants = groupId && !split ? groupVariants(groupId) : [];
+    const byLength = variants.includes('LENGTH') || Boolean(entry.length);
+    const bySize = variants.includes('SIZE') || Boolean(entry.size);
+    const byColor = variants.includes('COLOR') || Boolean(entry.colorCoded);
+    const specs = split || !(byLength || bySize || byColor) ? '' : '<div class="item-spec-fields">' +
+      (byLength ? '<label>每條長度<span class="spec-input"><input name="' + prefix + 'Length" type="number" min="1" max="100000" step="1" value="' + text(entry.length || '') +
+        '" placeholder="不分條" aria-label="' + text((group?.name || '') + '每條長度') + '">' + text(group?.measure || '') + '</span></label>' : '') +
+      (bySize ? '<label>尺寸<input name="' + prefix + 'Size" maxlength="40" list="sizes-' + text(groupId) + '" value="' + text(entry.size || '') + '" placeholder="不分尺寸請留白" aria-label="' +
+        text((group?.name || '') + '尺寸') + '"><datalist id="sizes-' + text(groupId) + '">' + sizesOf(groupId).map(size => '<option value="' + text(size) + '">').join('') + '</datalist></label>' : '') +
+      (byColor ? '<label class="inline"><input type="checkbox" name="' + prefix + 'Color"' + (entry.colorCoded ? ' checked' : '') + '>顏色代號區分</label>' : '') + '</div>';
     const tools = !groupId ? '' : !group?.baseName
       ? '<button type="button" class="link-button" data-item-set-refill title="設定主件與耗材後，可分開填數量">＋ 設定耗材</button>'
       : split ? '<button type="button" class="link-button" data-item-full>改為全套（同一數量）</button>'
@@ -790,7 +805,7 @@
       // 排序：按住 ⠿ 拖曳（鍵盤在 ⠿ 上按上下鍵），或按 ↑ ↓。
       '<span class="item-order"><button type="button" class="handle item-handle" data-item-drag aria-label="拖曳或用上下鍵調整內容順序" title="按住拖曳調整順序">⠿</button>' +
       '<button type="button" class="btn small" data-item-move="-1" aria-label="上移">↑</button><button type="button" class="btn small" data-item-move="1" aria-label="下移">↓</button></span>' +
-      '<button type="button" class="btn small danger" data-part-remove>移除</button>' + (tools ? '<div class="item-tools">' + tools + '</div>' : '') + '</div>';
+      '<button type="button" class="btn small danger" data-part-remove>移除</button>' + specs + (tools ? '<div class="item-tools">' + tools + '</div>' : '') + '</div>';
   }
   // 組合內容的加入器材：依標籤分區勾選多個器材（可搜尋）後按「加入勾選」一次加入；已在清單中的器材略過並提示。
   // 也可按「＋ 新增器材…」直接建立後加入。與大清冊的「＋ 加入器材（可複選）」相同操作。
@@ -880,7 +895,7 @@
   function itemRows(items, prefix) {
     const rows = [];
     for (const item of items) {
-      if (!item.scope) { rows.push([item.groupId, { full: item.quantity }]); continue; }
+      if (!item.scope) { rows.push([item.groupId, { full: item.quantity, length: item.length, size: item.size, colorCoded: item.colorCoded === true }]); continue; }
       let row = rows.find(([groupId, entry]) => groupId === item.groupId && entry.full === undefined);
       if (!row) { row = [item.groupId, { scopes: {} }]; rows.push(row); }
       row[1].scopes[item.scope] = item.quantity;
@@ -892,7 +907,10 @@
     return [...container.querySelectorAll('.part-row')].flatMap(row => {
       const groupId = rowGroup(row);
       const value = selector => Number(row.querySelector(selector)?.value) || 0;
-      if (!row.classList.contains('split')) return [{ groupId, scope: '', quantity: value('[name$="Qty"]') }];
+      if (!row.classList.contains('split')) {
+        return [{ groupId, scope: '', quantity: value('[name$="Qty"]'), length: value('[name$="Length"]') || '', size: row.querySelector('[name$="Size"]')?.value.trim() || '',
+          colorCoded: Boolean(row.querySelector('[name$="Color"]')?.checked) }];
+      }
       return [...row.querySelectorAll('[data-item-scope]')].map(field => ({ groupId, scope: field.dataset.itemScope, quantity: Number(field.value) || 0 })).filter(item => item.quantity > 0);
     });
   }
@@ -966,7 +984,7 @@
   function kitItemList(items, count, empty = '—') {
     const shown = count ? items.filter(item => item.groupId) : [];
     return shown.length ? '<ul class="kit-item-list" role="list">' + shown.map(item =>
-      '<li><span>' + text(itemCaption(item)) + '</span> <span class="kit-item-quantity">×' + amt(item.quantity * count) + '</span></li>').join('') + '</ul>' : empty;
+      '<li><span>' + text(itemCaption(item)) + '</span> <span class="kit-item-quantity">×' + amt(item.quantity * count) + (item.length ? ' 條' : '') + '</span></li>').join('') + '</ul>' : empty;
   }
   const itemsPerSet = items => '<small>每組內容</small>' + kitItemList(items, 1, '尚未設定內容');
   const setDetail = (items, count, basis) => basis ? '' : '<div class="set-detail">' + kitItemList(items, count) + '</div>';
@@ -1380,7 +1398,7 @@
       if (part.groupId) range = cost(part.groupId, count * (part.length || 1), part.scope);
       else {
         const options = optionsOf(part.id).filter(entry => entry.active).map(entry => state.data.kitOptionItems.filter(item => item.optionId === entry.id)
-          .reduce(([low, high], item) => { const [a, b] = cost(item.groupId, item.quantity, item.scope || ''); return [low + a, high + b]; }, [0, 0]));
+          .reduce(([low, high], item) => { const [a, b] = cost(item.groupId, item.quantity * (item.length || 1), item.scope || ''); return [low + a, high + b]; }, [0, 0]));
         range = options.length ? [count * Math.min(...options.map(entry => entry[0])), count * Math.max(...options.map(entry => entry[1]))] : [0, 0];
       }
       result.low += range[0];
@@ -1587,21 +1605,28 @@
       const setRows = () => [...body.querySelectorAll('tr.set-row[data-row]:not([data-unit-addon])')];
       const setName = row => row.querySelector('[name="name"]')?.value.trim() || '未命名組合';
       const levelsOf = row => [1, 2, 3].map(level => Number(row.querySelector('[name="q' + level + '"]')?.value) || 0);
-      const mergeable = row => {
-        const has = name => { const field = row.querySelector('[name="' + name + '"]'); return field && (field.type === 'checkbox' ? field.checked : field.value.trim() !== ''); };
-        return !['length', 'size', 'basis'].some(has) && !has('colorCoded');
+      // 每條長度、尺寸與顏色代號隨器材帶進組合內容；依人數配發是整列（組合）層級的設定，器材列設了就不能併入。
+      const specOf = row => {
+        const field = name => row.querySelector('[name="' + name + '"]');
+        return { length: Number(field('length')?.value) || '', size: field('size')?.value.trim() || '', colorCoded: Boolean(field('colorCoded')?.checked) };
       };
+      const sameSpec = (item, spec) => (Number(item.querySelector('[name$="Length"]')?.value) || '') === spec.length &&
+        (item.querySelector('[name$="Size"]')?.value.trim() || '') === spec.size;
       function mergeIntoSet(row, target) {
-        if (!mergeable(row)) { notify('有每條長度、尺寸、顏色代號或依人數配發設定的列，無法併入組合，請先清除這些設定。', true); return; }
         const groupId = row.dataset.group;
         const scope = row.dataset.scope || '';
-        const counts = levelsOf(row);
         const caption = kitPartName(groupId, scope);
+        if (row.querySelector('[name="basis"]')?.value) {
+          notify('「' + caption + '」設了依人數配發，無法併入組合。請先把這一列的「依人數配發」改為「不依人數」；組合需要依人數時，在組合列設定。', true);
+          return;
+        }
+        const spec = specOf(row);
+        const counts = levelsOf(row);
         let quantity = 1;
         let warning = '';
         if (!target) {
           // 新組合：各級組數沿用原列數量，每組 1 個。
-          row.insertAdjacentHTML('beforebegin', setRow({ name: label(state.data.groups, groupId) + '組', q1: counts[0], q2: counts[1], q3: counts[2] }, true, [{ groupId, scope, quantity: 1 }]));
+          row.insertAdjacentHTML('beforebegin', setRow({ name: label(state.data.groups, groupId) + '組', q1: counts[0], q2: counts[1], q3: counts[2] }, true, [{ groupId, scope, quantity: 1, ...spec }]));
           target = row.previousElementSibling;
         } else {
           // 加入既有組合：每組數量＝原列數量÷組合組數，各級比例不同時以第一個有數量的等級換算並提醒。
@@ -1615,12 +1640,15 @@
             if (!ratios.every(value => value === quantity)) warning = '各級數量與組合組數的比例不同，已以每組 ' + amt(quantity) + ' 個加入，請確認各級數量。';
           }
           const list = target.querySelector('.set-list');
-          // 同一器材已在組合中時加到同一列（主件、耗材加到對應欄位），否則新增一列。
+          // 同一器材（同每條長度、尺寸）已在組合中時加到同一列（主件、耗材加到對應欄位），否則新增一列。
           const rows = [...list.querySelectorAll('.part-row')];
-          const same = rows.find(item => rowGroup(item) === groupId && item.classList.contains('split') === Boolean(scope));
+          const same = rows.find(item => rowGroup(item) === groupId && item.classList.contains('split') === Boolean(scope) && (scope || sameSpec(item, spec)));
           const field = same?.querySelector(scope ? '[data-item-scope="' + scope + '"]' : '[name$="Qty"]');
-          if (field) field.value = (Number(field.value) || 0) + quantity;
-          else list.insertAdjacentHTML('beforeend', itemRow(groupId, quantity, 'set', scope));
+          if (field) {
+            field.value = (Number(field.value) || 0) + quantity;
+            const color = same.querySelector('[name$="Color"]');
+            if (color && spec.colorCoded) color.checked = true;
+          } else list.insertAdjacentHTML('beforeend', itemRowFor(groupId, scope ? { scopes: { [scope]: quantity } } : { full: quantity, ...spec }, 'set'));
         }
         if (row.dataset.part) removed.add(row.dataset.part);
         row.remove();

@@ -248,6 +248,7 @@ td .buttons { flex-wrap: nowrap; }
 /* 浮動提示與讀取進度條：不推擠版面。 */
 #notice { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 2rem)); padding: .7rem 1rem; border-radius: 10px; border: 1px solid #b4d8c5; background: #e8f5ee; color: #14402f; box-shadow: 0 8px 24px rgba(16, 40, 36, .18); z-index: 40; font-weight: 600; }
 #notice[data-error] { color: #842b22; border-color: #e9bbbb; background: #fff0ee; }
+#notice { cursor: pointer; }
 body.loading::before { content: ''; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; background: linear-gradient(90deg, transparent, var(--accent), #8fc7a8, transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: loading-bar 1s linear infinite; }
 body.loading { cursor: progress; }
 @keyframes loading-bar { from { background-position: -50% 0; } to { background-position: 150% 0; } }
@@ -328,6 +329,9 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .item-qty > label { flex: 1 1 0; min-width: 0; }
 .qty-pair { display: grid; gap: .1rem; font-size: .75rem !important; color: var(--muted); font-weight: 650; }
 .qty-pair > span { line-height: 1.1; }
+/* 組合內器材的每條長度、尺寸、顏色代號：獨占一行，窄欄時換行。 */
+.item-spec-fields { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end; gap: .3rem .6rem; min-width: 0; }
+.item-spec-fields > label:not(.inline) { flex: 0 1 9rem; min-width: 0; }
 .item-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .8rem; }
 /* 主件、耗材分開時，兩個數量欄獨占一行，避免擠在排序按鈕旁。 */
 .part-row.split .item-qty { grid-column: 1 / -1; order: 1; display: grid;
@@ -444,7 +448,7 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .set-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin-bottom: .35rem; }
 /* 每組的器材選單獨占一行，數量與操作空間不足時在欄內換行。 */
 .set-list .part-row { display: flex; flex-wrap: wrap; gap: .3rem; align-items: end; }
-.set-list .part-row > .part-row-name, .set-list .part-row > .item-tools { flex: 0 0 100%; }
+.set-list .part-row > .part-row-name, .set-list .part-row > .item-tools, .set-list .part-row > .item-spec-fields { flex: 0 0 100%; }
 .set-list .part-row label { font-size: .78rem; gap: .15rem; }
 .set-list .item-qty { flex: 1 1 3.5rem; }
 .set-list .part-row.split .item-qty { flex-basis: 100%; order: 0; }
