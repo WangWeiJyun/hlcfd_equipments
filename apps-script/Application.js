@@ -35,6 +35,7 @@ function createFEMApp_() {
     approveUser: admin,
     reviewAccountEmail: admin,
     requestUnitTransfer: readRoles,
+    saveProfile: readRoles,
     reviewUnitTransfer: admin,
     deleteUser: admin,
     saveDemand: [...FEM.staff, 'UNIT'],
@@ -65,7 +66,7 @@ function createFEMApp_() {
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser, reviewAccountEmail: FEM.reviewAccountEmail,
-    requestUnitTransfer: FEM.requestUnitTransfer, reviewUnitTransfer: FEM.reviewUnitTransfer };
+    requestUnitTransfer: FEM.requestUnitTransfer, saveProfile: FEM.saveProfile, reviewUnitTransfer: FEM.reviewUnitTransfer };
   const readOnly = new Set(['dashboard', 'exportPlan', 'viewPhoto']);
   const backupVersion = 1;
 
@@ -91,7 +92,11 @@ function createFEMApp_() {
     const unitTransfers = [...data.UnitTransfers].reverse();
     // 各單位擇一組合採用的選項（依最新數量取最接近備齊者），由缺額總表一併算出。
     const unitChoices = {};
-    return { environment, user: publicAccount(user), history, demands, surveys,
+    // 紀錄填寫人的顯示名稱（單位-姓名），只列畫面上會出現的信箱。
+    const authorEmails = new Set([...data.Stocks.map(entry => entry.updatedBy), ...allocations.map(entry => entry.createdBy), ...surveys.map(entry => entry.createdBy),
+      ...data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)).map(entry => entry.answeredBy), ...(user.role === 'ADMIN' ? data.Audit.slice(-50).map(entry => entry.by) : [])].filter(Boolean));
+    const authors = Object.fromEntries([...authorEmails].map(email => [email, FEM.authorName(data, email)]));
+    return { authors, environment, user: publicAccount(user), history, demands, surveys,
       myUnitTransfers: user.accountId ? unitTransfers.filter(transfer => transfer.accountId === user.accountId).slice(0, 20) : [],
       pendingUnitTransfers: user.role === 'ADMIN' ? unitTransfers.filter(transfer => transfer.status === 'PENDING') : [],
       surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),

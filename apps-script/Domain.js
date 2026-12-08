@@ -1562,6 +1562,24 @@ const FEM = (() => {
     }
   }
 
+  // 我的帳號：登入者自行設定姓名與職稱；填報、調查、配發等紀錄顯示為「單位-姓名」。
+  function saveProfile(data, context, input) {
+    const user = data.Users.find(entry => entry.email === context.user.email);
+    ensure(user, '找不到此帳號，請重新登入。');
+    user.fullName = label(input?.fullName, '姓名', 80);
+    user.jobTitle = optionalText(input?.jobTitle, '職稱', 80);
+    audit(data, context, 'SAVE_PROFILE', user.accountId || user.email);
+    return { fullName: user.fullName, jobTitle: user.jobTitle };
+  }
+  // 紀錄的填寫人：「所屬單位-姓名」；沒有姓名時用登記信箱，沒有所屬單位時只列姓名。
+  function authorName(data, email) {
+    const user = data.Users.find(entry => entry.email === email);
+    if (!user) return String(email || '');
+    const unit = data.Units.find(entry => entry.id === membershipUnit(user));
+    const name = user.fullName || user.email;
+    return unit ? unit.name + '-' + name : name;
+  }
+
   function requestUnitTransfer(data, context, input) {
     const user = data.Users.find(entry => entry.email === context.user.email);
     const fromUnitId = membershipUnit(user);
@@ -1930,7 +1948,7 @@ const FEM = (() => {
         let latest;
         for (const stock of [...own, ...base]) if (!latest || String(stock.updatedAt) > String(latest.updatedAt)) latest = stock;
         rows.push({ unitId: unit.id, groupId, length, size: size || '', scope, standard: standards.get(key) || 0, current,
-          updatedAt: latest ? latest.updatedAt : '', source: latest ? latest.source : '' });
+          updatedAt: latest ? latest.updatedAt : '', source: latest ? latest.source : '', updatedBy: latest ? latest.updatedBy || '' : '' });
       }
     }
     return rows;
@@ -2096,5 +2114,5 @@ const FEM = (() => {
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, retiredColumns, adoptRetired, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, rankingOf, saveRanking, photoLimit, photoMax, photoName, photoTarget, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveCatalogBatch, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
-    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
+    savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, saveProfile, authorName, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();

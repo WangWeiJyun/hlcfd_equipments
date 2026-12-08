@@ -341,6 +341,9 @@
   // 單位帳號登入。登入狀態存在本機瀏覽器，最長 30 天；瀏覽器不允許儲存時只保留在目前分頁。
   let sessionToken = '';
   let signedIn = false;
+  // 本機模擬資料預覽（沒有 Apps Script，也不是靜態網頁版）：可開啟「我的帳號」測試姓名設定。
+  const previewMode = !window.google?.script?.run && !window.FEM_STATIC;
+  const canOpenProfile = () => signedIn || previewMode;
   let loginShown = false;
   let loginEmail = '';
   let fresh = null;
@@ -3113,7 +3116,7 @@
       const mine = isUnit() && targets.includes(state.data.user.unitId);
       const progress = '<details class="survey-progress"><summary>' + amt(replied.length) + '／' + amt(targets.length) + ' 已回覆</summary><ul>' + targets.map(unitId => {
         const reply = surveyReply(survey, unitId);
-        return '<li class="' + (reply ? 'done' : 'todo') + '">' + text(unitName(unitId)) + '<small>' + (reply ? text(new Date(reply.answeredAt).toLocaleDateString('zh-TW')) : '未回覆') + '</small></li>';
+        return '<li class="' + (reply ? 'done' : 'todo') + '">' + text(unitName(unitId)) + '<small>' + (reply ? text(new Date(reply.answeredAt).toLocaleDateString('zh-TW') + (reply.answeredBy ? ' ' + authorOf(reply.answeredBy) : '')) : '未回覆') + '</small></li>';
       }).join('') + '</ul></details>';
       const tools = [
         mine && survey.status === 'OPEN' ? action(surveyReply(survey, state.data.user.unitId) ? '修改回報' : '填寫', 'answerSurvey', survey.id, 'small primary') : '',
@@ -3151,7 +3154,7 @@
         '" data-color="' + text(item.color || '') + '" data-key="' + text(key) + '" data-standard="' + standard + '" value="' +
         (current === null || current === undefined ? '' : current) + '" aria-label="' + text(itemName(item.groupId, item.length, item.size, item.color)) + '現有數量"></td>' +
         '<td class="num"' + (first ? ' data-gap="' + text(key) + '"' : '') + '></td>' +
-        '<td><small class="muted">' + (first ? (record?.updatedAt ? text(new Date(record.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[record.source] || '') : '尚無紀錄') : '') + '</small></td></tr>';
+        '<td><small class="muted">' + (first ? (record?.updatedAt ? text(recordText(record)) : '尚無紀錄') : '') + '</small></td></tr>';
     }).join('');
     return '<section class="panel survey-answer"><div class="panel-head"><h2>回報：' + text(survey.title) + '</h2></div>' + form('survey-answer', (unitSelect ? group(unitSelect) : '') +
       '<p class="help">回報單位：' + text(unitName(unitId)) + '。請依規格（長度、尺寸、顏色）填每項器材目前實際的數量（沒有請填 0），缺額依建議配發標準即時計算。</p>' +
@@ -3159,6 +3162,9 @@
       rows + '</tbody></table></div><div class="buttons">' + btn('送出回報', 'primary') + action('取消', 'cancelSurveyAnswer', '') + '</div>') + '</section>';
   }
   const stockSourceNames = { SURVEY: '調查', DEMAND: '舊需求填報', ALLOCATION: '配發', ADMIN: '管理員填報', UNIT: '單位填報' };
+  // 紀錄填寫人顯示為「單位-姓名」（伺服器依帳號的所屬單位與姓名產生）；沒有對應帳號時顯示原信箱。
+  const authorOf = email => email ? state.data.authors?.[email] || email : '';
+  const recordText = entry => entry?.updatedAt ? [new Date(entry.updatedAt).toLocaleDateString('zh-TW'), stockSourceNames[entry.source] || '', authorOf(entry.updatedBy)].filter(Boolean).join(' ') : '';
   function surveys() {
     const pending = pendingSurveys();
     const list = surveyList();
@@ -3234,7 +3240,7 @@
         '" data-key="' + text(line.key) + '" data-group="' + text(line.groupId) + '" data-length="' + text(line.length) + '" data-size="' + text(line.size) + '" data-scope="' + text(line.scope) +
         '" aria-label="' + text(name) + '現有數量" placeholder="未填">' :
       line.current === null ? '<span class="muted">未填</span>' : amt(line.current);
-    const record = line.first && line.updatedAt ? text(new Date(line.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[line.source] || '') : line.first ? '尚無紀錄' : '';
+    const record = line.first && line.updatedAt ? text(recordText(line)) : line.first ? '尚無紀錄' : '';
     return '<tr' + matchAttr([name, componentFields(line.groupId, line.scope), line.option, line.note]) + '><th scope="row">' + text(name) +
       (line.option ? '<small class="item-spec">' + text(line.option) + '</small>' : line.note ? '<small class="item-spec">' + text(line.note) + '</small>' : '') + '</th>' +
       '<td class="num">' + ((line.need ?? line.standard) ? amt(line.need ?? line.standard) + ' ' + text(stockMeasure(line)) : '—') + '</td><td>' + field + '</td>' +
@@ -3249,7 +3255,7 @@
       const lines = (state.data.inventory || []).filter(entry => entry.unitId === unit.id && entry.standard > 0);
       const filled = lines.filter(entry => entry.current !== null).length;
       const short = lines.filter(entry => shortOf(entry) > 0);
-      const latest = lines.map(entry => entry.updatedAt).filter(Boolean).sort().pop();
+      const latest = lines.filter(entry => entry.updatedAt).sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt))).pop();
       const cost = short.reduce((total, entry) => {
         const price = groupPrice(entry.groupId, '', entry.scope);
         return price ? [total[0] + price[0] * shortOf(entry) * (entry.length || 1), total[1] + price[1] * shortOf(entry) * (entry.length || 1)] : total;
@@ -3257,7 +3263,7 @@
       return matchedRow([unit.name], [text(unit.name), lines.length ? amt(lines.length) + ' 項' : '<span class="muted">尚未設定</span>',
         !lines.length ? '—' : filled === lines.length ? tag('已填完', 'ok') : filled ? tag(amt(filled) + '／' + amt(lines.length), 'warn') : tag('未填', 'danger'),
         short.length ? '<b class="short">' + amt(short.length) + ' 項</b>' : lines.length ? '0' : '—', cost[1] ? wan(cost[0], cost[1]) : '—',
-        latest ? text(new Date(latest).toLocaleDateString('zh-TW')) : '—', action(canEditHolding(unit.id) ? '填報' : '查看', 'openHolding', unit.id)]);
+        latest ? text(new Date(latest.updatedAt).toLocaleDateString('zh-TW')) + (latest.updatedBy ? '<small class="item-spec">' + text(authorOf(latest.updatedBy)) + '</small>' : '') : '—', action(canEditHolding(unit.id) ? '填報' : '查看', 'openHolding', unit.id)]);
     });
     return panel('各單位填報進度', table(['單位', '應備項目', '已填', '缺額項目', '補足估算', '最近更新', '操作'], rows, '目前沒有消防單位。'));
   }
@@ -3282,7 +3288,8 @@
     const title = unitId ? '填報現有數量：' + unitName(unitId) : '填報現有數量';
     // 回報調查時只顯示調查表，避免同一器材出現兩個填寫欄位。
     if (state.surveyAnswer) return stack(tagFilterBar() + surveys());
-    return stack(tagFilterBar() + '<section class="panel holding-panel"><div class="panel-head"><h2>' + text(title) + '</h2></div>' + picker + body + '</section>' +
+    const nameHint = editable && !state.data.user.fullName ? '<p class="name-missing">' + tag('尚未設定姓名', 'warn') + (canOpenProfile() ? ' 設定後，填報紀錄會顯示為「單位-姓名」。 ' + action('設定姓名', 'goProfile', '', 'small') : ' 請洽系統管理員在帳號管理設定姓名，填報紀錄會顯示為「單位-姓名」。') + '</p>' : '';
+    return stack(tagFilterBar() + '<section class="panel holding-panel"><div class="panel-head"><h2>' + text(title) + '</h2></div>' + nameHint + picker + body + '</section>' +
       (isUnit() ? '' : holdingProgress()) + surveys());
   }
   // 依目前輸入重算各列缺額與上方統計；同一項出現在多個系統時，各列一起更新。
@@ -3633,7 +3640,7 @@
         }
         if (!entry) return (filters.kitId || column.scope) ? '<td class="stock-cell" data-state="unknown">未回報</td>' : '<td class="stock-cell" data-state="none">—</td>';
         const cellState = entry.current === null ? (entry.standard ? 'unknown' : 'none') : shortOf(entry) > 0 ? 'short' : spareOf(entry) > 0 ? 'spare' : 'ok';
-        return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + stockItemName(entry) + (entry.updatedAt ? '，' + new Date(entry.updatedAt).toLocaleDateString('zh-TW') + ' ' + (stockSourceNames[entry.source] || '') : '')) + '">' +
+        return '<td class="stock-cell" data-state="' + cellState + '" title="' + text(unit.name + '－' + stockItemName(entry) + (entry.updatedAt ? '，' + recordText(entry) : '')) + '">' +
           (entry.current === null ? '未回報' : amt(entry.current)) + (entry.standard ? '<small>／' + amt(entry.standard) + '</small>' : '') +
           (spareOf(entry) > 0 ? '<small class="spare-note">備品 ' + amt(spareOf(entry)) + '</small>' : '') + '</td>';
       }).join('') + '</tr>').join('')).join('') + '</tbody></table></div>' +
@@ -4603,7 +4610,7 @@
         help('還原對象須為相同環境類型的全新空白專案。') + '<div class="buttons settings-actions">' + btn('驗證並還原') + '</div>')));
     const auditHeaders = ['時間（台灣）', '操作', '資料識別碼', '帳號'];
     const audit = panel('近期異動紀錄', data.audit.length ? fixedTable('', 'audit-table', auditHeaders, ['24%', '24%', '16%', '36%'], data.audit.map(item => rowHtml(auditHeaders,
-      [text(new Date(item.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(item.action), '<span title="' + text(item.entityId) + '">' + text(String(item.entityId).slice(0, 8)) + '…</span>', text(item.by)])).join('')) :
+      [text(new Date(item.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })), text(item.action), '<span title="' + text(item.entityId) + '">' + text(String(item.entityId).slice(0, 8)) + '…</span>', text(authorOf(item.by)) + (authorOf(item.by) !== item.by ? '<small class="item-spec">' + text(item.by) + '</small>' : '')])).join('')) :
       '<p class="empty">目前沒有資料。</p>');
     return '<div class="stack settings-page">' + approval + changes + transfers + accounts + units + backup + audit + '</div>';
   }
@@ -4887,10 +4894,15 @@
       return names.join('／');
     };
     const current = directory.get(user.membershipUnitId);
+    // 姓名與職稱由本人設定；填報等紀錄顯示為「所屬單位-姓名」。
+    const signature = (current ? current.name + '-' : '') + (user.fullName || '姓名');
     const account = panel('個人帳號', '<dl><dt>登記信箱</dt><dd>' + text(user.email) +
-      (user.fullName ? '</dd><dt>姓名</dt><dd>' + text(user.fullName) : '') +
-      (user.jobTitle ? '</dd><dt>職稱</dt><dd>' + text(user.jobTitle) : '') +
-      '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>');
+      '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>' +
+      (user.fullName ? '' : '<p class="name-missing">' + tag('尚未設定姓名', 'warn') + ' 設定後，填報紀錄才會顯示是誰填的。</p>') +
+      form('profile-form', group(input('fullName', '姓名', user.fullName, 'text', 'required maxlength="80" autocomplete="name"') +
+        input('jobTitle', '職稱（選填）', user.jobTitle, 'text', 'maxlength="80" autocomplete="organization-title"')) +
+        '<p class="help" id="profile-signature">填報、調查回報等紀錄會顯示為「' + text(signature) + '」。</p>' +
+        '<div class="buttons">' + btn('儲存姓名與職稱', 'primary') + '</div>'));
     const history = state.data.myUnitTransfers || [];
     const destinations = [...directory.values()].filter(unit => unit.active && unit.id !== user.membershipUnitId);
     // 系統管理員的所屬單位直接生效；切換視角時要回到管理員才能變更。
@@ -4954,7 +4966,7 @@
     quotes: '一份 PDF 可關聯多項品項，每項品項也可掛載多份估價單。可填各品項的估價單價，作為最新價格。',
     history: '查詢已登錄的採購配發紀錄，登錄錯誤時可刪除。',
     settings: '指派帳號權限、管理備份並查閱異動。',
-    profile: '查看所屬單位並申請調任或變更信箱；系統管理員可直接變更所屬單位。'
+    profile: '設定姓名與職稱、查看所屬單位並申請調任或變更信箱；系統管理員可直接變更所屬單位。'
   };
 
   const canSwitchView = () => Boolean(state.data?.user && (state.data.user.role === 'ADMIN' || state.data.user.viewing));
@@ -5026,14 +5038,14 @@
     stale = false;
     const { user, environment } = state.data;
     const allowed = Object.keys(tabs).filter(tab => (tab !== 'quotes' || isStaff()) &&
-      (tab !== 'settings' || isAdmin()) && (tab !== 'profile' || signedIn) && (tab !== 'procurement' || (!isUnit() && !isInstructor())) && (tab !== 'history' || !isInstructor()));
+      (tab !== 'settings' || isAdmin()) && (tab !== 'profile' || canOpenProfile()) && (tab !== 'procurement' || (!isUnit() && !isInstructor())) && (tab !== 'history' || !isInstructor()));
     if (!allowed.includes(state.tab)) state.tab = 'overview';
     if (!selectedPlan() && state.planId) state.planId = '';
     if (state.itemKit && !kitOf(state.itemKit)?.active) state.itemKit = '';
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
     const roleText = roleLabels[user.role] + (user.viewing ? '視角' : '');
-    $('#identity').innerHTML = '<b>' + text(roleText) + '</b>' + text(user.email);
+    $('#identity').innerHTML = '<b>' + text(roleText) + '</b>' + (user.fullName ? '<span class="identity-name">' + text(user.fullName) + '</span>' : '') + text(user.email);
     $('#account').innerHTML = '<span class="account-role">' + text(roleText) + '</span><span class="account-email">' + text(user.email) + '</span>' +
       (canSwitchView() ? '<button type="button" class="btn small" data-view-open aria-expanded="' + viewOpen + '" aria-controls="view-bar">切換視角</button>' : '') +
       (signedIn ? '<button type="button" class="btn small" data-logout>登出</button>' : '');
@@ -5769,6 +5781,12 @@
     bind('email-change-verify', f => save('emailChangeVerify', {
       newEmail: verifiedTarget, currentCode: f.get('currentCode'), newCode: f.get('newCode')
     }, '信箱變更申請已送出，等待管理員審核。'));
+    bind('profile-form', f => save('saveProfile', { fullName: f.get('fullName').trim(), jobTitle: f.get('jobTitle').trim() }, '姓名與職稱已儲存。'));
+    // 輸入姓名時即時預覽紀錄上的顯示方式。
+    $('#profile-form [name="fullName"]')?.addEventListener('input', event => {
+      const unit = directoryUnits().find(entry => entry.id === state.data.user.membershipUnitId);
+      $('#profile-signature').textContent = '填報、調查回報等紀錄會顯示為「' + (unit ? unit.name + '-' : '') + (event.target.value.trim() || '姓名') + '」。';
+    });
     bind('unit-transfer-request', f => save('requestUnitTransfer', { unitId: f.get('unitId') }, isAdmin() ? '所屬單位已變更。' : '單位變更已送出，等待管理員審核。'));
     const count = value => value === '' || value === null ? '' : Number(value);
     bindUnitTable();
@@ -5942,6 +5960,7 @@
     editRecommendation: id => { state.recommendation = state.data.recommendations.find(entry => entry.id === id); render(); $('#recommendation-form input')?.focus(); },
     resetRecommendation: () => { state.recommendation = null; render(); },
     goHoldings: () => setTab('holdings'),
+    goProfile: () => setTab('profile'),
     openHolding: id => {
       state.holdingUnit = id;
       render();
@@ -6330,7 +6349,7 @@
     if (button) run(() => buttons[button.dataset.action](button.dataset.id), button);
   });
 
-  if (!window.google?.script?.run && !window.FEM_STATIC) {
+  if (previewMode) {
     const demo = $('#demo-switch');
     demo.innerHTML = select('demoRole', '預覽角色', Object.entries(roleLabels), '', '系統管理員');
     const role = demo.querySelector('select');

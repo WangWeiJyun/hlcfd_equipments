@@ -778,6 +778,19 @@ try {
   assert.equal(await holdingRow('繩索救援滑輪選項二（計算中）').locator('[data-holding-gap]').innerText(), '缺 2');
   assert.equal(await page.getByLabel('繩索救援滑輪現有數量', { exact: true }).inputValue(), '2');
   await page.getByText('尚未修改').waitFor();
+  // 帳號設定姓名後，填報紀錄顯示為「單位-姓名」；未設定時提示並可直接前往設定。
+  const pulleyRecord = holdingRow('繩索救援滑輪選項一').locator('td').last();
+  assert.match(await pulleyRecord.innerText(), /單位填報 模擬東區分隊-unit@example\.invalid$/);
+  await page.locator('.holding-panel .name-missing').getByRole('button', { name: '設定姓名' }).click();
+  const profileForm = page.locator('#profile-form');
+  await profileForm.getByLabel('姓名').fill('模擬王小明');
+  await page.getByText('填報、調查回報等紀錄會顯示為「模擬東區分隊-模擬王小明」。').waitFor();
+  await profileForm.getByRole('button', { name: '儲存姓名與職稱' }).click();
+  await status('姓名與職稱已儲存。');
+  await page.locator('#identity').getByText('模擬王小明').waitFor();
+  await nav('現有數量填報');
+  assert.equal(await page.locator('.holding-panel .name-missing').count(), 0);
+  assert.match(await pulleyRecord.innerText(), /單位填報 模擬東區分隊-模擬王小明$/);
   assert.equal(await page.getByRole('navigation').getByRole('button', { name: '採購選品' }).count(), 0);
 
   await page.getByLabel('預覽角色').selectOption('PROCUREMENT');

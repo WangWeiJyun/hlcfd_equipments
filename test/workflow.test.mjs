@@ -1871,3 +1871,22 @@ test('戰力地圖：單位填報人看得到全部單位的位置與系統建�
   assert.deepEqual([board.directory.find(unit => unit.id === 'unit-west').lat, board.directory.find(unit => unit.id === 'unit-west').lng], [23.9, 121.5]);
   assert.equal(act('dashboard').kitLevels.length, 0);
 });
+
+test('帳號自行設定姓名；填報紀錄顯示為「所屬單位-姓名」', () => {
+  const { act } = fresh();
+  act('saveStocks', { entries: [{ unitId, groupId: 'group-light', quantity: 3 }] }, role.UNIT);
+  // 尚未設定姓名時顯示登記信箱。
+  assert.equal(act('dashboard', {}, role.UNIT).authors[role.UNIT], '模擬東區分隊-' + role.UNIT);
+  assert.throws(() => act('saveProfile', { fullName: '  ' }, role.UNIT), /姓名/);
+  assert.deepEqual({ ...act('saveProfile', { fullName: '模擬王小明', jobTitle: '' }, role.UNIT) }, { fullName: '模擬王小明', jobTitle: '' });
+  const board = act('dashboard', {}, role.UNIT);
+  assert.equal(board.user.fullName, '模擬王小明');
+  assert.equal(board.authors[role.UNIT], '模擬東區分隊-模擬王小明');
+  const row = board.inventory.find(entry => entry.unitId === unitId && entry.groupId === 'group-light' && !entry.length && !entry.scope);
+  assert.equal(row.updatedBy, role.UNIT);
+  // 唯讀查詢人也可設定自己的姓名；沒有所屬單位時只顯示姓名。
+  act('saveProfile', { fullName: '模擬查詢員' }, role.VIEWER);
+  assert.equal(act('dashboard').users.find(user => user.email === role.VIEWER).fullName, '模擬查詢員');
+  act('saveStocks', { entries: [{ unitId: 'unit-west', groupId: 'group-light', quantity: 1 }] });
+  assert.equal(act('dashboard').authors[role.ADMIN], role.ADMIN);
+});
