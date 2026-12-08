@@ -4,9 +4,9 @@ const FEM = (() => {
     // pending：自行申請、等待管理員核准的帳號（此時 active 為 false，不能登入）。
     Users: ['email', 'role', 'unitId', 'active', 'pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'],
     UnitTransfers: ['id', 'accountId', 'fromUnitId', 'toUnitId', 'fromUnitName', 'toUnitName', 'status', 'requestedAt', 'reviewedAt', 'reviewedBy'],
-    // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery、accessory），accessory 為配件（平常隨主件購買，遺失時可單獨補買）；第一項的 scope 為 REFILL 並同步到 refillName、refillMeasure；其餘為 REFILL:2、REFILL:3…
+    // consumables：耗材清單（JSON 陣列，每項 scope、name、measure、battery、accessory），accessory 為配件（平常隨主件購買，遺失時可單獨補買）；第一項的 scope 為 REFILL，其餘為 REFILL:2、REFILL:3…
     // ranking：教官團推薦的品項優先順序（品項 ID 以「、」串接，第一個為首選）；空白為未設定。
-    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'],
+    Groups: ['id', 'name', 'measure', 'active', 'tag', 'note', 'baseName', 'perPerson', 'personalSet', 'variants', 'consumables', 'ranking'],
     // sizes：型號自己的尺寸清單（選填，以「、」分隔），同一器材的 A 廠牌可分 S／M／L、B 廠牌單一尺寸。
     // consumables：各耗材的品項設定（JSON，以耗材 scope 為鍵：price 參考單價、battery 電池種類 ID）；第一項耗材的單價仍存於 refillPrice。
     Equipment: ['id', 'groupId', 'name', 'brand', 'model', 'price', 'active', 'note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
@@ -40,7 +40,7 @@ const FEM = (() => {
     Photos: ['id', 'groupId', 'equipmentId', 'name', 'driveId', 'size', 'sha256', 'createdAt', 'createdBy']
   };
   // 架構版 1 之後新增的欄位只能加在表格最後；舊試算表缺少這些欄位時以空白讀取，下次寫入該表時補上欄名。
-  const addedColumns = { Users: ['pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'refillName', 'perPerson', 'personalSet', 'refillMeasure', 'variants', 'consumables', 'ranking'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
+  const addedColumns = { Users: ['pending', 'accountUnitId', 'pendingEmail', 'authEpoch', 'accountId', 'fullName', 'jobTitle'], Units: ['staffQuota', 'staffActual', 'parentId', 'lat', 'lng'], Groups: ['tag', 'note', 'baseName', 'perPerson', 'personalSet', 'variants', 'consumables', 'ranking'], Equipment: ['note', 'tag', 'colors', 'basePrice', 'refillPrice', 'category', 'spec', 'sizes', 'consumables'],
     Recommendations: ['kitId', 'sets', 'addons'], Demands: ['kitId', 'choices', 'scope', 'owned', 'sets', 'onHand', 'addons'], Kits: ['note', 'desc1', 'desc2', 'desc3'], KitParts: ['length', 'colorCoded', 'basis', 'perPeople', 'note', 'scope', 'unitAddon', 'size', 'ranking'], KitOptions: ['note'], PlanKits: ['unitId', 'owned', 'partIds', 'personalNeeds', 'addons'],
     Stocks: ['size', 'color', 'scope'], PlanItems: ['scope', 'spare', 'distribution', 'spareMode'], Allocations: ['kind', 'stockKey', 'size', 'color'], QuoteEquipment: ['price'], KitOptionItems: ['scope', 'length', 'colorCoded', 'size'] };
   // 配發用途：空白為一般配發（到分隊）；SPARE 備品發到分隊；STORE 備品存入局倉庫；TRANSFER 局倉庫備品調撥到分隊。
@@ -67,9 +67,21 @@ const FEM = (() => {
     ensure(list.every(item => variantKinds.includes(item)), '分類設定有誤。');
     return variantKinds.filter(item => list.includes(item)).join('、');
   }
+  // 已停用的欄位：Groups 的 refillName、refillMeasure 原為第一項耗材名稱與計量單位的副本，改由 consumables 記錄。
+  // 舊試算表或舊備份仍有這些欄位時，讀取時轉入 consumables，下次寫入該表時移除欄位。
+  const retiredColumns = { Groups: ['refillName', 'refillMeasure'] };
+  function adoptRetired(table, entry) {
+    if (table === 'Groups') {
+      const { refillName = '', refillMeasure = '', ...rest } = entry;
+      if (rest.baseName && refillName && !rest.consumables) {
+        rest.consumables = JSON.stringify([{ scope: 'REFILL', name: String(refillName), measure: String(refillMeasure || ''), battery: false }]);
+      }
+      return rest;
+    }
+    return entry;
+  }
   const addedTables = ['UnitTransfers', 'Kits', 'KitParts', 'KitOptions', 'KitOptionItems', 'PlanKits', 'Stocks', 'Surveys', 'SurveyReplies', 'BatteryTypes', 'Settings', 'Photos'];
-  // 最新數量的來源：調查回報、需求填報時填的現有數量、配發同步。
-  // 最新數量的來源：調查回報、需求填報、配發，以及系統管理員直接修正（ADMIN）。
+  // 最新數量的來源：現有數量填報（UNIT／ADMIN）、調查回報、配發，以及舊需求填報（DEMAND）。
   const stockSources = ['SURVEY', 'DEMAND', 'ALLOCATION', 'ADMIN', 'UNIT'];
   const levels = [1, 2, 3];
   const roles = ['ADMIN', 'INSTRUCTOR', 'PROCUREMENT', 'UNIT', 'VIEWER'];
@@ -222,15 +234,15 @@ const FEM = (() => {
       try {
         const list = JSON.parse(group.consumables);
         if (Array.isArray(list) && list.length) return list;
-      } catch { /* 格式有誤時改用舊欄位。 */ }
+      } catch { /* 格式有誤時視為沒有耗材。 */ }
     }
-    return group.refillName ? [{ scope: 'REFILL', name: group.refillName, measure: group.refillMeasure || '', battery: false }] : [];
+    return [];
   }
   const consumableOf = (group, scope) => consumablesOf(group).find(item => item.scope === scope) || null;
   const isRefill = scope => /^REFILL(:\d+)?$/.test(scope || '');
   const scopesOf = group => group?.baseName ? ['', 'BASE', ...consumablesOf(group).map(item => item.scope)] : [''];
   const scopeMeasure = (group, scope) => (isRefill(scope) && consumableOf(group, scope)?.measure) || group.measure;
-  const scopeName = (group, scope) => isRefill(scope) ? consumableOf(group, scope)?.name || group.refillName : scope === 'BASE' ? group.baseName : group.name;
+  const scopeName = (group, scope) => isRefill(scope) ? consumableOf(group, scope)?.name || '' : scope === 'BASE' ? group.baseName : group.name;
   const kitPartName = (data, part) => part.groupId ? scopeName(row(data.Groups, part.groupId, '器材'), part.scope) : part.name;
   function scopeOf(group, value) {
     const scope = value ?? '';
@@ -314,17 +326,13 @@ const FEM = (() => {
     return { lat, lng };
   }
 
-  // 耗材清單：input.consumables 為 [{ scope?, name, measure, battery }]；沒送時沿用舊清單，並以 refillName、refillMeasure 更新第一項（相容舊表單）。
+  // 耗材清單：input.consumables 為 [{ scope?, name, measure, battery }]；沒送時沿用舊清單。
   function consumableList(input, old, baseName) {
     if (!baseName) return '';
     const previous = consumablesOf(old);
     // 直接送回既有資料列時 consumables 為 JSON 字串。
-    let given = typeof input.consumables === 'string' ? (input.consumables ? JSON.parse(input.consumables) : undefined) : input.consumables;
-    if (given === undefined) {
-      const refillName = input.refillName ?? old?.refillName ?? '';
-      if (!refillName) return '';
-      given = [{ scope: 'REFILL', name: refillName, measure: input.refillMeasure ?? old?.refillMeasure ?? '', battery: previous[0]?.battery || false, accessory: previous[0]?.accessory || false }, ...previous.slice(1)];
-    }
+    const given = typeof input.consumables === 'string' ? (input.consumables ? JSON.parse(input.consumables) : previous) : input.consumables ?? previous;
+    if (!given.length) return '';
     ensure(Array.isArray(given) && given.length >= 1 && given.length <= 10, '每項器材的耗材為 1 至 10 項。');
     // 新增的耗材依序編號（REFILL:2、REFILL:3…），已刪除的編號不重用；第一項固定為 REFILL。
     let next = Math.max(1, ...previous.map(item => Number(item.scope.split(':')[1]) || 1), ...given.map(item => Number(String(item?.scope || '').split(':')[1]) || 1)) + 1;
@@ -383,8 +391,6 @@ const FEM = (() => {
       entry.consumables = consumableList(input, old, entry.baseName);
       const list = entry.consumables ? JSON.parse(entry.consumables) : [];
       ensure(!entry.baseName === !list.length, '有耗材的器材須同時填寫主件與耗材名稱。');
-      entry.refillName = list[0]?.name || '';
-      entry.refillMeasure = list[0]?.measure || '';
       entry.variants = variantValue(input.variants ?? old?.variants ?? '');
       const scopedRows = [...data.Demands, ...data.PlanItems, ...data.KitParts, ...data.KitOptionItems, ...data.Stocks];
       const used = scope => scopedRows.some(item => item.groupId === old?.id && (item.scope || '') === scope);
@@ -519,11 +525,11 @@ const FEM = (() => {
     ensure(table === 'Units' ? context.user.role === 'ADMIN' : catalogers.includes(context.user.role), '此角色無權維護該類清冊。');
     const entry = row(data[table], input.id, fields[table]);
     const references = {
-      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['帳號所屬單位', data.Users, 'accountUnitId'], ['待審核單位變更', data.UnitTransfers.filter(entry => entry.status === 'PENDING'), 'toUnitId'], ['建議配發量', data.Recommendations, 'unitId'], ['需求填報', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId'], ['器材現況', data.Stocks, 'unitId']],
+      Units: [['下轄單位', data.Units, 'parentId'], ['帳號', data.Users, 'unitId'], ['帳號所屬單位', data.Users, 'accountUnitId'], ['待審核單位變更', data.UnitTransfers.filter(entry => entry.status === 'PENDING'), 'toUnitId'], ['建議配發量', data.Recommendations, 'unitId'], ['舊需求紀錄', data.Demands, 'unitId'], ['配發紀錄', data.Allocations, 'unitId'], ['採購案', data.PlanKits, 'unitId'], ['器材現況', data.Stocks, 'unitId']],
       Groups: [['品項', data.Equipment, 'groupId'], ['系統內容', data.KitParts, 'groupId'], ['組合選項', data.KitOptionItems, 'groupId'],
-        ['建議配發量', data.Recommendations, 'groupId'], ['需求填報', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId'], ['器材現況', data.Stocks, 'groupId']],
+        ['建議配發量', data.Recommendations, 'groupId'], ['舊需求紀錄', data.Demands, 'groupId'], ['採購選品', data.PlanItems, 'groupId'], ['器材現況', data.Stocks, 'groupId']],
       Equipment: [['採購選品', data.PlanItems, 'equipmentId'], ['估價單', data.QuoteEquipment, 'equipmentId']],
-      Kits: [['系統內容', data.KitParts, 'kitId'], ['建議配發量', data.Recommendations, 'kitId'], ['需求填報', data.Demands, 'kitId'], ['採購案', data.PlanKits, 'kitId']],
+      Kits: [['系統內容', data.KitParts, 'kitId'], ['建議配發量', data.Recommendations, 'kitId'], ['舊需求紀錄', data.Demands, 'kitId'], ['採購案', data.PlanKits, 'kitId']],
       KitParts: entry.unitAddon ? [] : [['組合選項', data.KitOptions, 'partId']],
       KitOptions: [],
       BatteryTypes: []
@@ -536,7 +542,7 @@ const FEM = (() => {
     // 需求與採購案以 choices 記錄「組合→選項」，被選用的組合或選項不可刪除。
     if (table === 'KitParts' || table === 'KitOptions') {
       const picked = rows => rows.some(item => Object.entries(choiceMap(item.choices)).some(pair => pair.includes(entry.id)));
-      if (picked(data.Demands)) used.push('需求填報');
+      if (picked(data.Demands)) used.push('舊需求紀錄');
       if (picked(data.PlanKits)) used.push('採購案');
     }
     if (table === 'KitParts' && [...data.Demands, ...data.PlanKits].some(line => Object.prototype.hasOwnProperty.call(choiceMap(line.owned), entry.id))) used.push('已有數量');
@@ -625,6 +631,34 @@ const FEM = (() => {
       const items = optionItems(data, option, input.items, '「' + entry.name + '」每組內容');
       update(data.KitOptions, option);
       data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== option.id).concat(items);
+    }
+    // 組合與擇一組合在大清冊用同一種編輯方式：一次送出全部選項（只有一個時就是組合，選項名稱同組合名稱）。
+    // 新選項建立、既有選項更新，沒有列出的既有選項刪除（已用於需求或採購的選項不可刪除，改為停用）。
+    if (choice && input.options !== undefined) {
+      ensure(input.items === undefined && !entry.unitAddon, '組合內容格式有誤，請重新載入。');
+      const list = input.options;
+      ensure(Array.isArray(list) && list.length >= 1 && list.length <= 20, '「' + entry.name + '」須有 1 至 20 個選項。');
+      const existing = data.KitOptions.filter(item => item.partId === entry.id);
+      const multi = list.length > 1;
+      const saved = list.map((option, index) => {
+        const prior = option?.id ? existing.find(item => item.id === option.id) : null;
+        ensure(!option?.id || prior, '組合選項不屬於「' + entry.name + '」，請重新載入。');
+        const name = multi ? label(option.name, '「' + entry.name + '」第 ' + (index + 1) + ' 個選項的名稱') : entry.name;
+        const result = { id: prior?.id || context.id(), partId: entry.id, name, active: multi ? active(option.active ?? true) : true, note: noteOf(option, prior) };
+        return [result, optionItems(data, result, option.items, '「' + (multi ? entry.name + '｜' + name : entry.name) + '」每組內容')];
+      });
+      ensure(new Set(saved.map(([option]) => option.name)).size === saved.length, '「' + entry.name + '」的選項名稱不可重複。');
+      ensure(saved.some(([option]) => option.active), '「' + entry.name + '」至少要有一個啟用的選項。');
+      for (const prior of existing.filter(item => !saved.some(([option]) => option.id === item.id))) {
+        try { deleteCatalog(data, context, { table: 'KitOptions', id: prior.id }); } catch (error) {
+          if (error.name !== 'BusinessError') throw error;
+          ensure(false, '「' + entry.name + '」的選項「' + prior.name + '」' + error.message.replace(/^組合選項/, ''));
+        }
+      }
+      for (const [option, items] of saved) {
+        update(data.KitOptions, option);
+        data.KitOptionItems = data.KitOptionItems.filter(item => item.optionId !== option.id).concat(items);
+      }
     }
     return entry;
   }
@@ -1794,9 +1828,54 @@ const FEM = (() => {
   // 各單位的標準數量：系統建議等級×套數（組合依該單位最新填報的選項，沒有填報時用第一個啟用選項）、器材建議量、個人裝備每人配發量×實際人數。
   // 同一單位的同一器材可跨系統共用（例如水域與繩索救援系統都要 1 個軟式擔架，該單位共 1 個即可）：
   // 同一來源（一套系統、器材建議、個人裝備）內相加，不同來源之間取最大值。
-  function unitStandards(data, unit) {
+  // 依欄位分組，例如各單位的最新數量；缺額總表一次建立，避免每個單位、每項器材都重新掃描整張表。
+  function groupBy(list, keyOf) {
+    const map = new Map();
+    for (const entry of list) {
+      const key = keyOf(entry);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(entry);
+    }
+    return map;
+  }
+  function standardIndex(data) {
+    return {
+      recommendations: groupBy(data.Recommendations, entry => entry.unitId),
+      demands: groupBy(data.Demands.filter(entry => entry.kitId && entry.quantity > 0), entry => entry.unitId + '|' + entry.kitId),
+      parts: groupBy(data.KitParts, entry => entry.kitId),
+      options: groupBy(data.KitOptions.filter(entry => entry.active), entry => entry.partId),
+      optionItems: groupBy(data.KitOptionItems, entry => entry.optionId),
+      personal: data.Groups.filter(group => group.perPerson > 0 && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item)))),
+      stocks: groupBy(data.Stocks, stock => stock.unitId)
+    };
+  }
+  // 單位某項器材的最新數量（各顏色合計）：未分尺寸時合計各尺寸；有每條長度但沒有同長度紀錄時，以計量單位的紀錄換算條數（無條件捨去）。
+  // 回傳 { current, own, base }，沒有任何紀錄時 current 為 null。
+  function stockHave(byGroup, groupId, length, size, scope) {
+    const groupStocks = byGroup.get(groupId + '|' + (scope || '')) || [];
+    const own = groupStocks.filter(stock => (stock.length || '') === (length || '') && (!size || (stock.size || '') === size));
+    const base = length && !own.length && !size ? groupStocks.filter(stock => stock.length === '') : [];
+    const sum = list => list.reduce((total, stock) => total + stock.quantity, 0);
+    return { own, base, current: own.length ? sum(own) : base.length ? Math.floor(sum(base) / length) : null };
+  }
+  // 擇一組合採用的選項：取依最新數量缺得最少（最接近備齊）的啟用選項；
+  // 缺額相同時，依舊有填報指定的選項，再依教官團的推薦順序與建立順序。
+  function pickOption(options, part, count, have, legacy) {
+    const order = tagList(part.ranking);
+    const rank = option => option.id === legacy ? -1 : order.includes(option.id) ? order.indexOf(option.id) : order.length;
+    let best, bestShort = Infinity, bestRank = Infinity;
+    options.forEach((option, index) => {
+      const short = (option.items || []).reduce((total, item) => total + Math.max(0, count * item.quantity - (have(item) ?? 0)), 0);
+      const position = rank(option) * 100000 + index;
+      if (short < bestShort || (short === bestShort && position < bestRank)) { best = option; bestShort = short; bestRank = position; }
+    });
+    return best;
+  }
+  function unitStandards(data, unit, index = standardIndex(data), picks = {}) {
     const merged = new Map();
     let totals = new Map();
+    let stockGroups;
+    const byGroup = () => stockGroups || (stockGroups = groupBy(index.stocks.get(unit.id) || [], stock => stock.groupId + '|' + (stock.scope || '')));
     const add = (groupId, length, quantity, size = '', scope = '') => {
       if (!quantity) return;
       const key = stockKeyOf(groupId, length, size, scope);
@@ -1806,48 +1885,50 @@ const FEM = (() => {
       for (const [key, value] of totals) merged.set(key, Math.max(merged.get(key) || 0, value));
       totals = new Map();
     };
-    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id && !entry.kitId)) add(rec.groupId, '', rec.quantity);
+    const recommendations = index.recommendations.get(unit.id) || [];
+    for (const rec of recommendations.filter(entry => !entry.kitId)) add(rec.groupId, '', rec.quantity);
     flush();
-    for (const rec of data.Recommendations.filter(entry => entry.unitId === unit.id && entry.kitId)) {
+    for (const rec of recommendations.filter(entry => entry.kitId)) {
       const sets = rec.sets || 1;
-      const latest = data.Demands.filter(entry => entry.unitId === unit.id && entry.kitId === rec.kitId && entry.quantity > 0)
-        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+      let latest;
+      for (const entry of index.demands.get(unit.id + '|' + rec.kitId) || []) if (!latest || String(entry.updatedAt) > String(latest.updatedAt)) latest = entry;
       const picked = choiceMap(latest?.choices);
       const addons = choiceMap(rec.addons);
-      for (const part of data.KitParts.filter(entry => entry.kitId === rec.kitId)) {
+      for (const part of index.parts.get(rec.kitId) || []) {
         const count = partTotal(part, rec.quantity, unit, sets, addons);
         if (!count) continue;
         if (part.groupId) { add(part.groupId, part.length, count, part.size, part.scope); continue; }
-        const options = data.KitOptions.filter(entry => entry.partId === part.id && entry.active);
-        const option = options.find(entry => entry.id === picked[part.id]) || options[0];
-        if (option) for (const item of data.KitOptionItems.filter(entry => entry.optionId === option.id)) add(item.groupId, item.length, count * item.quantity, item.size, item.scope);
+        const options = (index.options.get(part.id) || []).map(option => ({ ...option, items: index.optionItems.get(option.id) || [] }));
+        const option = options.length > 1 ? pickOption(options, part, count, item => stockHave(byGroup(), item.groupId, item.length, item.size, item.scope).current, picked[part.id]) : options[0];
+        if (!option) continue;
+        if (options.length > 1) picks[part.id] = option.id;
+        for (const item of option.items) add(item.groupId, item.length, count * item.quantity, item.size, item.scope);
       }
       flush();
     }
-    if (Number.isSafeInteger(unit.staffActual)) {
-      for (const group of data.Groups.filter(group => group.perPerson > 0 && (tagList(group.tag).includes('個人裝備') || data.Equipment.some(item => personalModel(group, item))))) {
-        add(group.id, '', group.perPerson * unit.staffActual);
-      }
-    }
+    if (Number.isSafeInteger(unit.staffActual)) for (const group of index.personal) add(group.id, '', group.perPerson * unit.staffActual);
     flush();
     return merged;
   }
   // 缺額總表：每個單位每項器材（含長度、尺寸，各顏色合計）的標準、最新數量（未回報為 null）、更新時間與來源。
   // 未分尺寸的列合計各尺寸；有每條長度的列找不到同長度紀錄時，以計量單位的紀錄換算條數（無條件捨去）。
-  function inventory(data) {
+  // choices 由呼叫端提供時，填入各單位擇一組合採用的選項：{ 單位: { 組合列: 選項 } }。
+  function inventory(data, choices = {}) {
     const rows = [];
-    for (const unit of data.Units.filter(entry => entry.active || data.Stocks.some(stock => stock.unitId === entry.id))) {
-      const standards = unitStandards(data, unit);
-      const stocks = data.Stocks.filter(stock => stock.unitId === unit.id);
+    const index = standardIndex(data);
+    const stocksOf = index.stocks;
+    for (const unit of data.Units.filter(entry => entry.active || stocksOf.has(entry.id))) {
+      const picks = {};
+      const standards = unitStandards(data, unit, index, picks);
+      if (Object.keys(picks).length) choices[unit.id] = picks;
+      const stocks = stocksOf.get(unit.id) || [];
+      const byGroup = groupBy(stocks, stock => stock.groupId + '|' + (stock.scope || ''));
       const keys = new Set([...standards.keys(), ...stocks.map(stock => stockKeyOf(stock.groupId, stock.length, stock.size, stock.scope))]);
       for (const key of keys) {
         const [groupId, length, size, scope] = JSON.parse(key);
-        const groupStocks = stocks.filter(stock => stock.groupId === groupId && (stock.scope || '') === scope);
-        const own = groupStocks.filter(stock => (stock.length || '') === length && (!size || (stock.size || '') === size));
-        const base = length && !own.length && !size ? groupStocks.filter(stock => stock.length === '') : [];
-        const sum = list => list.reduce((total, stock) => total + stock.quantity, 0);
-        const current = own.length ? sum(own) : base.length ? Math.floor(sum(base) / length) : null;
-        const latest = [...own, ...base].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+        const { own, base, current } = stockHave(byGroup, groupId, length, size, scope);
+        let latest;
+        for (const stock of [...own, ...base]) if (!latest || String(stock.updatedAt) > String(latest.updatedAt)) latest = stock;
         rows.push({ unitId: unit.id, groupId, length, size: size || '', scope, standard: standards.get(key) || 0, current,
           updatedAt: latest ? latest.updatedAt : '', source: latest ? latest.source : '' });
       }
@@ -2013,7 +2094,7 @@ const FEM = (() => {
     }
   }
 
-  return { equipmentKey, equipmentText, schema, addedColumns, addedTables, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, rankingOf, saveRanking, photoLimit, photoMax, photoName, photoTarget, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
+  return { equipmentKey, equipmentText, schema, addedColumns, addedTables, retiredColumns, adoptRetired, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, rankingOf, saveRanking, photoLimit, photoMax, photoName, photoTarget, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
     variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveCatalogBatch, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();

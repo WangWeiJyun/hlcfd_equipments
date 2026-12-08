@@ -69,9 +69,11 @@ export function demoEnvironment(options) {
   const { act, runtime } = store;
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(runtime.now()));
   const year = Number(date.slice(0, 4));
-  act('saveDemand', { year, unitId: 'unit-east', groupId: 'group-light', quantity: 12 }, demoRoles.UNIT);
-  act('saveDemand', { year, unitId: 'unit-west', groupId: 'group-light', quantity: 8 });
-  act('saveDemand', { year, unitId: 'unit-west', groupId: 'group-fan', quantity: 1 });
+  // 教官團設定建議配發量，西區分隊已填報現有數量；東區分隊尚未填報（配發後自動更新）。
+  act('saveRecommendation', { unitId: 'unit-east', groupId: 'group-light', quantity: 12 }, demoRoles.INSTRUCTOR);
+  act('saveRecommendation', { unitId: 'unit-west', groupId: 'group-light', quantity: 8 }, demoRoles.INSTRUCTOR);
+  act('saveRecommendation', { unitId: 'unit-west', groupId: 'group-fan', quantity: 1 }, demoRoles.INSTRUCTOR);
+  act('saveStocks', { entries: [{ unitId: 'unit-west', groupId: 'group-light', quantity: 5 }, { unitId: 'unit-west', groupId: 'group-fan', quantity: 1 }] });
   const plan = act('savePlan', { year, name: '模擬個人照明汰換案', budget: 30000 });
   const selected = act('selectItem', { planId: plan.id, version: plan.version, equipmentId: 'equipment-light-a', quantity: 10, unitPrice: 1800 });
   act('confirmPlan', { planId: selected.id, version: selected.version });
