@@ -730,6 +730,23 @@ try {
   assert.equal(await page.getByRole('button', { name: '帳號與備份' }).count(), 0);
 
   await page.getByLabel('預覽角色').selectOption('UNIT');
+  // 戰力地圖：單位填報人也看得到全部單位的系統等級，並列出本單位各系統等級一覽。
+  await nav('戰力地圖');
+  await page.locator('[name="mapKit"]').selectOption({ label: '模擬繩索救援系統' });
+  await page.locator('#fire-map [data-marker="unit-west"][data-level="1"]').waitFor();
+  const levelBoard = page.locator('.unit-levels');
+  await levelBoard.getByRole('heading', { name: '模擬東區分隊　各系統等級一覽' }).waitFor();
+  assert.match(await levelBoard.getByRole('row').filter({ hasText: '模擬繩索救援系統' }).innerText(), /第三級[\s\S]*1 套/);
+  // 圓點以螢幕大小繪製，直徑約 20px，方便在手機與電腦上點選。
+  const westDot = await page.locator('#fire-map [data-marker="unit-west"] .marker-dot').boundingBox();
+  assert.ok(westDot.width >= 18 && westDot.width <= 26, '圓點直徑：' + westDot.width);
+  await page.locator('.map-side').getByRole('button', { name: /模擬西區分隊/ }).click();
+  await levelBoard.getByRole('heading', { name: '模擬西區分隊　各系統等級一覽' }).waitFor();
+  assert.match(await levelBoard.getByRole('row').filter({ hasText: '模擬繩索救援系統' }).innerText(), /第一級[\s\S]*2 套/);
+  // 個人裝備：單位填報人不必勾選單位，直接依本單位人數列出應配、現有數量與缺額。
+  await nav('個人裝備');
+  await page.getByRole('heading', { name: '本單位個人裝備' }).waitFor();
+  assert.equal(await page.locator('#personal-form input[type="checkbox"]').count(), 0);
   await nav('現有數量填報');
   // 單位逐項填寫現有數量，系統依建議配發量即時算出缺額。
   await page.getByRole('heading', { name: '填報現有數量：模擬東區分隊' }).waitFor();

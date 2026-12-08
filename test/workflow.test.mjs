@@ -1855,3 +1855,19 @@ test('現有數量填報：單位只填自己的現有數量，擇一組合依�
   act('saveRanking', { partId: lift.id, order: [manual.id, powered.id] }, role.INSTRUCTOR);
   assert.equal(act('dashboard').unitChoices[unitId][lift.id], manual.id);
 });
+
+test('戰力地圖：單位填報人看得到全部單位的位置與系統建議等級，但建議明細仍只有自己的單位', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬地圖系統', active: true }, role.INSTRUCTOR);
+  act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', q1: 1, q2: 2, q3: 3 }, role.INSTRUCTOR);
+  act('saveRecommendation', { unitId: 'unit-east', kitId: kit.id, quantity: 3 }, role.INSTRUCTOR);
+  act('saveRecommendation', { unitId: 'unit-west', kitId: kit.id, quantity: 1, sets: 2 }, role.INSTRUCTOR);
+  act('saveUnitLocation', { id: 'unit-west', lat: 23.9, lng: 121.5 });
+  const board = act('dashboard', {}, role.UNIT);
+  assert.ok(board.recommendations.every(entry => entry.unitId === unitId));
+  const levels = Object.fromEntries(board.kitLevels.filter(entry => entry.kitId === kit.id).map(entry => [entry.unitId, entry.quantity + '×' + (entry.sets || 1)]));
+  assert.deepEqual(levels, { 'unit-east': '3×1', 'unit-west': '1×2' });
+  assert.deepEqual(Object.keys(board.kitLevels[0]).sort(), ['kitId', 'quantity', 'sets', 'unitId']);
+  assert.deepEqual([board.directory.find(unit => unit.id === 'unit-west').lat, board.directory.find(unit => unit.id === 'unit-west').lng], [23.9, 121.5]);
+  assert.equal(act('dashboard').kitLevels.length, 0);
+});

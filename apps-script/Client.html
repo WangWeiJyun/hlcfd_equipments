@@ -183,7 +183,7 @@
     const open = state.guideOpen === tab;
     const tools = (pageTools[tab]?.() || '') + (guide ? '<button type="button" class="btn small guide-toggle" data-guide-toggle aria-expanded="' + open +
       '" aria-controls="page-guide">使用說明</button>' : '');
-    return '<header class="header"><span class="module-mark" aria-hidden="true"></span><div class="header-text"><h1>' + text(tabs[tab]) + '</h1><p>' + text(descriptions[tab]) + '</p></div>' +
+    return '<header class="header"><span class="module-mark" aria-hidden="true"></span><div class="header-text"><h1>' + text(tabs[tab]) + '</h1><p>' + text(tab === 'personal' && isUnit() ? '依本單位實際人數算出個人裝備應配數量，並與現有數量比較列出缺額。' : descriptions[tab]) + '</p></div>' +
       (tools ? '<div class="header-tools">' + tools + '</div>' : '') + '</header>' +
       (guide ? '<div class="guide-panel" id="page-guide"' + (open ? '' : ' hidden') + '><p>' + text(guide) + '</p></div>' : '');
   }
@@ -2120,6 +2120,17 @@
   const rateText = group => group.perPerson === '' || group.perPerson == null ? '未設定' : amt(group.perPerson) + ' ' + group.measure;
   function personalStandards(groups) {
     const canEdit = isCataloger() && state.personalEdit;
+    // 單位填報人：直接以本單位實際人數列出應配、現有數量與缺額。
+    const own = isUnit() && !canEdit ? state.data.units.find(unit => unit.id === state.data.user.unitId) : null;
+    const columns = own ? 5 : 3;
+    const ownRow = group => {
+      if (!own) return '';
+      const stock = (state.data.inventory || []).find(entry => entry.unitId === own.id && entry.groupId === group.id && !entry.length && !entry.size && !entry.scope);
+      const need = Number.isInteger(group.perPerson) && Number.isInteger(own.staffActual) ? group.perPerson * own.staffActual : null;
+      const current = stock?.current ?? null;
+      const gap = need === null ? '—' : current === null ? '<span class="muted">未填</span>' : need > current ? '<b class="short">缺 ' + amt(need - current) + '</b>' : tag('足夠', 'ok');
+      return '<td class="num">' + (current === null ? '<span class="muted">未填</span>' : amt(current) + ' ' + text(group.measure)) + '</td><td class="num">' + gap + '</td>';
+    };
     if (!groups.length) return '<p class="empty">清冊目前沒有列為個人裝備的器材。</p>';
     const sets = [...new Set(groups.map(group => group.personalSet).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
     const blocks = [...sets.map(name => [name, groups.filter(group => group.personalSet === name)]), ['', groups.filter(group => !group.personalSet)]];
@@ -2127,11 +2138,12 @@
     const row = (group, member) => '<tr class="' + (member ? 'set-member' : 'loose-row') + '" data-personal-group="' + text(group.id) + '"' + matchAttr([componentFields(group.id), group.personalSet]) + '><th scope="row">' + (member ? '<span class="member-mark" aria-hidden="true">↳</span>' : '') + text(group.name) + '</th>' +
       (canEdit ? '<td><span class="spec-input"><input name="rate" type="number" min="0" max="100000" step="1" value="' + text(group.perPerson ?? '') + '" placeholder="未設定" aria-label="' + text(group.name) + '每人配發量">' + text(group.measure) + '</span></td>' +
         '<td><input name="set" list="personal-sets" maxlength="40" value="' + text(group.personalSet || '') + '" placeholder="不屬於組合" aria-label="' + text(group.name) + '所屬組合"></td>'
-        : '<td class="num">' + text(rateText(group)) + '</td><td class="num">' + total(group) + '</td>') + '</tr>';
-    const body = blocks.map(([name, list]) => list.length ? '<tbody data-search-section>' + (name ? '<tr class="set-head"><th scope="rowgroup" colspan="3">' + text(name) + ' ' + tag('組合', 'kind') +
+        : '<td class="num">' + text(rateText(group)) + '</td><td class="num">' + total(group) + '</td>' + ownRow(group)) + '</tr>';
+    const body = blocks.map(([name, list]) => list.length ? '<tbody data-search-section>' + (name ? '<tr class="set-head"><th scope="rowgroup" colspan="' + columns + '">' + text(name) + ' ' + tag('組合', 'kind') +
       '<small>每人一組：' + text(list.map(group => group.name + ' ' + (group.perPerson === '' || group.perPerson == null ? '未設定' : amt(group.perPerson))).join('、')) + '</small></th></tr>' : '') +
       list.map(group => row(group, Boolean(name))).join('') + '</tbody>' : '').join('');
-    const head = '<thead><tr><th scope="col">品項</th><th scope="col">每人配發量</th><th scope="col">' + (canEdit ? '所屬組合' : '所選單位合計') + '</th></tr></thead>';
+    const head = '<thead><tr><th scope="col">品項</th><th scope="col">每人配發量</th><th scope="col">' + (canEdit ? '所屬組合' : own ? '本單位應配' : '所選單位合計') + '</th>' +
+      (own ? '<th scope="col">現有數量</th><th scope="col">缺額</th>' : '') + '</tr></thead>';
     const tableHtml = '<div class="table-wrap"><table class="personal-table' + (canEdit ? ' editing' : '') + '">' + head + body + '</table></div>';
     return canEdit ? form('personal-standards', tableHtml + '<datalist id="personal-sets">' + sets.map(name => '<option value="' + text(name) + '">').join('') + '</datalist>' +
       help('同一組合名稱的品項會歸成一組（例如半面罩、氣體濾罐、粉塵濾棉同屬「呼吸防護組」）；每人配發量留白為未設定。') +
@@ -2143,7 +2155,7 @@
     const classified = entry => tagList(entry.tag).includes('個人裝備');
     const loose = data.equipment.filter(item => item.active && classified(item) && !groupIdsOf(item).length);
     const chosen = new Set(state.personalUnits);
-    const headcount = unit => Number.isInteger(unit.staffActual) ? amt(unit.staffActual) + ' 人' : '人數未填';
+    const headcount = unit => Number.isInteger(unit.staffActual) ? amt(unit.staffActual) + ' 人' : isUnit() ? '實際人數未填，請洽系統管理員' : '人數未填';
     const cards = brigades().map((section, index) => {
       const members = section.members.filter(({ unit }) => unit.active);
       if (!members.length) return '';
@@ -2165,12 +2177,22 @@
       input('date', '配發日期', today, 'date', 'required')) + '<output id="personal-issue-detail"></output><div>' + btn('登錄所選單位配發', 'primary') + '</div>' :
       (isStaff() ? help('設定每人配發量並確認採購案後，可在此登錄尚可配發的個人裝備。') : '');
     const tools = isCataloger() && !state.personalEdit && groups.length ? '<span class="panel-tools">' + action('編輯配發標準', 'editPersonal', '') + '</span>' : '';
-    return stack(panel('配發單位', form('personal-form', '<div class="unit-picker"><div class="picker-tools"><button type="button" class="btn small" data-pick="all">全選</button>' +
-      '<button type="button" class="btn small" data-pick="none">全不選</button><output id="personal-headcount">已選 0 人</output></div>' +
-      '<div class="brigade-grid">' + cards + '</div></div>' + issue)) +
-      '<section class="panel"><div class="panel-head"><h2>個人裝備配發標準</h2>' + tools + '</div>' + personalStandards(groups) +
+    const standards = '<section class="panel"><div class="panel-head"><h2>個人裝備配發標準</h2>' + tools + '</div>' + personalStandards(groups) +
       (loose.length ? '<p class="help" data-search-section>請先在器材主清冊指定器材：' +
-        loose.map(item => '<span class="loose-equipment"' + matchAttr(equipmentFields(item)) + '>' + text(equipmentLabel(item)) + '</span>').join('') + '</p>' : '') + '</section>');
+        loose.map(item => '<span class="loose-equipment"' + matchAttr(equipmentFields(item)) + '>' + text(equipmentLabel(item)) + '</span>').join('') + '</p>' : '') + '</section>';
+    // 單位填報人不必勾選單位：直接以本單位的實際人數計算。
+    if (isUnit()) {
+      const own = data.units.find(unit => unit.id === data.user.unitId);
+      return stack(panel('本單位個人裝備', form('personal-form', '<input type="hidden" name="unitId" value="' + text(own?.id || '') + '">' +
+        '<p class="unit-headcount"><b>' + text(own?.name || '') + '</b>　' + text(own ? headcount(own) : '') + '　<output id="personal-headcount"></output></p>' +
+        help('下表依本單位實際人數算出應配數量，並與「現有數量填報」的數量比較列出缺額。人數有誤請洽系統管理員修正。') +
+        '<div class="buttons">' + action('填報現有數量', 'goHoldings', '', 'secondary') + '</div>')) + standards);
+    }
+    const pickerHelp = help(isStaff() ? '勾選要計算或配發的單位：下表「所選單位合計」會依各單位實際人數算出應配數量；選擇已確認的採購品項後，可按「登錄所選單位配發」一次登錄這些單位的配發。' :
+      '勾選單位後，下表「所選單位合計」會依各單位實際人數算出應配數量，例如勾選整個大隊即可得知該大隊共需多少。');
+    return stack(panel('選擇單位：計算應配數量' + (isStaff() ? '與登錄配發' : ''), form('personal-form', pickerHelp + '<div class="unit-picker"><div class="picker-tools"><button type="button" class="btn small" data-pick="all">全選</button>' +
+      '<button type="button" class="btn small" data-pick="none">全不選</button><output id="personal-headcount">已選 0 人</output></div>' +
+      '<div class="brigade-grid">' + cards + '</div></div>' + issue)) + standards);
   }
 
   function bindPersonal() {
@@ -2183,7 +2205,8 @@
       state.personalUnits = units.map(unit => unit.id);
       const missing = units.filter(unit => !Number.isInteger(unit.staffActual));
       const people = units.reduce((sum, unit) => sum + (unit.staffActual || 0), 0);
-      $('#personal-headcount').textContent = missing.length ? '請先填寫實際人數：' + missing.map(unit => unit.name).join('、') : '已選 ' + units.length + ' 個單位，共 ' + amt(people) + ' 人';
+      $('#personal-headcount').textContent = isUnit() ? '' :
+        missing.length ? '請先填寫實際人數：' + missing.map(unit => unit.name).join('、') : '已選 ' + units.length + ' 個單位，共 ' + amt(people) + ' 人';
       for (const cell of document.querySelectorAll('[data-personal-total]')) {
         const group = data.groups.find(group => group.id === cell.dataset.personalTotal);
         cell.textContent = !units.length || missing.length || !Number.isInteger(group.perPerson) ? '—' : amt(group.perPerson * people) + ' ' + group.measure;
@@ -4603,17 +4626,20 @@
   const fullView = () => ({ x: 0, y: 0, w: FEM_MAP.width, h: FEM_MAP.height });
   // 「花蓮市區」快速放大到北埔至吉安一帶，分隊較密集。
   const cityView = () => { const [x1, y1] = project(24.06, 121.53); const [x2, y2] = project(23.94, 121.66); return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }; };
-  const mapLevel = unit => {
-    const kitId = state.mapKit;
-    if (!kitId) return null;
-    return levelOf(unit.id, kitId);
-  };
-  function mapUnits(sections = brigades()) {
+  // 單位填報人的 recommendations 只有自己的單位；地圖改用伺服器另外提供的全部單位系統等級（kitLevels）。
+  const mapRecs = () => state.data.kitLevels?.length ? state.data.kitLevels : state.data.recommendations;
+  const mapRec = (unitId, kitId) => mapRecs().find(entry => entry.unitId === unitId && entry.kitId === kitId && !entry.groupId);
+  const mapLevel = unit => state.mapKit ? mapRec(unit.id, state.mapKit)?.quantity || 0 : null;
+  // 地圖的單位以全部單位名錄為準，單位填報人也看得到其他單位。
+  const mapSections = () => brigades(directoryUnits());
+  function mapUnits(sections = mapSections()) {
     return sections.flatMap(section => section.members.filter(({ unit }) => unit.active).map(({ unit, depth }) => ({ unit, depth, section, place: unitPlace(unit), level: mapLevel(unit) })));
   }
+  // 圓點與名稱以螢幕像素計：不論手機或電腦、放大或縮小，圓點直徑約 20px（觸控裝置 24px）、名稱約 13px。
   function mapMarkers(view) {
-    const zoom = view.w / FEM_MAP.width;
-    const radius = 7.5 * zoom, font = 12.5 * zoom;
+    const perPixel = view.w / (state.mapPixels || 720);
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    const radius = (coarse ? 12 : 10) * perPixel, font = (coarse ? 14 : 13) * perPixel;
     const placed = mapUnits().filter(entry => entry.place);
     // 同一地點（例如大隊部與分隊同址）的單位錯開排列，避免圓點重疊。
     const spots = new Map();
@@ -4633,7 +4659,8 @@
     }
     return placed.sort((a, b) => (a.level || 0) - (b.level || 0)).map(entry => '<g class="marker' + (entry.unit.id === state.mapFocus ? ' focused' : '') + '" data-marker="' + text(entry.unit.id) + '" data-level="' + (entry.level ?? 'none') + '" tabindex="0" role="button" aria-label="' +
       text(entry.unit.name + (entry.level === null ? '' : '，' + (entry.level ? levelNames[entry.level] : '未配發'))) + '">' +
-      '<circle cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + radius.toFixed(2) + '" style="--brigade:' + entry.section.color + '"></circle>' +
+      '<circle class="marker-hit" cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + (radius * 1.8).toFixed(2) + '"></circle>' +
+      '<circle class="marker-dot" cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + radius.toFixed(2) + '" style="--brigade:' + entry.section.color + '"></circle>' +
       (state.mapLabels ? '<text x="' + (entry.x + radius * 1.35).toFixed(1) + '" y="' + (entry.y + font * .35).toFixed(1) + '" font-size="' + font.toFixed(2) + '">' + text(entry.unit.name) + '</text>' : '') + '</g>').join('');
   }
   const mapLayerNames = { river: '河流', rail: '鐵路' };
@@ -4647,7 +4674,7 @@
     if (state.mapKit === null || (state.mapKit && !kits.some(kit => kit.id === state.mapKit))) state.mapKit = kits[0]?.id || '';
     const view = state.mapView || fullView();
     const zoom = view.w / FEM_MAP.width;
-    const sections = brigades();
+    const sections = mapSections();
     const units = mapUnits(sections);
     const unplaced = units.filter(entry => !entry.place);
     const counts = [0, 1, 2, 3].map(level => units.filter(entry => entry.place && entry.level === level).length);
@@ -4682,15 +4709,46 @@
     const focus = units.find(entry => entry.unit.id === state.mapFocus);
     const info = focus ? '<div class="map-info" style="--brigade:' + focus.section.color + '"><b>' + text(focus.unit.name) + '</b><span>' + text(focus.section.name) + '</span>' +
       (focus.level === null ? '' : '<span>' + levelPill(focus.level) + ' ' + text(focus.level ? levelNames[focus.level] : '未配發') + '</span>') +
-      '<small>' + text(focus.place?.source === 'set' ? '位置：管理員標定' : focus.place ? '位置：消防署開放資料' : '尚未標定位置') + (Number.isInteger(focus.unit.staffActual) ? '・實際 ' + amt(focus.unit.staffActual) + ' 人' : '') + '</small></div>' : '';
+      '<small>' + text(focus.place?.source === 'set' ? '位置：管理員標定' : focus.place ? '位置：消防署開放資料' : '尚未標定位置') + '</small></div>' : '';
     return '<div class="map-layout"><section class="panel map-panel">' + controls + legend + placing + '<div class="map-frame' + (state.mapPlace ? ' placing' : '') + '">' + svg + zoomBar + '</div>' + info +
       '<p class="map-credit">底圖：內政部鄉鎮市區界線、交通部國省道圖資；單位預設位置：內政部消防署消防單位位置（政府資料開放授權）。河流與鐵路：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors（ODbL）</a>。</p></section>' +
-      '<section class="panel map-side"><h2>各單位等級</h2>' + list + (unplaced.length ? help('未標定位置的單位不會出現在地圖上' + (isAdmin() ? '，可按「標定位置」後在地圖上點選。' : '，請洽管理員標定。')) : '') + '</section></div>';
+      '<section class="panel map-side"><h2>各單位等級</h2>' + list + (unplaced.length ? help('未標定位置的單位不會出現在地圖上' + (isAdmin() ? '，可按「標定位置」後在地圖上點選。' : '，請洽管理員標定。')) : '') + '</section></div>' +
+      unitLevelBoard(state.mapFocus || (isUnit() ? data.user.unitId : ''), kits);
+  }
+  // 單位各系統等級一覽：單位填報人預設看自己的單位，其他角色看地圖上點選的單位。
+  function unitLevelBoard(unitId, kits) {
+    const unit = directoryUnits().find(entry => entry.id === unitId);
+    if (!unit) return panel('各系統等級一覽', help('點選地圖或右側清單的單位，即可列出該單位每個系統的建議等級與套數。'));
+    const rows = kits.map(kit => {
+      const rec = mapRec(unit.id, kit.id);
+      const level = rec?.quantity || 0;
+      return matchedRow(kitFields(kit), [
+        '<button type="button" class="link-button" data-action="showMapKit" data-id="' + text(kit.id) + '"' + (kit.id === state.mapKit ? ' aria-current="true"' : '') + '>' + text(kit.name) + '</button>',
+        levelPill(level) + ' ' + text(level ? levelNames[level] : '未配發'), level ? amt(rec.sets || 1) + ' 套' : '—', level && levelDesc(kit.id, level) ? text(levelDesc(kit.id, level)) : '—']);
+    });
+    const count = level => kits.filter(kit => (mapRec(unit.id, kit.id)?.quantity || 0) === level).length;
+    return '<section class="panel unit-levels"><div class="panel-head"><h2>' + text(unit.name) + '　各系統等級一覽</h2></div>' +
+      (kits.length ? '<p class="help">' + [3, 2, 1, 0].map(level => (level ? levelNames[level] : '未配發') + ' ' + amt(count(level)) + ' 個系統').join('、') + '。按系統名稱可在地圖上看各單位的該系統等級。</p>' : '') +
+      table(['系統', '建議等級', '套數', '等級定義'], rows, '目前沒有啟用的系統。') + '</section>';
   }
   function bindMap() {
     const svg = $('#fire-map');
     if (!svg) return;
     const frame = svg.closest('.map-frame');
+    // 量測地圖實際顯示寬度（依比例置中），讓圓點以固定的螢幕大小繪製。
+    const measure = () => {
+      const box = svg.getBoundingClientRect();
+      const full = fullView();
+      const pixels = Math.round(Math.min(box.width, box.height * full.w / full.h));
+      if (!pixels || Math.abs(pixels - (state.mapPixels || 0)) < 4) return false;
+      state.mapPixels = pixels;
+      return true;
+    };
+    if (measure()) $('#map-markers').innerHTML = mapMarkers(state.mapView || fullView());
+    if (window.ResizeObserver && !svg.dataset.observed) {
+      svg.dataset.observed = '1';
+      new ResizeObserver(() => { if (svg.isConnected && measure()) $('#map-markers').innerHTML = mapMarkers(state.mapView || fullView()); }).observe(svg);
+    }
     const setView = (view, redraw = true) => {
       const full = fullView();
       const w = Math.min(full.w * 1.2, Math.max(full.w / 40, view.w));
@@ -4772,7 +4830,9 @@
         run(() => save('saveUnitLocation', { id, lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) }, '單位位置已儲存。', () => { state.mapPlace = ''; state.mapFocus = id; }));
         return;
       }
-      const marker = document.elementsFromPoint(event.clientX, event.clientY).find(node => node.closest?.('[data-marker]'))?.closest('[data-marker]');
+      // 圓點本身優先；點在圓點外圍的加大觸控範圍時，取最上層的單位。
+      const hits = document.elementsFromPoint(event.clientX, event.clientY);
+      const marker = (hits.find(node => node.classList?.contains('marker-dot')) || hits.find(node => node.closest?.('[data-marker]')))?.closest('[data-marker]');
       state.mapFocus = marker ? marker.dataset.marker : '';
       render();
     };
@@ -5824,6 +5884,7 @@
     editKit: id => { state.kit = kitOf(id); render(); $('#kit-form input')?.focus(); $('#kit-form')?.scrollIntoView({ block: 'center' }); },
     deleteKit: id => removeCatalog('Kits', id, '系統'),
     deleteKitPart: id => removeCatalog('KitParts', id, '系統內容'),
+    showMapKit: id => { state.mapKit = id; render(); $('#fire-map')?.scrollIntoView({ block: 'nearest' }); },
     placeUnit: id => { state.mapPlace = id; state.mapFocus = id; render(); $('#fire-map')?.scrollIntoView({ block: 'nearest' }); },
     cancelPlace: () => { state.mapPlace = ''; render(); },
     resetPlace: id => {

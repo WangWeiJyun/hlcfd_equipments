@@ -96,7 +96,9 @@ function createFEMApp_() {
       pendingUnitTransfers: user.role === 'ADMIN' ? unitTransfers.filter(transfer => transfer.status === 'PENDING') : [],
       surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
       // 最新數量與缺額所有角色都可查閱；單位名錄供依大隊篩選。
-      inventory: FEM.inventory(data, unitChoices), unitChoices, stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
+      inventory: FEM.inventory(data, unitChoices), unitChoices, stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active, lat, lng }) => ({ id, name, parentId, active, lat, lng })),
+      // 戰力地圖：所有角色都看得到全部單位的系統建議等級與套數（單位填報人的 recommendations 只有自己的單位）。
+      kitLevels: scoped ? data.Recommendations.filter(entry => entry.kitId).map(({ unitId, kitId, quantity, sets }) => ({ unitId, kitId, quantity, sets })) : [],
       surveyItems: Object.fromEntries(surveys.map(entry => [entry.id, FEM.surveyItems(data, entry)])),
       recommendations: scoped ? data.Recommendations.filter(entry => entry.unitId === user.unitId) : data.Recommendations,
       units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,

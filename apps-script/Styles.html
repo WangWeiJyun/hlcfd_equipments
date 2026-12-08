@@ -619,15 +619,16 @@ details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2
 .map-overlay[data-map-overlay="rail"] { stroke: #535364; stroke-width: 2; stroke-dasharray: 5 3; }
 .map-town-labels text { fill: #7d8e8b; text-anchor: middle; font-weight: 600; paint-order: stroke; stroke: #fbfaf5; stroke-width: .25em; letter-spacing: .08em; }
 .map-road-labels text { fill: #9a5a00; text-anchor: middle; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: .3em; }
-.marker circle { stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; fill: #2b6c8f; cursor: pointer; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
-.marker[data-level="1"] circle { fill: #23a05a; }
-.marker[data-level="2"] circle { fill: #f0b400; }
-.marker[data-level="3"] circle { fill: #d63a2f; }
-.marker[data-level="0"] circle { fill: #fff; stroke: #7d8b89; }
+.marker .marker-dot { stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; fill: #2b6c8f; cursor: pointer; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
+.marker[data-level="1"] .marker-dot { fill: #23a05a; }
+.marker[data-level="2"] .marker-dot { fill: #f0b400; }
+.marker[data-level="3"] .marker-dot { fill: #d63a2f; }
+.marker[data-level="0"] .marker-dot { fill: #fff; stroke: #7d8b89; }
+.marker .marker-hit { fill: transparent; stroke: none; cursor: pointer; }
 .marker text { fill: #1f2f2d; font-weight: 600; paint-order: stroke; stroke: rgba(255, 255, 255, .9); stroke-width: .28em; pointer-events: none; }
-.marker.focused circle { stroke: var(--brigade); stroke-width: 4; }
+.marker.focused .marker-dot { stroke: var(--brigade); stroke-width: 4; }
 .marker:focus { outline: none; }
-.marker:focus-visible circle { stroke: #000; stroke-width: 3; }
+.marker:focus-visible .marker-dot { stroke: #000; stroke-width: 3; }
 .map-zoom { position: absolute; top: .5rem; right: .5rem; display: flex; flex-direction: column; gap: .3rem; }
 .map-zoom .btn { min-width: 2.4rem; background: rgba(255, 255, 255, .95); }
 .map-info { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: center; padding: .5rem .7rem; border-left: 5px solid var(--brigade); border-radius: 8px; background: #f6f9f8; }
@@ -787,6 +788,7 @@ b.spare { color: var(--label); }
 .holding-table .field-error { color: var(--danger); font-weight: 650; white-space: normal; }
 
 @media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } .map-layout { grid-template-columns: minmax(0, 1fr); } .map-side { max-height: none; } }
+.unit-levels .link-button[aria-current="true"] { font-weight: 700; text-decoration: underline; }
 
 /* 手機專用排版：底部分頁列（拇指可及）、輸入框 16px 避免 iPhone 自動放大、按鈕至少 44px、表格改卡片。 */
 @media (max-width: 720px) {
