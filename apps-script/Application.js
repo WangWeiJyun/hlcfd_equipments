@@ -89,12 +89,14 @@ function createFEMApp_() {
     }
     const publicAccount = ({ authEpoch, ...entry }) => ({ ...entry, membershipUnitId: entry.viewing ? entry.accountUnitId || '' : FEM.membershipUnit(entry) });
     const unitTransfers = [...data.UnitTransfers].reverse();
+    // 各單位擇一組合採用的選項（依最新數量取最接近備齊者），由缺額總表一併算出。
+    const unitChoices = {};
     return { environment, user: publicAccount(user), history, demands, surveys,
       myUnitTransfers: user.accountId ? unitTransfers.filter(transfer => transfer.accountId === user.accountId).slice(0, 20) : [],
       pendingUnitTransfers: user.role === 'ADMIN' ? unitTransfers.filter(transfer => transfer.status === 'PENDING') : [],
       surveyReplies: data.SurveyReplies.filter(entry => surveyIds.has(entry.surveyId)),
       // 最新數量與缺額所有角色都可查閱；單位名錄供依大隊篩選。
-      inventory: FEM.inventory(data), stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
+      inventory: FEM.inventory(data, unitChoices), unitChoices, stocks: data.Stocks, directory: data.Units.map(({ id, name, parentId, active }) => ({ id, name, parentId, active })),
       surveyItems: Object.fromEntries(surveys.map(entry => [entry.id, FEM.surveyItems(data, entry)])),
       recommendations: scoped ? data.Recommendations.filter(entry => entry.unitId === user.unitId) : data.Recommendations,
       units: scoped ? data.Units.filter(entry => entry.id === user.unitId) : data.Units,

@@ -33,7 +33,7 @@
 [data-tab="recommendations"] { --module: #b7791f; }
 [data-tab="map"] { --module: #2b6c8f; }
 [data-tab="stock"] { --module: #a2462f; }
-[data-tab="demands"] { --module: #c0562b; }
+[data-tab="holdings"] { --module: #c0562b; }
 [data-tab="procurement"] { --module: #2f8a57; }
 [data-tab="quotes"] { --module: #56708a; }
 [data-tab="history"] { --module: #8a6d3b; }
@@ -193,7 +193,6 @@ form { display: grid; gap: .75rem; }
 .map-controls > .search-box { flex: 0 1 18rem; }
 .filter-row > .search-box { flex: 0 1 255px; }
 .filter-row .equipment-search > label { min-width: 0; }
-.owned-row { display: contents; }
 .set-items-edit .item-adder .equipment-search > label { font-size: .8rem; gap: .25rem; }
 .set-items-edit .item-adder .equipment-search > label > input, .set-items-edit .item-adder .equipment-search > .btn.small { min-height: 40px; }
 /* 組合內容的加入器材面板：欄位窄時搜尋欄與「清除搜尋」上下排，勾選清單與按鈕填滿欄寬。 */
@@ -453,14 +452,6 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 details.kit-grid-card.editing { border-color: var(--module); box-shadow: 0 0 0 2px color-mix(in srgb, var(--module) 25%, transparent); }
 .piece-note { display: block; color: #435957; font-size: .78rem; font-weight: 400; white-space: normal; }
 /* 已有數量：項目、標準、已有、需補四欄。 */
-.owned-picker { display: grid; gap: .4rem; }
-.owned-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto 6rem auto; gap: .35rem .7rem; align-items: center; }
-.owned-head { color: var(--muted); font-size: .76rem; font-weight: 650; }
-.owned-name { font-weight: 600; font-size: .9rem; }
-.owned-name small { display: block; font-weight: 400; }
-.owned-standard { white-space: nowrap; color: var(--muted); font-size: .88rem; }
-.owned-grid input { min-height: 36px; text-align: right; }
-.owned-need { white-space: nowrap; color: var(--accent); }
 .group-table td:first-child { min-width: 7em; }
 /* 器材列展開品項：名稱下方「品項 N」按鈕，收合為 ›、展開為 ⌄；品項區即拖曳放置區。 */
 .model-fold { display: flex; flex: none; width: 4.8rem; align-items: center; gap: .3rem; min-height: 32px; padding: .1rem .5rem .1rem .3rem; border: 1px solid var(--border); border-radius: 999px; background: var(--paper); color: var(--accent); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
@@ -789,6 +780,11 @@ b.spare { color: var(--label); }
 .survey-table thead th { background: #f4f7f6; font-size: .8rem; color: var(--muted); }
 .survey-table input { width: 7rem; }
 .survey-table td.num, .survey-table td[data-gap] { white-space: nowrap; font-weight: 650; }
+.holding-table td.changed { background: var(--warn-bg); }
+.holding-table [data-holding-gap] small { display: block; font-weight: 400; }
+.holding-choice th { background: #f8faf9; font-weight: 650; }
+.holding-input[aria-invalid="true"] { border-color: var(--danger); background: var(--danger-bg); }
+.holding-table .field-error { color: var(--danger); font-weight: 650; white-space: normal; }
 
 @media (max-width: 950px) { .grid { grid-template-columns: minmax(0, 1fr); } .map-layout { grid-template-columns: minmax(0, 1fr); } .map-side { max-height: none; } }
 
@@ -873,6 +869,19 @@ b.spare { color: var(--label); }
   .group-table:not(.sheet-table) tr.add-row { box-shadow: none; border-style: dashed; }
   /* 沒有改成卡片的表格（例如調查回報）在表格容器內左右捲動。 */
   .table-wrap:has(> table:not(.data-table)) { overflow-x: auto; }
+  /* 現有數量填報：每項器材一張卡片，名稱一列，標準／現有數量／缺額同一列。 */
+  .table-wrap:has(> .holding-table) { overflow-x: visible; }
+  .holding-table thead { display: none; }
+  .holding-table, .holding-table tbody { display: block; }
+  .holding-table tr { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 6.5rem; gap: .3rem .6rem; align-items: center; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+  .holding-table th, .holding-table td { display: block; padding: 0; border: 0; }
+  .holding-table tr > th[scope="row"], .holding-table tr > td:last-child, .holding-table th[scope="rowgroup"] { grid-column: 1 / -1; }
+  .holding-table tr.section-row { padding: .45rem 0 0; }
+  .holding-table tr.holding-choice { padding: .5rem; }
+  .holding-table td.num:first-of-type::before { content: '標準 '; color: var(--muted); font-weight: 400; font-size: .8rem; }
+  .holding-table .holding-input { width: 100%; }
+  .holding-table td.changed { background: none; }
+  .holding-table td.changed .holding-input { background: var(--warn-bg); }
   .panel .kit-grid-scroll { overflow: auto; margin-inline: -.25rem; }
   /* 系統分級大清冊 */
   .grid-table .kit-content-col { width: 9.25rem; }

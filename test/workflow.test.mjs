@@ -66,9 +66,9 @@ test('介面可刪除未使用的清冊與建議量，已使用的資料須先�
   act('deleteRecommendation', { id: advice.id });
   assert.equal(act('dashboard').recommendations.some(entry => entry.id === advice.id), false);
   assert.equal(act('dashboard').demands.find(entry => entry.id === demand.id).recommendedQuantity, 2);
-  assert.throws(() => act('deleteCatalog', { table: 'Units', id: unit.id }), /需求填報/);
+  assert.throws(() => act('deleteCatalog', { table: 'Units', id: unit.id }), /舊需求紀錄/);
   act('deleteCatalog', { table: 'Equipment', id: product.id }, role.INSTRUCTOR);
-  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }), /需求填報/);
+  assert.throws(() => act('deleteCatalog', { table: 'Groups', id: group.id }), /舊需求紀錄/);
   const spare = act('saveCatalog', { table: 'Groups', name: '模擬未用群組', measure: '個', active: true });
   act('deleteCatalog', { table: 'Groups', id: spare.id });
   const board = act('dashboard');
@@ -172,7 +172,7 @@ test('系統分三級，含固定器材與擇一方案；分隊依建議等級�
   assert.throws(() => act('confirmPlan', { planId: plan.id, version: current.version }), /繩索救援鉤環」44 個，目前選品 43 個/);
   pick('equipment-carabiner', 44, 1200);
   assert.match(act('exportPlan', { planId: plan.id }), /"系統：模擬繩索救援系統／第3級（提拉方案：選項二）／模擬東區分隊","套","1"/);
-  assert.throws(() => act('deleteCatalog', { table: 'KitOptions', id: powered.id }), /需求填報/);
+  assert.throws(() => act('deleteCatalog', { table: 'KitOptions', id: powered.id }), /舊需求紀錄/);
   assert.throws(() => act('deleteCatalog', { table: 'KitParts', id: lift.id }), /組合選項/);
   assert.throws(() => act('deleteCatalog', { table: 'Groups', id: 'group-pulley' }), /組合選項/);
   assert.throws(() => act('deleteCatalog', { table: 'Kits', id: kit.id }), /系統內容/);
@@ -310,7 +310,7 @@ test('組合與擇一組合在大清冊一次儲存全部選項：新組合可�
   // 需求選用了手動滑輪組，該選項不可刪除，並指出是哪個選項。
   act('saveKitRecommendations', { changes: [{ unitId, kitId: kit.id, level: 3 }] }, role.INSTRUCTOR);
   act('saveDemand', { year, kitId: kit.id, quantity: 3, choices: { [part.id]: options[1].id } }, role.UNIT);
-  assert.throws(() => act('saveKitLayout', layout([{ id: options[0].id, name: '電動上升器組', items: power }]), role.INSTRUCTOR), /「提拉組合」的選項「手動滑輪組」已用於需求填報/);
+  assert.throws(() => act('saveKitLayout', layout([{ id: options[0].id, name: '電動上升器組', items: power }]), role.INSTRUCTOR), /「提拉組合」的選項「手動滑輪組」已用於舊需求紀錄/);
   // 刪掉沒用到的選項後只剩一個：回到組合，選項名稱同組合名稱，選項 ID 保留。
   act('saveKitLayout', layout([{ id: options[1].id, name: '手動滑輪組', items: manual }]), role.INSTRUCTOR);
   board = act('dashboard');
@@ -931,7 +931,8 @@ test('備份跨帳號保留業務 ID、重建附件 ID、驗證內容及禁止�
   assert.equal(to.act('restoreBackup', { content }).attachments, 1);
   assert.notEqual([...to.files.keys()][0], [...from.files.keys()][0]);
   assert.equal(to.act('dashboard').user.email, 'newadmin@example.invalid');
-  assert.equal(to.act('dashboard').recommendations.length, 3);
+  assert.deepEqual(to.act('dashboard').recommendations.length, from.act('dashboard').recommendations.length);
+  assert.deepEqual(to.act('dashboard').stocks, from.act('dashboard').stocks);
   assert.equal(to.act('downloadQuote', { quoteId }).base64, parsed.files[quoteId]);
 });
 
@@ -1823,4 +1824,34 @@ test('舊備份的器材仍有 refillName、refillMeasure 欄位時，還原後�
   const groups = to.act('dashboard').groups;
   assert.deepEqual(JSON.parse(groups.find(group => group.id === tape.id).consumables), [{ scope: 'REFILL', name: '膠帶', measure: '捲', battery: false }]);
   assert.ok(groups.every(group => !('refillName' in group) && !('refillMeasure' in group)));
+});
+
+test('現有數量填報：單位只填自己的現有數量，擇一組合依現有數量自動採用最接近備齊的選項並重算缺額', () => {
+  const { act } = fresh();
+  const kit = act('saveKit', { name: '模擬提拉系統', active: true }, role.INSTRUCTOR);
+  const lift = act('saveKitPart', { kitId: kit.id, name: '提拉方案', q1: 1, q2: 1, q3: 2 }, role.INSTRUCTOR);
+  const powered = act('saveKitOption', { partId: lift.id, name: '選項一', active: true,
+    items: [{ groupId: 'group-fan', quantity: 1 }, { groupId: 'group-light', quantity: 1 }] }, role.INSTRUCTOR);
+  const manual = act('saveKitOption', { partId: lift.id, name: '選項二', active: true, items: [{ groupId: 'group-pulley', quantity: 2 }] }, role.INSTRUCTOR);
+  act('saveRecommendation', { unitId, kitId: kit.id, quantity: 3 }, role.INSTRUCTOR);
+  const row = (board, groupId) => board.inventory.find(entry => entry.unitId === unitId && entry.groupId === groupId && !entry.scope);
+  // 都未填報時兩個選項缺額相同，依選項順序採用選項一。
+  let board = act('dashboard', {}, role.UNIT);
+  assert.equal(board.unitChoices[unitId][lift.id], powered.id);
+  assert.equal(row(board, 'group-fan').standard, 2);
+  assert.equal(row(board, 'group-fan').current, null);
+  const seeded = row(board, 'group-pulley')?.standard || 0;
+  assert.ok(seeded < 4);
+  // 分隊只能填自己的單位；填報後選項二已備齊，改以選項二計算，選項一的器材不再列入標準。
+  assert.throws(() => act('saveStocks', { entries: [{ unitId: 'unit-west', groupId: 'group-pulley', quantity: 4 }] }, role.UNIT), /無權|只能/);
+  act('saveStocks', { entries: [{ unitId, groupId: 'group-pulley', quantity: 3 }] }, role.UNIT);
+  board = act('dashboard', {}, role.UNIT);
+  assert.equal(board.unitChoices[unitId][lift.id], manual.id);
+  assert.deepEqual([row(board, 'group-pulley').standard, row(board, 'group-pulley').current, row(board, 'group-pulley').source], [4, 3, 'UNIT']);
+  assert.ok((row(board, 'group-fan')?.standard || 0) < 2);
+  // 推薦順序只在缺額相同時決定採用哪個選項。
+  act('saveStocks', { entries: [{ unitId, groupId: 'group-pulley', quantity: 2 }, { unitId, groupId: 'group-fan', quantity: 1 }, { unitId, groupId: 'group-light', quantity: 1 }] });
+  assert.equal(act('dashboard').unitChoices[unitId][lift.id], powered.id);
+  act('saveRanking', { partId: lift.id, order: [manual.id, powered.id] }, role.INSTRUCTOR);
+  assert.equal(act('dashboard').unitChoices[unitId][lift.id], manual.id);
 });
