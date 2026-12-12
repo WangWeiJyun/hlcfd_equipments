@@ -2154,6 +2154,38 @@ try {
   assert.equal(await longPage.locator('.panel', { hasText: '配發明細' }).locator('tbody tr:visible').count(), 65);
   await longPage.close();
 
+  // 現有數量填報：同一器材出現在多個組合與系統時只列一次（例如鉤環），在該列註明用於哪些組合與其他系統。
+  const sharedPage = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  sharedPage.on('pageerror', error => errors.push(error.message));
+  await sharedPage.goto(url + '/?role=ADMIN');
+  await sharedPage.evaluate(async () => {
+    const act = async (name, input) => {
+      const reply = await (await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, input, role: 'ADMIN' }) })).json();
+      if (!reply.ok) throw new Error(name + '：' + reply.error);
+      return reply.value;
+    };
+    const rope = await act('saveKit', { name: '模擬共用繩索系統', active: true });
+    await act('saveKitLayout', { kitId: rope.id, parts: [
+      { name: '模擬行進組', q1: 1, q2: 1, q3: 1, items: [{ groupId: 'group-carabiner', quantity: 2 }] },
+      { name: '模擬提拉組', q1: 1, q2: 1, q3: 1, items: [{ groupId: 'group-pulley', quantity: 1 }, { groupId: 'group-carabiner', quantity: 3 }] },
+      { name: '模擬確保組', q1: 1, q2: 1, q3: 1, items: [{ groupId: 'group-carabiner', quantity: 4 }] }] });
+    const water = await act('saveKit', { name: '模擬共用水域系統', active: true });
+    await act('saveKitLayout', { kitId: water.id, parts: [
+      { name: '模擬拋繩組', q1: 1, q2: 1, q3: 1, items: [{ groupId: 'group-carabiner', quantity: 1 }, { groupId: 'group-rope', quantity: 1 }] }] });
+    await act('saveKitRecommendations', { changes: [{ unitId: 'unit-east', kitId: rope.id, level: 1 }, { unitId: 'unit-east', kitId: water.id, level: 1 }] });
+  });
+  await sharedPage.goto(url + '/?role=UNIT');
+  await sharedPage.getByRole('navigation').getByRole('button', { name: '現有數量填報' }).click();
+  const sharedTable = sharedPage.locator('.holding-table');
+  const carabinerRows = sharedTable.getByRole('row').filter({ has: sharedPage.locator('th[scope="row"]', { hasText: '繩索救援鉤環' }) });
+  await carabinerRows.first().waitFor();
+  assert.equal(await carabinerRows.count(), 1);
+  assert.equal(await sharedPage.getByLabel('繩索救援鉤環現有數量', { exact: true }).count(), 1);
+  assert.match(await carabinerRows.innerText(), /模擬行進組、模擬提拉組、模擬確保組\s*其他系統也需要：模擬共用水域系統/);
+  assert.equal(await sharedTable.getByText('同一項，在', { exact: false }).count(), 0);
+  await sharedTable.getByRole('rowgroup').filter({ hasText: '模擬共用水域系統' }).getByText('繩索救援繩').waitFor();
+  await sharedPage.close();
+
   const forged = await fetch(url + '/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: 'fem-demo=' + randomBytes(18).toString('hex') },
