@@ -1358,7 +1358,7 @@ try {
     if (!signedIn || token !== session) return {ok: false, login: true, error: '請使用登記信箱的驗證碼登入。'};
     if (name === 'saveProfile') {
       assert.equal(input.fullName, '模擬教官');
-      assert.equal(input.jobTitle, '教官');
+      assert.equal(input.jobTitle, '科長');
       Object.assign(dashboard.user, {fullName: input.fullName, jobTitle: input.jobTitle});
       return {ok: true, value: {fullName: input.fullName, jobTitle: input.jobTitle}, board: dashboard};
     }
@@ -1412,7 +1412,9 @@ try {
   // 本人設定姓名與職稱後，頁首改顯示姓名。
   await pilotPage.getByText('尚未設定姓名。').waitFor();
   await pilotPage.getByLabel('姓名', {exact: true}).fill('模擬教官');
-  await pilotPage.getByLabel('職稱（選填）').fill('教官');
+  const titleSelect = pilotPage.locator('#profile-name select[name="jobTitle"]');
+  assert.deepEqual(await titleSelect.locator('option').allTextContents(), ['（未設定）', '秘書', '科長', '科員', '大隊長', '副大隊長', '分隊長', '小隊長', '隊員']);
+  await titleSelect.selectOption('科長');
   await pilotPage.getByRole('button', {name: '儲存姓名與職稱'}).click();
   await pilotPage.getByRole('status').getByText('姓名與職稱已儲存。').waitFor();
   assert.equal(await pilotPage.locator('#identity').getByText('模擬教官').count(), 1);
@@ -1460,7 +1462,8 @@ try {
     await pilotPage.getByRole('heading', {name: '確認單位與個人資料'}).waitFor();
     await pilotPage.getByText(unitName, {exact: true}).waitFor();
     await pilotPage.getByLabel('姓名', {exact: true}).fill('模擬同仁');
-    await pilotPage.getByLabel('職稱', {exact: true}).fill('隊員');
+    assert.deepEqual(await pilotPage.locator('#signup-profile select[name="jobTitle"]').locator('option').allTextContents(), ['請選擇職稱', '秘書', '科長', '科員', '大隊長', '副大隊長', '分隊長', '小隊長', '隊員']);
+    await pilotPage.locator('#signup-profile select[name="jobTitle"]').selectOption('隊員');
     await pilotPage.getByRole('button', {name: '確認並送出申請'}).click();
   };
   await register('unit-east', 'wait@example.invalid', '模擬東區分隊');

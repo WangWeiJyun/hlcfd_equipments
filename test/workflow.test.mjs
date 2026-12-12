@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { FEM, demoEnvironment, demoPdf, demoRoles, memoryEnvironment } from '../scripts/model.mjs';
 
 const year = 2026;
@@ -1604,7 +1605,7 @@ test('自行申請預設需管理員核准：待審核帳號不能使用，核�
   assert.equal(JSON.stringify(act('dashboard', {}, role.INSTRUCTOR).settings), '{}');
   const data = runtime.read();
   const ctx = { user: { email: 'pending@example.invalid', role: 'SIGNUP' }, now: new Date().toISOString(), id: () => 'signup-' + Math.random().toString(36).slice(2) };
-  assert.equal(FEM.signup(data, ctx, { email: 'pending@example.invalid', unitId: 'unit-west', fullName: '模擬同仁', jobTitle: '隊員' }).pending, true);
+  assert.equal(FEM.signup(data, ctx, { email: 'pending@example.invalid', unitId: 'unit-west', fullName: '模擬同仁', jobTitle: '科員' }).pending, true);
   runtime.write(null, data);
   assert.throws(() => act('dashboard', {}, 'pending@example.invalid'), /無權/);
   assert.throws(() => act('approveUser', { email: 'pending@example.invalid' }, role.INSTRUCTOR), /無權/);
@@ -1745,8 +1746,10 @@ test('每個帳號可自行設定姓名與職稱，只改自己的帳號', () =>
   const { act } = fresh();
   assert.throws(() => act('saveProfile', { fullName: '  ', jobTitle: '' }, role.UNIT), /姓名必須為 1 至 80 個字元/);
   assert.throws(() => act('saveProfile', { fullName: '模'.repeat(81) }, role.VIEWER), /姓名/);
-  same([act('saveProfile', { fullName: ' 模擬隊員 ', jobTitle: '小隊長' }, role.UNIT)], [{ fullName: '模擬隊員', jobTitle: '小隊長' }]);
-  same([act('dashboard', {}, role.UNIT).user.fullName, act('dashboard', {}, role.UNIT).user.jobTitle], ['模擬隊員', '小隊長']);
+  // 職稱只能從選單選擇。
+  assert.throws(() => act('saveProfile', { fullName: '模擬隊員', jobTitle: '技正' }, role.UNIT), /職稱請從選單選擇：秘書、科長、科員、大隊長、副大隊長、分隊長、小隊長、隊員/);
+  same([act('saveProfile', { fullName: ' 模擬隊員 ', jobTitle: '科員' }, role.UNIT)], [{ fullName: '模擬隊員', jobTitle: '科員' }]);
+  same([act('dashboard', {}, role.UNIT).user.fullName, act('dashboard', {}, role.UNIT).user.jobTitle], ['模擬隊員', '科員']);
   // 職稱可清空；角色與單位不受影響，其他帳號不變。
   act('saveProfile', { fullName: '模擬隊員', jobTitle: '', role: 'ADMIN', unitId: 'unit-west' }, role.UNIT);
   const users = act('dashboard').users;
@@ -1757,6 +1760,23 @@ test('每個帳號可自行設定姓名與職稱，只改自己的帳號', () =>
   act('saveProfile', { fullName: '模擬管理員（視角）', viewAs: { role: 'UNIT', unitId: 'unit-west' } });
   same([act('dashboard').user.fullName, act('dashboard', {}, role.UNIT).user.fullName], ['模擬管理員（視角）', '模擬隊員']);
   assert.equal(act('dashboard').audit[0].action, 'SAVE_PROFILE');
+});
+
+test('職稱由選單選擇，舊帳號的清單外職稱可原樣保留', () => {
+  const { act, runtime } = fresh();
+  assert.deepEqual([...FEM.jobTitles], ['秘書', '科長', '科員', '大隊長', '副大隊長', '分隊長', '小隊長', '隊員']);
+  const client = readFileSync(new URL('../apps-script/Client.html', import.meta.url), 'utf8');
+  assert.match(client, /const jobTitles = \['秘書', '科長', '科員', '大隊長', '副大隊長', '分隊長', '小隊長', '隊員'\];/);
+  assert.throws(() => act('saveUser', { email: 'coach@example.invalid', active: true, role: 'INSTRUCTOR', jobTitle: '教官' }), /職稱請從選單選擇/);
+  assert.equal(act('saveUser', { email: 'coach@example.invalid', active: true, role: 'INSTRUCTOR', jobTitle: '大隊長' }).jobTitle, '大隊長');
+  // 選單改版前填的職稱：未變更時保留，改成其他清單外職稱則拒絕。
+  const data = runtime.read();
+  Object.assign(data.Users.find(user => user.email === role.UNIT), { fullName: '模擬舊帳號', jobTitle: '技正' });
+  runtime.write(null, data);
+  assert.equal(act('saveProfile', { fullName: '模擬舊帳號改名', jobTitle: '技正' }, role.UNIT).jobTitle, '技正');
+  assert.equal(act('saveUser', { email: role.UNIT, active: true, role: 'UNIT', unitId: 'unit-east', jobTitle: '技正' }).jobTitle, '技正');
+  assert.throws(() => act('saveProfile', { fullName: '模擬舊帳號', jobTitle: '技士' }, role.UNIT), /職稱請從選單選擇/);
+  assert.equal(act('saveProfile', { fullName: '模擬舊帳號', jobTitle: '科長' }, role.UNIT).jobTitle, '科長');
 });
 
 // 最小的 JPEG 檔頭；伺服器只核對檔頭與大小，影像內容由瀏覽器產生。

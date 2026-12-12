@@ -213,6 +213,17 @@ const FEM = (() => {
     return sizes.join('、');
   }
 
+  // 職稱固定由選單選擇；Client.html 的 jobTitles 須保持相同。舊帳號原有的其他職稱可保留不變，但不能改成清單外的職稱。
+  const jobTitles = ['秘書', '科長', '科員', '大隊長', '副大隊長', '分隊長', '小隊長', '隊員'];
+  function jobTitleOf(value, previous = '', required = false) {
+    const title = value === undefined || value === null ? '' : String(value).trim();
+    if (!title) {
+      ensure(!required, '請選擇職稱。');
+      return '';
+    }
+    ensure(jobTitles.includes(title) || title === previous, '職稱請從選單選擇：' + jobTitles.join('、') + '。');
+    return title;
+  }
   const optionalText = (value, field, max) => value === undefined || value === null || String(value).trim() === '' ? '' : label(String(value), field, max);
   // 品項識別：有品牌與型號時以「品牌＋型號」為準，否則以名稱為準。
   const equipmentKey = item => item.brand && item.model ? 'B:' + item.brand + '\u0000' + item.model : item.name ? 'N:' + item.name : '';
@@ -841,7 +852,7 @@ const FEM = (() => {
     const entry = { email: address, role: input.role, unitId, active: enabled, pending: false, accountUnitId,
       pendingEmail: previous?.pendingEmail || '', authEpoch: newScope ? context.id() : previous.authEpoch || '',
       accountId: previous?.accountId || context.id(), fullName: optionalText(input.fullName ?? previous?.fullName, '姓名', 80),
-      jobTitle: optionalText(input.jobTitle ?? previous?.jobTitle, '職稱', 80) };
+      jobTitle: jobTitleOf(input.jobTitle ?? previous?.jobTitle, previous?.jobTitle) };
     if (previous && membershipUnit(previous) !== accountUnitId) {
       rejectOutstandingTransfer(data, entry, context);
       if (accountUnitId) {
@@ -1586,7 +1597,7 @@ const FEM = (() => {
     const user = data.Users.find(entry => entry.email === context.user.email);
     ensure(user, '查無此帳號。');
     user.fullName = label(input.fullName, '姓名', 80);
-    user.jobTitle = optionalText(input.jobTitle, '職稱', 80);
+    user.jobTitle = jobTitleOf(input.jobTitle, user.jobTitle);
     if (!user.accountId) user.accountId = context.id();
     audit(data, context, 'SAVE_PROFILE', user.email);
     return { fullName: user.fullName, jobTitle: user.jobTitle };
@@ -1670,7 +1681,7 @@ const FEM = (() => {
   function signup(data, context, input) {
     const { email: address, unitId, unitName } = signupCheck(data, input);
     const fullName = label(input.fullName, '姓名', 80);
-    const jobTitle = label(input.jobTitle, '職稱', 80);
+    const jobTitle = jobTitleOf(input.jobTitle, '', true);
     const pending = signupApproval(data);
     const user = { email: address, role: 'UNIT', unitId, active: !pending, pending,
       authEpoch: context.id(), accountId: context.id(), fullName, jobTitle };
@@ -2106,6 +2117,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, retiredColumns, adoptRetired, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, rankingOf, saveRanking, photoLimit, photoMax, photoName, photoTarget, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, saveProfile, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveCatalogBatch, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, saveProfile, jobTitles, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveCatalogBatch, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();
