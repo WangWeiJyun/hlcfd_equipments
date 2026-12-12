@@ -1579,6 +1579,47 @@
       '</details>';
   }
 
+  // 同一列的配發項目與各級明細逐項對齊：左欄每組內容與各級清單的第 n 項在同一水平線（例如咬繩器）。
+  // 各格名稱、組數等標題高度不同，項目名稱也可能換行，因此量測後把清單起點與每一項的高度補成同一列中最高者。
+  function alignKitRow(tr) {
+    const cells = [...tr.cells].map(cell => [...cell.querySelectorAll('.kit-item-list')].filter(list => list.closest('tr') === tr));
+    cells.flat().forEach(list => { list.style.marginTop = ''; [...list.children].forEach(item => { item.style.minHeight = ''; }); });
+    if (getComputedStyle(tr).display !== 'table-row') return;
+    const visible = list => list.offsetParent !== null && list.getClientRects().length > 0;
+    const shown = cells.map(lists => lists.filter(visible));
+    const count = Math.max(0, ...shown.map(lists => lists.length));
+    // 只對齊清單數相同的格子（數量為 0 的級數顯示「—」，不占用清單）。
+    const peers = shown.filter(lists => lists.length === count);
+    if (peers.length < 2) return;
+    for (let index = 0; index < count; index++) {
+      const lists = peers.map(entry => entry[index]);
+      const top = Math.max(...lists.map(list => list.getBoundingClientRect().top));
+      lists.forEach(list => {
+        const gap = top - list.getBoundingClientRect().top;
+        if (gap > 0.5) list.style.marginTop = (parseFloat(getComputedStyle(list).marginTop) || 0) + gap + 'px';
+      });
+      const length = Math.max(...lists.map(list => list.children.length));
+      for (let line = 0; line < length; line++) {
+        const items = lists.map(list => list.children[line]).filter(Boolean);
+        const height = Math.max(...items.map(item => item.getBoundingClientRect().height));
+        items.forEach(item => { if (height - item.getBoundingClientRect().height > 0.5) item.style.minHeight = height + 'px'; });
+      }
+    }
+  }
+  const alignKitTable = table => table.querySelectorAll('tbody > tr').forEach(alignKitRow);
+  // 視窗寬度、展開收合或字型載入改變版面時重新對齊；對齊本身只補高度，重算結果相同，不會反覆觸發。
+  const kitAligners = new WeakMap();
+  function watchKitTable(table) {
+    if (kitAligners.has(table)) return;
+    let frame = 0;
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => alignKitTable(table)); };
+    kitAligners.set(table, schedule);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(table);
+    document.fonts?.ready.then(schedule);
+    schedule();
+  }
+  const realignKitRow = row => { const table = row?.closest('table.grid-table'); if (table) kitAligners.get(table)?.(); };
+
   const closedKits = () => { try { return JSON.parse(localStorage.getItem('fem-closed-kits') || '[]'); } catch { return []; } };
   function bindKitGrids() {
     document.querySelectorAll('details.kit-grid-card').forEach(card => card.addEventListener('toggle', () => {
@@ -1588,6 +1629,7 @@
       else closed.add(card.dataset.kit);
       try { localStorage.setItem('fem-closed-kits', JSON.stringify([...closed])); } catch { /* 無法儲存時只影響本次瀏覽。 */ }
     }));
+    document.querySelectorAll('table.grid-table').forEach(watchKitTable);
     document.querySelectorAll('form[id^="grid-"]').forEach(grid => {
       const kitId = grid.id.slice(5);
       const body = grid.querySelector('tbody');
@@ -2042,6 +2084,7 @@
           row.querySelector('td[data-level="' + level + '"] .level-detail').innerHTML = row.dataset.group ? levelDetail(part, level, row.dataset.measure) : basisNote(part, level, '組') +
             (blocks ? blockDetail(blocks, part['q' + level], part.basis) : '');
         });
+        realignKitRow(row);
       };
       // 組合列的各選項區塊：名稱、啟用、備註與每組內容；只有一個區塊時就是組合。
       const blocksOf = row => [...row.querySelectorAll('[data-option-block]')].map(block => ({ id: block.dataset.optionId || '',
