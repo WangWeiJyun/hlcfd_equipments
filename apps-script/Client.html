@@ -8,6 +8,8 @@
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = taipeiDate.format(new Date());
   const currentYear = Number(today.slice(0, 4));
+  // 職稱選單，須與 Domain.js 的 jobTitles 相同。
+  const jobTitles = ['秘書', '科長', '科員', '大隊長', '副大隊長', '分隊長', '小隊長', '隊員'];
   const roleLabels = { ADMIN: '系統管理員', INSTRUCTOR: '教官團', PROCUREMENT: '採購承辦人', UNIT: '單位填報人', VIEWER: '唯讀查詢人' };
   const tabs = { overview: '總覽', catalog: '器材主清冊', kits: '系統分級', personal: '個人裝備', recommendations: '建議配發量', map: '戰力地圖', holdings: '現有數量填報', stock: '器材現況', procurement: '採購選品', quotes: 'PDF 估價單', history: '配發紀錄', settings: '帳號與備份', profile: '我的帳號' };
   // 導覽圖示（手機底部分頁列與桌機側欄共用）。
@@ -194,6 +196,10 @@
   const select = (name, caption, options, selected, prompt, required = true) => '<label>' + text(caption) + '<select name="' + name + '"' +
     (required ? ' required' : '') + (options.some(([, , fields]) => fields !== undefined) ? ' data-equipment-select' : '') + '>' +
     (prompt ? option(prompt, '', selected) : '') + options.map(([value, title, fields]) => option(title, value, selected, fields)).join('') + '</select></label>';
+  // 職稱下拉選單：舊帳號的清單外職稱列為「（原職稱）」選項，儲存時保留。
+  const jobTitleSelect = (current, required, caption = '職稱') => select('jobTitle', caption,
+    [...jobTitles.map(title => [title, title]), ...(current && !jobTitles.includes(current) ? [[current, current + '（原職稱）']] : [])],
+    current || '', required ? '請選擇職稱' : '（未設定）', required);
   const enabled = value => '<label class="inline"><input type="checkbox" name="active" ' + (value ? 'checked' : '') + '>啟用</label>';
   const form = (id, content) => '<form id="' + id + '">' + content + '</form>';
   // 手機寬度下表格改為卡片，每格前面顯示欄名（aria-hidden，避免螢幕報讀重複）。
@@ -440,7 +446,7 @@
       '<div class="buttons">' + btn('驗證信箱', 'primary') + action('重新寄送驗證碼', 'signupResend', '') + edit + '</div>');
     const profileFields = form('signup-profile', confirmation +
       input('fullName', '姓名', '', 'text', 'required maxlength="80" autocomplete="name"') +
-      input('jobTitle', '職稱', '', 'text', 'required maxlength="80" autocomplete="organization-title"') +
+      jobTitleSelect('', true) +
       '<div class="buttons">' + btn('確認並送出申請', 'primary') + edit + '</div>');
     const screens = { unit: ['申請帳號', first, 'unitId'], code: ['驗證信箱', second, 'code'],
       profile: ['確認單位與個人資料', profileFields, 'fullName'] };
@@ -4529,7 +4535,7 @@
       ]), '目前沒有待審核的單位變更。'));
     const accounts = panel('帳號與角色', form('user-form', group(input('email', '電子信箱（建議用 Gmail）', entry?.email, 'email', 'required maxlength="254"' + (entry ? ' readonly' : '')) +
       input('fullName', '姓名', entry?.fullName, 'text', 'maxlength="80"') +
-      input('jobTitle', '職稱', entry?.jobTitle, 'text', 'maxlength="80"') +
+      jobTitleSelect(entry?.jobTitle, false) +
       select('role', '角色', Object.entries(roleLabels), role) +
       '<div id="user-unit" ' + (role === 'UNIT' ? '' : 'hidden') + '>' +
       select('unitId', '填報單位', unitOptions(entry?.unitId), entry?.unitId, '選擇消防單位') + '</div>' +
@@ -4831,7 +4837,7 @@
     const account = panel('個人帳號', stack('<dl><dt>登記信箱</dt><dd>' + text(user.email) +
       '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>' +
       form('profile-name', group(input('fullName', '姓名', user.fullName, 'text', 'required maxlength="80" autocomplete="name"') +
-        input('jobTitle', '職稱（選填）', user.jobTitle, 'text', 'maxlength="80" autocomplete="organization-title"')) +
+        jobTitleSelect(user.jobTitle, false, '職稱（選填）')) +
         '<div class="buttons">' + btn('儲存姓名與職稱', 'primary') + '</div>') +
       (user.fullName ? '' : help('尚未設定姓名。設定後，頁首與管理員的帳號名單會顯示您的姓名。'))));
     const history = state.data.myUnitTransfers || [];
