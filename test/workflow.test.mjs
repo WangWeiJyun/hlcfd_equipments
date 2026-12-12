@@ -1741,6 +1741,24 @@ test('系統管理員可直接變更自己的所屬單位，不必審核也不�
   assert.throws(() => act('requestUnitTransfer', { unitId: 'unit-west' }), /不同的單位/);
 });
 
+test('每個帳號可自行設定姓名與職稱，只改自己的帳號', () => {
+  const { act } = fresh();
+  assert.throws(() => act('saveProfile', { fullName: '  ', jobTitle: '' }, role.UNIT), /姓名必須為 1 至 80 個字元/);
+  assert.throws(() => act('saveProfile', { fullName: '模'.repeat(81) }, role.VIEWER), /姓名/);
+  same([act('saveProfile', { fullName: ' 模擬隊員 ', jobTitle: '小隊長' }, role.UNIT)], [{ fullName: '模擬隊員', jobTitle: '小隊長' }]);
+  same([act('dashboard', {}, role.UNIT).user.fullName, act('dashboard', {}, role.UNIT).user.jobTitle], ['模擬隊員', '小隊長']);
+  // 職稱可清空；角色與單位不受影響，其他帳號不變。
+  act('saveProfile', { fullName: '模擬隊員', jobTitle: '', role: 'ADMIN', unitId: 'unit-west' }, role.UNIT);
+  const users = act('dashboard').users;
+  const unit = users.find(user => user.email === role.UNIT);
+  same([unit.jobTitle, unit.role, unit.unitId, users.find(user => user.email === role.INSTRUCTOR).fullName || ''], ['', 'UNIT', 'unit-east', '']);
+  // 系統管理員切換視角時，仍只改自己的帳號。
+  act('saveProfile', { fullName: '模擬管理員' }, role.ADMIN);
+  act('saveProfile', { fullName: '模擬管理員（視角）', viewAs: { role: 'UNIT', unitId: 'unit-west' } });
+  same([act('dashboard').user.fullName, act('dashboard', {}, role.UNIT).user.fullName], ['模擬管理員（視角）', '模擬隊員']);
+  assert.equal(act('dashboard').audit[0].action, 'SAVE_PROFILE');
+});
+
 // 最小的 JPEG 檔頭；伺服器只核對檔頭與大小，影像內容由瀏覽器產生。
 const demoJpeg = () => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.from('mock photo'), Buffer.from([0xFF, 0xD9])]);
 

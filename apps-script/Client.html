@@ -4827,10 +4827,13 @@
       return names.join('／');
     };
     const current = directory.get(user.membershipUnitId);
-    const account = panel('個人帳號', '<dl><dt>登記信箱</dt><dd>' + text(user.email) +
-      (user.fullName ? '</dd><dt>姓名</dt><dd>' + text(user.fullName) : '') +
-      (user.jobTitle ? '</dd><dt>職稱</dt><dd>' + text(user.jobTitle) : '') +
-      '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>');
+    // 姓名與職稱由本人自行修改；姓名顯示在頁首，未填時顯示登記信箱。
+    const account = panel('個人帳號', stack('<dl><dt>登記信箱</dt><dd>' + text(user.email) +
+      '</dd><dt>所屬單位</dt><dd>' + text(current ? unitPath(current) : '未指定') + '</dd></dl>' +
+      form('profile-name', group(input('fullName', '姓名', user.fullName, 'text', 'required maxlength="80" autocomplete="name"') +
+        input('jobTitle', '職稱（選填）', user.jobTitle, 'text', 'maxlength="80" autocomplete="organization-title"')) +
+        '<div class="buttons">' + btn('儲存姓名與職稱', 'primary') + '</div>') +
+      (user.fullName ? '' : help('尚未設定姓名。設定後，頁首與管理員的帳號名單會顯示您的姓名。'))));
     const history = state.data.myUnitTransfers || [];
     const destinations = [...directory.values()].filter(unit => unit.active && unit.id !== user.membershipUnitId);
     // 系統管理員的所屬單位直接生效；切換視角時要回到管理員才能變更。
@@ -4894,7 +4897,7 @@
     quotes: '一份 PDF 可關聯多項品項，每項品項也可掛載多份估價單。可填各品項的估價單價，作為最新價格。',
     history: '查詢已登錄的採購配發紀錄，登錄錯誤時可刪除。',
     settings: '指派帳號權限、管理備份並查閱異動。',
-    profile: '查看所屬單位並申請調任或變更信箱；系統管理員可直接變更所屬單位。'
+    profile: '設定姓名與職稱、查看所屬單位並申請調任或變更信箱；系統管理員可直接變更所屬單位。'
   };
 
   const canSwitchView = () => Boolean(state.data?.user && (state.data.user.role === 'ADMIN' || state.data.user.viewing));
@@ -4973,8 +4976,10 @@
     $('#environment').textContent = environment === 'DEV' ? '開發環境 · 模擬資料' : '正式環境';
     $('#environment').hidden = false;
     const roleText = roleLabels[user.role] + (user.viewing ? '視角' : '');
-    $('#identity').innerHTML = '<b>' + text(roleText) + '</b>' + text(user.email);
-    $('#account').innerHTML = '<span class="account-role">' + text(roleText) + '</span><span class="account-email">' + text(user.email) + '</span>' +
+    // 頁首顯示姓名（未設定時為登記信箱），滑鼠停留可看到信箱。
+    const displayName = user.fullName || user.email;
+    $('#identity').innerHTML = '<b>' + text(roleText) + '</b><span title="' + text(user.email) + '">' + text(displayName) + '</span>';
+    $('#account').innerHTML = '<span class="account-role">' + text(roleText) + '</span><span class="account-email" title="' + text(user.email) + '">' + text(displayName) + '</span>' +
       (canSwitchView() ? '<button type="button" class="btn small" data-view-open aria-expanded="' + viewOpen + '" aria-controls="view-bar">切換視角</button>' : '') +
       (signedIn ? '<button type="button" class="btn small" data-logout>登出</button>' : '');
     if (canSwitchView()) $('#identity').insertAdjacentHTML('beforeend', '<button type="button" class="btn small" data-view-open aria-expanded="' + viewOpen + '" aria-controls="view-bar">切換視角</button>');
@@ -5709,6 +5714,7 @@
     bind('email-change-verify', f => save('emailChangeVerify', {
       newEmail: verifiedTarget, currentCode: f.get('currentCode'), newCode: f.get('newCode')
     }, '信箱變更申請已送出，等待管理員審核。'));
+    bind('profile-name', f => save('saveProfile', { fullName: f.get('fullName'), jobTitle: f.get('jobTitle') }, '姓名與職稱已儲存。'));
     bind('unit-transfer-request', f => save('requestUnitTransfer', { unitId: f.get('unitId') }, isAdmin() ? '所屬單位已變更。' : '單位變更已送出，等待管理員審核。'));
     const count = value => value === '' || value === null ? '' : Number(value);
     bindUnitTable();
