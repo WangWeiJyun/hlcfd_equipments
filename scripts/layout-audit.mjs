@@ -251,6 +251,9 @@ async function seed(page) {
     };
     const kit = await act('saveKit', { name: '版面稽核模擬系統', active: true, tag: '繩索救援' });
     await act('saveKitPart', { kitId: kit.id, groupId: 'group-rope', q1: 2, q2: 3, q3: 4 });
+    // 沒有參考單價的器材：每套估算價格下方以清單逐項列出「未含無單價」。
+    const unpriced = await act('saveCatalog', { table: 'Groups', name: '版面稽核無單價器材', measure: '個', active: true, tags: ['繩索救援'] });
+    await act('saveKitPart', { kitId: kit.id, groupId: unpriced.id, q1: 1, q2: 1, q3: 2 });
     const set = await act('saveKitPart', { kitId: kit.id, name: '版面稽核固定組合', q1: 1, q2: 2, q3: 2 });
     await act('saveKitOption', { partId: set.id, name: '內容', active: true, items: [{ groupId: 'group-carabiner', quantity: 4 }, { groupId: 'group-pulley', quantity: 2 }, { groupId: 'group-rope', quantity: 2, length: 50, colorCoded: true }] });
     const choice = await act('saveKitPart', { kitId: kit.id, name: '版面稽核擇一組合', q1: 0, q2: 1, q3: 2 });
