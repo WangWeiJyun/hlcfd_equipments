@@ -407,7 +407,11 @@ details.kit-grid-card[open] > summary { margin-bottom: .6rem; }
 .grid-table tr.price-row th, .grid-table tr.price-row td { border-top: 2px solid var(--border); vertical-align: top; white-space: normal; }
 .grid-table tr.price-row th small { display: block; color: var(--muted); font-weight: 400; font-size: .76rem; }
 .price-range { display: block; font-size: .95rem; color: var(--ink); }
-.price-note { display: block; color: var(--warn); font-size: .75rem; }
+/* 未含無單價、另依人數：虛線隔開，標題用橘色標籤，器材逐項一行列出。 */
+.price-note { margin-top: .4rem; padding-top: .35rem; border-top: 1px dashed var(--border); color: #314644; font-size: .76rem; font-weight: 400; line-height: 1.4; }
+.price-note-title { display: inline-block; padding: 0 .4rem; border-radius: 999px; background: var(--warn-bg); color: var(--warn); font-weight: 650; }
+.price-note-list { display: grid; gap: .12rem; margin: .25rem 0 0; padding: 0 0 0 1rem; list-style: disc; }
+.price-note-list li { overflow-wrap: anywhere; }
 /* 等級定義：標題下方一列，說明各級代表的能力。 */
 .grid-table tr.level-def th, .grid-table tr.level-def td { font-size: .82rem; font-weight: 400; white-space: pre-wrap; vertical-align: top; text-align: left; color: #314644; border-bottom: 2px solid var(--border); }
 .grid-table tr.level-def th { font-weight: 650; color: var(--ink); }

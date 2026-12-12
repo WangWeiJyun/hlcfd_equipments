@@ -1505,14 +1505,16 @@
     return result;
   }
   const priceRange = estimate => !estimate.high ? '未設定單價' : estimate.low === estimate.high ? money(estimate.low) : money(estimate.low) + '～' + amt(estimate.high);
-  const estimateNotes = estimate => [estimate.perPeople.length ? '另依人數：' + estimate.perPeople.join('、') : '',
-    estimate.missing.size ? '未含無單價：' + [...estimate.missing].join('、') : ''].filter(Boolean);
+  // 估算未涵蓋的器材：標題以標籤顯示，器材逐項一行列出，與上方價格明顯區隔。
+  const estimateNotes = estimate => [estimate.perPeople.length ? ['另依人數', estimate.perPeople] : null,
+    estimate.missing.size ? ['未含無單價', [...estimate.missing]] : null].filter(Boolean);
   function priceRow(kit, canEdit) {
     const levels = [1, 2, 3].map(level => [level, kitEstimate(kit.id, level)]);
     if (!partsOf(kit.id).length) return '';
     return '<tfoot><tr class="price-row"><th scope="row">每套估算價格<small>依參考單價；選用不同型號或組合時落在此區間' + (canEdit ? '，儲存後更新' : '') + '</small></th>' +
       levels.map(([level, estimate]) => '<td data-level="' + level + '"><b class="price-range">' + text(priceRange(estimate)) + '</b>' +
-        estimateNotes(estimate).map(note => '<small class="price-note">' + text(note) + '</small>').join('') + '</td>').join('') + '</tr></tfoot>';
+        estimateNotes(estimate).map(([title, names]) => '<div class="price-note"><span class="price-note-title">' + text(title) + '</span><ul class="price-note-list" role="list">' +
+          names.map(name => '<li>' + text(name) + '</li>').join('') + '</ul></div>').join('') + '</td>').join('') + '</tr></tfoot>';
   }
   function copySetPicker(kitId) {
     const activeGroups = new Set(state.data.groups.filter(group => group.active).map(group => group.id));
