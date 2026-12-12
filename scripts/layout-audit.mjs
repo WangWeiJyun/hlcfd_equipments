@@ -134,6 +134,25 @@ function inspect() {
     }
   }
 
+  // 4b. 系統分級大清冊：同一列左欄每組內容與各級明細的第 n 項在同一水平線（例如咬繩器各欄同一行）；數量為 0 顯示「—」的格子不比較。
+  for (const tr of document.querySelectorAll('table.grid-table tbody > tr')) {
+    if (!shown(tr) || getComputedStyle(tr).display !== 'table-row') continue;
+    const cells = [...tr.cells].map(cell => [...cell.querySelectorAll('.kit-item-list')].filter(list => list.closest('tr') === tr && shown(list)));
+    const count = Math.max(0, ...cells.map(lists => lists.length));
+    const peers = cells.filter(lists => count && lists.length === count);
+    for (let index = 0; index < count && peers.length > 1; index++) {
+      const lists = peers.map(entry => entry[index]);
+      const length = Math.min(...lists.map(list => list.children.length));
+      for (let line = 0; line < length; line++) {
+        const tops = lists.map(list => list.children[line].getBoundingClientRect().top);
+        if (Math.max(...tops) - Math.min(...tops) > tolerance) {
+          issues.add('大清冊配發項目與各級明細沒有逐項對齊：' + describe(lists[0].children[line]) + ' 相差 ' + Math.round(Math.max(...tops) - Math.min(...tops)) + 'px');
+          break;
+        }
+      }
+    }
+  }
+
   // 5. 不超出容器：元素不得超出所屬面板或捲動容器，整頁不得橫向捲動。
   const clipOf = element => {
     for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {

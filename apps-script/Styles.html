@@ -356,7 +356,8 @@ body.drag-active { -webkit-user-select: none; user-select: none; cursor: grabbin
 .grid-table .choice-row th { background: var(--kind-bg); }
 .grid-table .option-row th { font-weight: 500; padding-left: 1.2rem; background: #fbfaff; }
 .grid-table .option-row small, .grid-table th small.muted { display: block; font-weight: 400; }
-.grid-table .option-cell { color: #314644; font-size: .86rem; white-space: normal; }
+/* 擇一選項的各級明細與左欄每組內容同字級，逐項對齊時同一列文字高度一致。 */
+.grid-table .option-cell { color: #314644; font-size: .78rem; white-space: normal; }
 .grid-table .option-row .buttons { margin-top: .3rem; }
 .grid-table .row-handle { width: 30px; height: 30px; margin: 0 .35rem .2rem 0; vertical-align: middle; font-size: .95rem; }
 .grid-table tr.row-dragging th, .grid-table tr.row-dragging td { background: var(--accent-soft); }
@@ -888,7 +889,7 @@ b.spare { color: var(--label); }
   .grid-table th, .grid-table td { padding: .45rem .3rem; }
   .grid-table .level-input { width: 54px; padding: .3rem .35rem; }
   .grid-table .choice-name { min-width: 0; }
-  .grid-table .option-cell { min-width: 0; font-size: .8rem; }
+  .grid-table .option-cell { min-width: 0; }
   .grid-table .option-row th { padding-left: .5rem; }
   .grid-table.grid-view th, .grid-table.grid-view td { padding: .35rem .3rem; }
   .item-handle { display: none; }
