@@ -3161,15 +3161,27 @@
     const shown = new Map();
     const sections = [];
     let section = '';
-    // 同一項只在第一次出現的地方填寫，之後出現時標示在哪裡填。
+    // 同一項只列一次：第一次出現的列可填寫，之後在其他組合或系統出現時不再另列，改在第一列註明用途（例如鉤環同時用於多個組合）。
+    // 擇一組合的選項列仍逐項列出，顯示該選項本身的應備量，並標示在哪裡填。
     // need：擇一組合未採用的選項，列出該選項本身的應備量（不計入缺額）。
+    const firstLine = new Map();
     const item = (entry, note = '', option = '', need = null) => {
       const key = stockItemKey(entry);
       const first = !shown.has(key);
       if (first) shown.set(key, section);
+      else if (!option) {
+        const line = firstLine.get(key);
+        const [list, use] = shown.get(key) === section ? [line?.uses, note] : [line?.also, section];
+        if (list && use && !list.includes(use)) list.push(use);
+        return null;
+      }
       const owner = first ? '' : shown.get(key) === section ? '上方' : '「' + shown.get(key) + '」';
-      return { ...(byKey.get(key) || { standard: 0, current: null }), groupId: entry.groupId, length: entry.length || '', size: entry.size || '', scope: entry.scope || '', key, first, note, option, owner, need };
+      const line = { ...(byKey.get(key) || { standard: 0, current: null }), groupId: entry.groupId, length: entry.length || '', size: entry.size || '', scope: entry.scope || '', key, first,
+        uses: note ? [note] : [], also: [], option, owner, need };
+      if (first) firstLine.set(key, line);
+      return line;
     };
+    const push = (lines, line) => { if (line) lines.push(line); };
     const order = new Map(state.data.kits.map((kit, index) => [kit.id, index]));
     const recs = state.data.recommendations.filter(entry => entry.unitId === unitId && entry.kitId && entry.quantity > 0 && kitOf(entry.kitId))
       .sort((a, b) => (order.get(a.kitId) ?? 0) - (order.get(b.kitId) ?? 0));
@@ -3181,7 +3193,7 @@
       const sets = rec.sets || 1, addons = choiceMap(rec.addons);
       for (const part of partsOf(kit.id)) {
         if (part.groupId) {
-          if (byKey.get(stockItemKey(part))?.standard > 0) lines.push(item(part));
+          if (byKey.get(stockItemKey(part))?.standard > 0) push(lines, item(part));
           continue;
         }
         const options = optionsOf(part.id).filter(option => option.active);
@@ -3193,9 +3205,9 @@
           lines.push({ heading: '擇一：' + part.name, note: '任一選項備齊即可。缺額以目前最接近備齊的「' + (picked?.name || '—') + '」計算，儲存後重新判斷。' });
           for (const option of options) {
             const used = option.id === picks[part.id];
-            for (const entry of contents(option)) lines.push(item(entry, '', option.name + (used ? '（計算中）' : ''), used ? null : count * entry.quantity));
+            for (const entry of contents(option)) push(lines, item(entry, '', option.name + (used ? '（計算中）' : ''), used ? null : count * entry.quantity));
           }
-        } else if (options.length) for (const entry of contents(options[0])) if (byKey.get(stockItemKey(entry))?.standard > 0) lines.push(item(entry, part.name));
+        } else if (options.length) for (const entry of contents(options[0])) if (byKey.get(stockItemKey(entry))?.standard > 0) push(lines, item(entry, part.name));
       }
       if (lines.length) sections.push({ title, lines });
     }
@@ -3218,8 +3230,11 @@
         '" aria-label="' + text(name) + '現有數量" placeholder="未填">' :
       line.current === null ? '<span class="muted">未填</span>' : amt(line.current);
     const record = line.first && line.updatedAt ? text(new Date(line.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[line.source] || '') : line.first ? '尚無紀錄' : '';
-    return '<tr' + matchAttr([name, componentFields(line.groupId, line.scope), line.option, line.note]) + '><th scope="row">' + text(name) +
-      (line.option ? '<small class="item-spec">' + text(line.option) + '</small>' : line.note ? '<small class="item-spec">' + text(line.note) + '</small>' : '') + '</th>' +
+    // 規格說明：擇一選項、同系統內使用的組合，以及也需要這項器材的其他系統（只在可填寫的列標示）。
+    const uses = (line.option && line.uses.length ? '也用於：' : '') + line.uses.join('、');
+    const also = line.also.length ? '其他系統也需要：' + line.also.join('、') : '';
+    return '<tr' + matchAttr([name, componentFields(line.groupId, line.scope), line.option, uses, also]) + '><th scope="row">' + text(name) +
+      [line.option, uses, also].filter(Boolean).map(note => '<small class="item-spec">' + text(note) + '</small>').join('') + '</th>' +
       '<td class="num">' + ((line.need ?? line.standard) ? amt(line.need ?? line.standard) + ' ' + text(stockMeasure(line)) : '—') + '</td><td>' + field + '</td>' +
       '<td class="num" data-holding-gap="' + text(line.key) + '" data-standard="' + line.standard + '"' + (line.need !== null ? ' data-need="' + line.need + '"' : '') + ' data-current="' + text(line.current ?? '') +
         '" data-cost="' + (price ? price[0] * (line.length || 1) + ',' + price[1] * (line.length || 1) : '') + '"' + (line.first ? ' data-first' : '') + '></td>' +
