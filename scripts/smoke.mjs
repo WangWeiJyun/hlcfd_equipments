@@ -738,9 +738,12 @@ try {
   const pulleyHave = page.getByLabel('繩索救援滑輪現有數量', { exact: true });
   const pulleyGap = holdingRow('繩索救援滑輪選項一（計算中）').locator('[data-holding-gap]');
   assert.equal(await pulleyGap.innerText(), '缺 6\n未填，以 0 計');
-  // 擇一組合：每個選項列出自己的應備量；同一器材只在第一次出現處填寫。
-  assert.match(await holdingRow('繩索救援滑輪選項二').innerText(), /4 個\s*同一項，在上方填寫\s*此選項差 4/);
-  await pulleyHave.fill('2');
+  // 擇一組合：每個選項列出自己的應備量；同一器材在各選項都可填寫，數值同步，只算一項修改。
+  assert.match(await holdingRow('繩索救援滑輪選項二').innerText(), /4 個\s*此選項差 4/);
+  assert.equal(await page.getByText('同一項，在', { exact: false }).count(), 0);
+  const pulleyMirror = page.getByLabel('繩索救援滑輪（選項二）現有數量', { exact: true });
+  await pulleyMirror.fill('2');
+  assert.equal(await pulleyHave.inputValue(), '2');
   assert.equal(await pulleyGap.innerText(), '缺 4');
   await page.getByText('已修改 1 項，尚未儲存').waitFor();
   await page.getByLabel('繩索救援鉤環現有數量', { exact: true }).fill('4');

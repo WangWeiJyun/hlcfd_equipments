@@ -3205,7 +3205,7 @@
     const sections = [];
     let section = '';
     // 同一項只列一次：第一次出現的列可填寫，之後在其他組合或系統出現時不再另列，改在第一列註明用途（例如鉤環同時用於多個組合）。
-    // 擇一組合的選項列仍逐項列出，顯示該選項本身的應備量，並標示在哪裡填。
+    // 擇一組合的選項列仍逐項列出，顯示該選項本身的應備量；已在別處列出的器材也可在選項列直接填寫，與第一列同步。
     // need：擇一組合未採用的選項，列出該選項本身的應備量（不計入缺額）。
     const firstLine = new Map();
     const item = (entry, note = '', option = '', need = null) => {
@@ -3218,9 +3218,8 @@
         if (list && use && !list.includes(use)) list.push(use);
         return null;
       }
-      const owner = first ? '' : shown.get(key) === section ? '上方' : '「' + shown.get(key) + '」';
       const line = { ...(byKey.get(key) || { standard: 0, current: null }), groupId: entry.groupId, length: entry.length || '', size: entry.size || '', scope: entry.scope || '', key, first,
-        uses: note ? [note] : [], also: [], option, owner, need };
+        uses: note ? [note] : [], also: [], option, need };
       if (first) firstLine.set(key, line);
       return line;
     };
@@ -3267,12 +3266,13 @@
     if (line.heading) return '<tr class="holding-choice"><th scope="rowgroup" colspan="5">' + text(line.heading) + ' <small class="muted">' + text(line.note) + '</small></th></tr>';
     const name = stockItemName(line);
     const price = groupPrice(line.groupId, '', line.scope);
-    const field = !line.first ? '<small class="muted">同一項，在' + text(line.owner) + '填寫</small>' : editable ?
+    // 同一器材再次出現在擇一選項時也提供輸入欄（data-mirror），與第一列同步，儲存時只送一次。
+    const field = editable ?
       '<input type="number" inputmode="numeric" class="holding-input" min="0" max="100000" step="1" value="' + text(line.current ?? '') + '" data-original="' + text(line.current ?? '') +
-        '" data-key="' + text(line.key) + '" data-group="' + text(line.groupId) + '" data-length="' + text(line.length) + '" data-size="' + text(line.size) + '" data-scope="' + text(line.scope) +
-        '" aria-label="' + text(name) + '現有數量" placeholder="未填">' :
+        '" data-key="' + text(line.key) + '" data-group="' + text(line.groupId) + '" data-length="' + text(line.length) + '" data-size="' + text(line.size) + '" data-scope="' + text(line.scope) + '"' +
+        (line.first ? '' : ' data-mirror') + ' aria-label="' + text(name + (line.first ? '' : '（' + line.option + '）')) + '現有數量" placeholder="未填">' :
       line.current === null ? '<span class="muted">未填</span>' : amt(line.current);
-    const record = line.first && line.updatedAt ? text(new Date(line.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[line.source] || '') : line.first ? '尚無紀錄' : '';
+    const record = line.updatedAt ? text(new Date(line.updatedAt).toLocaleDateString('zh-TW')) + ' ' + text(stockSourceNames[line.source] || '') : '尚無紀錄';
     // 規格說明：擇一選項、同系統內使用的組合，以及也需要這項器材的其他系統（只在可填寫的列標示）。
     const uses = (line.option && line.uses.length ? '也用於：' : '') + line.uses.join('、');
     const also = line.also.length ? '其他系統也需要：' + line.also.join('、') : '';
@@ -3339,7 +3339,7 @@
       const gap = standard ? Math.max(0, standard - (have ?? 0)) : 0;
       const spare = have !== null && have > standard ? have - standard : 0;
       // 未採用的擇一選項：只提示此選項還差多少，不計入缺額。
-      if (invalid.has(cell.dataset.holdingGap) && cell.hasAttribute('data-first')) cell.innerHTML = '<span class="field-error">請填 0 至 100000 的整數</span>';
+      if (invalid.has(cell.dataset.holdingGap)) cell.innerHTML = '<span class="field-error">請填 0 至 100000 的整數</span>';
       else if (cell.dataset.need !== undefined) {
         const lack = Math.max(0, Number(cell.dataset.need) - (have ?? 0));
         cell.innerHTML = '<small class="muted">' + (lack ? '此選項差 ' + amt(lack) : '此選項已備齊') + '</small>';
@@ -3359,16 +3359,18 @@
     metric('filled', amt(filled) + '／' + amt(items));
     metric('short', amt(short) + ' 項');
     metric('cost', high ? wan(low, high) : '—');
-    const changed = [...document.querySelectorAll('.holding-input')].filter(field => field.value !== field.dataset.original);
+    let changed = [...document.querySelectorAll('.holding-input')].filter(field => field.value !== field.dataset.original);
     changed.forEach(field => field.closest('td').classList.add('changed'));
     document.querySelectorAll('.holding-table td.changed').forEach(td => { const field = td.querySelector('.holding-input'); if (!field || field.value === field.dataset.original) td.classList.remove('changed'); });
     const count = $('[data-holding-count]');
+    changed = holdingChanges();
     if (count) {
       count.textContent = changed.length ? '已修改 ' + amt(changed.length) + ' 項，尚未儲存' : '尚未修改';
       count.classList.toggle('pending', changed.length > 0);
     }
   }
-  const holdingChanges = () => [...document.querySelectorAll('.holding-input')].filter(field => field.value !== field.dataset.original);
+  // 同步的輸入欄（data-mirror）與第一列數值相同，修改只算第一列。
+  const holdingChanges = () => [...document.querySelectorAll('.holding-input:not([data-mirror])')].filter(field => field.value !== field.dataset.original);
   function bindHoldings() {
     $('[name="holdingUnit"]')?.addEventListener('change', event => {
       if (holdingChanges().length && !confirm('這個單位有尚未儲存的現有數量，確定切換並放棄這些修改？')) { event.target.value = state.holdingUnit; return; }
@@ -3379,8 +3381,12 @@
     if (!table) return;
     table.addEventListener('input', event => {
       if (!event.target.matches('.holding-input')) return;
+      // 同一器材的其他輸入欄同步數值。
+      for (const field of table.querySelectorAll('.holding-input')) if (field !== event.target && field.dataset.key === event.target.dataset.key) field.value = event.target.value;
       // 輸入時即提示：負數、小數或超過上限立即標示，空白留到儲存時再提醒。
-      if (event.target.validity.valid) event.target.removeAttribute('aria-invalid'); else event.target.setAttribute('aria-invalid', 'true');
+      for (const field of table.querySelectorAll('.holding-input')) if (field.dataset.key === event.target.dataset.key) {
+        if (event.target.validity.valid) field.removeAttribute('aria-invalid'); else field.setAttribute('aria-invalid', 'true');
+      }
       holdingGaps();
     });
     // Enter 移到下一項，與試算表相同。
@@ -5963,7 +5969,7 @@
       if (!changed.length) { notify('沒有修改任何數量。'); return; }
       const invalid = changed.filter(field => field.value === '' || !field.validity.valid);
       if (invalid.length) {
-        invalid.forEach(field => field.setAttribute('aria-invalid', 'true'));
+        document.querySelectorAll('.holding-input').forEach(field => { if (invalid.some(other => other.dataset.key === field.dataset.key)) field.setAttribute('aria-invalid', 'true'); });
         notify('請填 0 至 100000 的整數（沒有請填 0）：' + invalid.map(field => field.getAttribute('aria-label').replace(/現有數量$/, '')).join('、') + '。', true);
         invalid[0].focus();
         return;
@@ -5974,7 +5980,7 @@
       return save('saveStocks', { entries }, '已儲存 ' + amt(entries.length) + ' 項現有數量，缺額已重新計算。');
     },
     resetHoldings: () => {
-      holdingChanges().forEach(field => { field.value = field.dataset.original; field.removeAttribute('aria-invalid'); });
+      document.querySelectorAll('.holding-input').forEach(field => { field.value = field.dataset.original; field.removeAttribute('aria-invalid'); });
       holdingGaps();
       notify('已復原為上次儲存的數量。');
     },
