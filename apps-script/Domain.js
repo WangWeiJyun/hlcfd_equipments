@@ -1581,6 +1581,17 @@ const FEM = (() => {
     return transfer;
   }
 
+  // 本人修改自己的姓名與職稱。切換視角時仍改管理員本人的帳號；角色、單位與信箱不在此變更。
+  function saveProfile(data, context, input) {
+    const user = data.Users.find(entry => entry.email === context.user.email);
+    ensure(user, '查無此帳號。');
+    user.fullName = label(input.fullName, '姓名', 80);
+    user.jobTitle = optionalText(input.jobTitle, '職稱', 80);
+    if (!user.accountId) user.accountId = context.id();
+    audit(data, context, 'SAVE_PROFILE', user.email);
+    return { fullName: user.fullName, jobTitle: user.jobTitle };
+  }
+
   function reviewUnitTransfer(data, context, input) {
     ensure(context.user.role === 'ADMIN', '只有管理員可審核單位變更。');
     const transfer = row(data.UnitTransfers, input.id, '單位變更申請');
@@ -2095,6 +2106,6 @@ const FEM = (() => {
   }
 
   return { equipmentKey, equipmentText, schema, addedColumns, addedTables, retiredColumns, adoptRetired, levels, bases, scopes, scopeNames, scopeLabel, categories, categoryNames, categoryOf, propertyThreshold, allocationKinds, allocationTotals, storeName, tagList, groupsOf, rankingOf, saveRanking, photoLimit, photoMax, photoName, photoTarget, roles, staff, report, catalogers, pdfLimit, backupLimit, maxAmount, ensure, label, integer, year, email, date, empty, row, audit,
-    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveCatalogBatch, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
+    variantKinds, groupSpecs, authorize, personalModel, saveSurvey, closeSurvey, deleteSurvey, answerSurvey, surveyItems, isBrigade, inventory, stockSources, membershipUnit, requestUnitTransfer, saveProfile, reviewUnitTransfer, checkNewEmail, reviewAccountEmail, savePersonalRate, savePersonalStandards, saveUnitLocation, saveKitRecommendations, allocatePersonal, saveCatalog, saveCatalogBatch, saveUnitOrder, moveCatalogGroup, moveEquipment, deleteCatalog, saveKit, saveKitPart, saveKitLayout, saveKitOption, choiceMap, kitNeeds, choiceText, saveUser, deleteUser, saveRecommendation, deleteRecommendation, saveDemand, demandSummary,
     savePlan, deletePlan, savePlanKit, savePlanKits, importPlanKits, planPartIds, planNeeds, selectItem, reorderPlanItems, editPlanItems, syncPlanSpares, confirmPlan, reopenPlan, allocate, deleteAllocation, planTotal, quoteLinks, quoteName, exportPlan, refreshPlanPrices, savePlanDistribution, allocateUnits, distributionOf, saveStocks, signup, signupCheck, saveSettings, approveUser, signupApproval, consumablesOf, scopesOf, isRefill, equipmentConsumables, batteryKey, planBatteryPools, latestPrice, seed };
 })();

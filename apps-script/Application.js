@@ -35,6 +35,7 @@ function createFEMApp_() {
     approveUser: admin,
     reviewAccountEmail: admin,
     requestUnitTransfer: readRoles,
+    saveProfile: readRoles,
     reviewUnitTransfer: admin,
     deleteUser: admin,
     saveDemand: [...FEM.staff, 'UNIT'],
@@ -65,7 +66,7 @@ function createFEMApp_() {
     saveRecommendation: FEM.saveRecommendation, deleteRecommendation: FEM.deleteRecommendation, saveDemand: FEM.saveDemand,
     savePlan: FEM.savePlan, deletePlan: FEM.deletePlan, savePlanKit: FEM.savePlanKit, savePlanKits: FEM.savePlanKits, importPlanKits: FEM.importPlanKits, selectItem: FEM.selectItem, reorderPlanItems: FEM.reorderPlanItems, editPlanItems: FEM.editPlanItems, refreshPlanPrices: FEM.refreshPlanPrices, confirmPlan: FEM.confirmPlan, reopenPlan: FEM.reopenPlan,
     allocate: FEM.allocate, deleteAllocation: FEM.deleteAllocation, savePlanDistribution: FEM.savePlanDistribution, allocateUnits: FEM.allocateUnits, saveStocks: FEM.saveStocks, saveSettings: FEM.saveSettings, approveUser: FEM.approveUser, reviewAccountEmail: FEM.reviewAccountEmail,
-    requestUnitTransfer: FEM.requestUnitTransfer, reviewUnitTransfer: FEM.reviewUnitTransfer };
+    requestUnitTransfer: FEM.requestUnitTransfer, saveProfile: FEM.saveProfile, reviewUnitTransfer: FEM.reviewUnitTransfer };
   const readOnly = new Set(['dashboard', 'exportPlan', 'viewPhoto']);
   const backupVersion = 1;
 

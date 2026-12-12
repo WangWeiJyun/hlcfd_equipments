@@ -1356,6 +1356,12 @@ try {
       return {ok: true, value: session};
     }
     if (!signedIn || token !== session) return {ok: false, login: true, error: '請使用登記信箱的驗證碼登入。'};
+    if (name === 'saveProfile') {
+      assert.equal(input.fullName, '模擬教官');
+      assert.equal(input.jobTitle, '教官');
+      Object.assign(dashboard.user, {fullName: input.fullName, jobTitle: input.jobTitle});
+      return {ok: true, value: {fullName: input.fullName, jobTitle: input.jobTitle}, board: dashboard};
+    }
     if (name === 'requestUnitTransfer') {
       assert.equal(input.unitId, 'unit-west');
       const transfer = {id: 'mock-transfer', accountId: transferAccount.accountId,
@@ -1403,6 +1409,14 @@ try {
   await pilotPage.getByRole('button', {name: '登出系統'}).waitFor();
   await pilotPage.reload();
   await pilotPage.getByRole('button', {name: '我的帳號'}).click();
+  // 本人設定姓名與職稱後，頁首改顯示姓名。
+  await pilotPage.getByText('尚未設定姓名。').waitFor();
+  await pilotPage.getByLabel('姓名', {exact: true}).fill('模擬教官');
+  await pilotPage.getByLabel('職稱（選填）').fill('教官');
+  await pilotPage.getByRole('button', {name: '儲存姓名與職稱'}).click();
+  await pilotPage.getByRole('status').getByText('姓名與職稱已儲存。').waitFor();
+  assert.equal(await pilotPage.locator('#identity').getByText('模擬教官').count(), 1);
+  assert.equal(await pilotPage.getByText('尚未設定姓名。').count(), 0);
   await pilotPage.getByLabel('調任單位').selectOption('unit-west');
   await pilotPage.getByRole('button', {name: '送出單位變更'}).click();
   await pilotPage.getByText('單位變更已送出，正等候管理員審核。').waitFor();
