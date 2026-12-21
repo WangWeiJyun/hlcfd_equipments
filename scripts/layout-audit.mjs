@@ -414,9 +414,15 @@ export async function auditLayout(browser, url) {
     const board = await page.evaluate(async () => (await (await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'dashboard', role: 'ADMIN' }) })).json()).value);
     let signed = false;
-    await pilot.exposeFunction('mockLayoutApi', name => {
+    await pilot.exposeFunction('mockLayoutApi', (name, input) => {
       if (name === 'signupUnits') return { ok: true, value: [{ id: 'unit-east', name: '模擬東區分隊', parentId: '' }, { id: 'unit-west', name: '模擬西區分隊', parentId: '' }] };
       if (name === 'loginSend') return { ok: true, value: true };
+      if (name === 'qrStart') return { ok: true, value: { code: '1a2b3c4d5e6f', secret: 'a'.repeat(64),
+        entryUrl: 'https://script.google.com/macros/s/AKfycbSIMULATED_QR_0123456789ABCDE/exec', seconds: 180 } };
+      if (name === 'qrRedeem') return { ok: true, value: { status: 'pending' } };
+      if (name === 'qrCancel') return { ok: true, value: { status: 'cancelled' } };
+      if (name === 'qrInspect') return { ok: true, value: { code: input.code, email: 'layout@example.invalid',
+        name: '模擬管理員', role: 'ADMIN', environment: 'DEV' } };
       return signed ? { ok: true, pilot: true, value: board } : { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
     });
     await pilot.addInitScript(() => {
@@ -425,6 +431,10 @@ export async function auditLayout(browser, url) {
     await pilot.goto(url);
     await pilot.locator('#account-login').waitFor();
     record(width + 'px 登入', await pilot.evaluate(inspect));
+    await pilot.getByRole('button', { name: '用手機掃碼登入' }).click();
+    await pilot.locator('#qr-figure img').waitFor();
+    record(width + 'px 電腦掃碼登入', await pilot.evaluate(inspect));
+    await pilot.getByRole('button', { name: '返回信箱登入' }).click();
     await pilot.locator('#account-login [name="email"]').fill('layout@example.invalid');
     await pilot.locator('#account-login .btn.primary').click();
     await pilot.locator('#account-login [name="code"]').waitFor();
@@ -437,6 +447,12 @@ export async function auditLayout(browser, url) {
     await pilot.locator('#navigation [data-tab="profile"]').evaluate(button => button.click());
     await pilot.locator('#screen[data-tab="profile"]').waitFor();
     record(width + 'px 我的帳號', await pilot.evaluate(inspect));
+    await pilot.getByRole('button', { name: '核准電腦登入' }).click();
+    await pilot.locator('#qr-lookup [name="pairing"]').fill('1a2b 3c4d 5e6f');
+    record(width + 'px 手機查詢配對', await pilot.evaluate(inspect));
+    await pilot.getByRole('button', { name: '查詢配對' }).click();
+    await pilot.getByRole('button', { name: '核准登入', exact: true }).waitFor();
+    record(width + 'px 手機核准電腦登入', await pilot.evaluate(inspect));
     await context.close();
   }
   return found;

@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { qrTestFixture, simulatedExec } from '../scripts/qr-test-fixture.mjs';
+
+test('QR 配對須由有效的手機帳號核准，只有原電腦能一次換取新登入', () => {
+  const { api, login, mail } = qrTestFixture();
+  const phone = login('unit@example.invalid');
+  mail.length = 0;
+  const pair = api('qrStart', { direct: true }).value;
+  const { code, secret } = pair;
+  assert.match(code, /^[a-f0-9]{12}$/);
+  assert.match(secret, /^[a-f0-9]{64}$/);
+  assert.equal(pair.entryUrl, simulatedExec);
+  assert.equal(pair.seconds, 180);
+  assert.equal(api('qrInspect', { code }).login, true);
+  assert.equal(api('qrDecide', { code, approve: true }).login, true);
+  assert.equal(api('qrRedeem', { code }).value.status, 'expired');
+  assert.equal(api('qrRedeem', { code, secret }).value.status, 'pending');
+  const manualCode = code.toUpperCase().match(/.{4}/g).join(' ');
+  const preview = api('qrInspect', { code: manualCode }, phone).value;
+  assert.equal(preview.code, code);
+  assert.equal(preview.email, 'unit@example.invalid');
+  assert.equal(preview.role, 'UNIT');
+  assert.deepEqual(Object.keys(preview).sort(), ['code', 'email', 'environment', 'name', 'role']);
+  assert.equal(api('qrDecide', { code, approve: true }, phone).value.status, 'approved');
+  assert.equal(api('qrDecide', { code, approve: true }, phone).ok, false);
+  assert.equal(api('qrRedeem', { code, secret: 'a'.repeat(64) }).value.status, 'expired');
+  assert.equal(api('qrCancel', { code, secret: 'a'.repeat(64) }).value.status, 'expired');
+  const desktop = api('qrRedeem', { code, secret }).value;
+  assert.equal(desktop.status, 'complete');
+  assert.notEqual(desktop.token, phone);
+  assert.equal(api('qrRedeem', { code, secret }).value.status, 'expired');
+  const account = api('dashboard', {}, desktop.token).value.user;
+  assert.equal(account.email, 'unit@example.invalid');
+  assert.equal(account.unitId, 'unit-east');
+  assert.equal(api('dashboard', {}, phone).ok, true);
+  assert.equal(mail.length, 0);
+});
+
+test('逾期、取消、拒絕、停權及手機登出後的配對無法登入', () => {
+  const { api, data, login, advance } = qrTestFixture();
+  const phone = login('unit@example.invalid');
+  const start = () => api('qrStart', {}).value;
+  const decide = (pair, approve = true) => api('qrDecide', { code: pair.code, approve }, phone);
+  const status = pair => api('qrRedeem', pair).value.status;
+  const declined = start();
+  assert.equal(decide(declined, false).value.status, 'declined');
+  assert.equal(status(declined), 'declined');
+  const cancelled = start();
+  assert.equal(api('qrCancel', cancelled).value.status, 'cancelled');
+  assert.equal(decide(cancelled).ok, false);
+  assert.equal(status(cancelled), 'expired');
+  const expired = start();
+  advance(181_000);
+  assert.equal(api('qrInspect', expired, phone).ok, false);
+  assert.equal(decide(expired).ok, false);
+  assert.equal(status(expired), 'expired');
+  const changed = start();
+  assert.equal(decide(changed).ok, true);
+  const approver = data.Users.find(user => user.email === 'unit@example.invalid');
+  approver.active = false;
+  assert.equal(status(changed), 'expired');
+  assert.equal(decide(start()).ok, false);
+  approver.active = true;
+  const loggedOut = start();
+  assert.equal(decide(loggedOut).ok, true);
+  api('logout', {}, phone);
+  assert.equal(status(loggedOut), 'expired');
+});
+
+test('匿名產生配對碼有每分鐘上限，限制時間過後可重新配對', () => {
+  const { api, advance } = qrTestFixture();
+  advance(60_000 - Date.now() % 60_000 + 500);
+  for (let i = 0; i < 60; i++) assert.equal(api('qrStart', {}).ok, true);
+  assert.match(api('qrStart', {}).error, /稍候/);
+  advance(60_000);
+  assert.equal(api('qrStart', {}).ok, true);
+});

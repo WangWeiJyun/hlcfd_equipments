@@ -75,6 +75,11 @@ main { width: 100%; max-width: 1440px; margin-inline: auto; padding: 1rem clamp(
 .topline > * { min-width: 0; }
 /* 登入與申請帳號：表單限制寬度並置中，寬螢幕不會拉成一整排。 */
 #screen[data-tab="login"] > .panel, #screen[data-tab="signup"] > .panel { max-width: 36rem; margin-inline: auto; }
+.qr-figure { display: grid; gap: .4rem; justify-items: start; min-width: 0; }
+.qr-figure img { display: block; max-width: 100%; height: auto; }
+.qr-figure p, #qr-decision p, #qr-status, #qr-approval-message { margin: 0; }
+.qr-code { display: inline-block; font-family: ui-monospace, monospace; font-size: 1.13rem; letter-spacing: .04em; }
+
 .account .btn.small { padding: .2rem .6rem; }
 /* 角色視角：切換中常駐提示，避免忘記自己正以其他角色操作。 */
 .view-bar { margin: .5rem 0 0; padding: .7rem .9rem; border: 1px solid #e3c27a; border-left: 5px solid var(--warn); border-radius: 10px; background: var(--warn-bg); display: grid; gap: .55rem; }

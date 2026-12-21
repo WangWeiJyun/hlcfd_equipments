@@ -3,7 +3,11 @@ function doGet(e) {
   page.styles = HtmlService.createHtmlOutputFromFile('Styles').getContent();
   // 地圖底圖資料（MapData）放在主程式之前，供戰力地圖使用。
   const signup = e?.parameter?.signup !== undefined ? '<script>window.FEM_SIGNUP = true;</script>' : '';
-  page.client = signup + HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
+  const mailMode = typeof mailLogin_ !== 'undefined';
+  const code = mailMode && /^[a-f0-9]{12}$/.test(e?.parameter?.qr || '') ? e.parameter.qr : '';
+  const qr = mailMode ? HtmlService.createHtmlOutputFromFile('QrCode').getContent() : '';
+  const pairing = code ? '<script>window.FEM_QR_CODE = ' + JSON.stringify(code) + ';</script>' : '';
+  page.client = signup + pairing + qr + HtmlService.createHtmlOutputFromFile('MapData').getContent() + HtmlService.createHtmlOutputFromFile('Client').getContent();
   return page.evaluate().setTitle('消防局器材需求管理系統')
     .setFaviconUrl('https://wangweijyun.github.io/hlcfd_equipments/favicon.png')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -17,12 +21,16 @@ function api(action, input, sessionToken) {
       const config = config_(true);
       if (action === 'loginSend') return { ok: true, value: mailLoginSend_(config, input) };
       if (action === 'loginVerify') return { ok: true, value: mailLoginVerify_(config, input) };
+      if (action === 'qrStart') return { ok: true, value: qrStart_(input) };
+      if (action === 'qrRedeem' || action === 'qrCancel') return { ok: true, value: qrRedeem_(config, input, action === 'qrCancel') };
       if (action === 'signupUnits') return { ok: true, value: mailSignupUnits_(config) };
       if (action === 'signupSend') return { ok: true, value: mailSignupSend_(config, input) };
       if (action === 'signupVerify') return { ok: true, value: mailSignupVerify_(input) };
       if (action === 'signupRegister') return { ok: true, value: mailSignupRegister_(config, input) };
       identity = mailSession_(sessionToken);
       if (!identity) return { ok: false, login: true, error: '請使用登記信箱的驗證碼登入。' };
+      if (action === 'qrInspect') return { ok: true, value: qrInspect_(config, input, identity) };
+      if (action === 'qrDecide') return { ok: true, value: qrDecide_(config, input, sessionToken) };
       if (action === 'emailChangeSend' || action === 'emailChangeVerify') {
         return { ok: true, value: mailEmailChange_(config, identity, input, action === 'emailChangeVerify') };
       }
@@ -272,12 +280,13 @@ function read_(config, options = {}) {
     sheetRows_ = {};
     // 後來新增的資料表在舊試算表可能尚未建立，視為空表，第一次寫入時再建立。
     const tables = Object.entries(FEM.schema).filter(([name]) => {
+      if (options.accountsOnly && name !== 'Users' && name !== 'Units') return false;
       FEM.ensure(existing[name] || FEM.addedTables.includes(name), '資料表欄位不符，請聯絡管理員。');
       return existing[name];
     });
     // 讀整張工作表再依欄名對應，避免舊試算表欄數少於目前架構時超出格線範圍。
     // 環境綁定標記與資料表同一次讀取；稽核紀錄另讀表頭與最後一段。
-    const known = options.full ? null : auditRows_(config);
+    const known = options.full || options.accountsOnly ? null : auditRows_(config);
     const auditOffset = known === null ? 0 : Math.max(0, known - auditTail_);
     const rangeOf = name => name === 'Audit' && auditOffset ? ["'Audit'!1:1", "'Audit'!A" + (auditOffset + 2) + ':E'] : ["'" + name + "'"];
     const ranges = ["'_FEM'!A1:B1", ...tables.flatMap(([name]) => rangeOf(name))];

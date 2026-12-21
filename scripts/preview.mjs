@@ -3,9 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { FEMApp, demoEnvironment, demoRoles, memoryEnvironment } from './model.mjs';
+import { qrScript } from './qr-library.mjs';
 
 const read = file => readFileSync(new URL('../apps-script/' + file, import.meta.url), 'utf8');
-const page = () => read('Index.html').replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1">').replace('<?!= styles ?>', () => read('Styles.html')).replace('<?!= client ?>', () => read('MapData.html') + read('Client.html'));
+const page = () => read('Index.html').replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1">').replace('<?!= styles ?>', () => read('Styles.html')).replace('<?!= client ?>', () => qrScript() + read('MapData.html') + read('Client.html'));
 const idle = 60 * 60 * 1000;
 
 export function previewServer({ fresh = false } = {}) {
