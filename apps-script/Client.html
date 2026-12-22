@@ -2,14 +2,14 @@
 'use strict';
 (() => {
   const $ = selector => document.querySelector(selector);
-  const initialState = () => ({ tab: 'overview', searches: {}, personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, catalogEdit: false, catalogNew: [], openModels: [], personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', itemKit: '', receiptPlan: '', mapKit: null, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', holdingUnit: '', user: null, busy: false });
+  const initialState = () => ({ tab: 'overview', searches: {}, personalUnits: [], tagFilter: [], data: null, planId: '', quoteId: '', catalog: null, kit: null, kitEdit: '', inline: null, unit: null, recommendation: null, recommendationUnit: '', recEdit: false, catalogEdit: false, catalogNew: [], openModels: [], personalEdit: false, surveyAnswer: null, stockView: 'rank', stockBrigade: '', stockUnit: '', stockKit: '', stockCategory: '', itemKit: '', receiptPlan: '', mapKit: null, mapLabels: true, mapLayers: { river: true, rail: true }, mapPlace: '', mapView: null, mapFocus: '', holdingUnit: '', spareUnit: '', user: null, busy: false });
   const state = initialState();
   const number = new Intl.NumberFormat('zh-TW');
   const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = taipeiDate.format(new Date());
   const currentYear = Number(today.slice(0, 4));
   const roleLabels = { ADMIN: '系統管理員', INSTRUCTOR: '教官團', PROCUREMENT: '採購承辦人', UNIT: '單位填報人', VIEWER: '唯讀查詢人' };
-  const tabs = { overview: '總覽', catalog: '器材主清冊', kits: '系統分級', personal: '個人裝備', recommendations: '建議配發量', map: '戰力地圖', holdings: '現有數量填報', stock: '器材現況', procurement: '採購選品', quotes: 'PDF 估價單', history: '配發紀錄', settings: '帳號與備份', profile: '我的帳號' };
+  const tabs = { overview: '總覽', catalog: '器材主清冊', kits: '系統分級', personal: '個人裝備', recommendations: '建議配發量', map: '戰力地圖', holdings: '現有數量填報', spares: '備品調度', stock: '器材現況', procurement: '採購選品', quotes: 'PDF 估價單', history: '配發紀錄', settings: '帳號與備份', profile: '我的帳號' };
   // 導覽圖示（手機底部分頁列與桌機側欄共用）。
   const iconPaths = {
     overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -19,6 +19,7 @@
     recommendations: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 13l2 2 4-4"/>',
     map: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/>',
     holdings: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13 7l4 4"/>',
+    spares: '<path d="M4 8h14l-4-4"/><path d="M20 16H6l4 4"/>',
     stock: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     procurement: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11L21 7H6"/>',
     quotes: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/><path d="M9 13h8M9 17h6"/>',
@@ -731,12 +732,16 @@
     if (!isUnit() && !isInstructor()) metrics.push(['採購案', amt(data.plans.length)]);
     if (!isInstructor()) metrics.push(['配發紀錄', amt(data.history.length)]);
     const shortages = ranking.filter(entry => entry.short > 0).slice(0, 10);
-    const shortList = table(['器材', '缺額', ...(isUnit() ? ['現有／標準'] : ['缺額單位', '未填報'])], shortages.map(entry => matchedRow([stockItemName(entry)], [text(stockItemName(entry)),
+    // 單位填報人：每項缺額直接列出哪些單位有備品。
+    const sources = isUnit() ? spareSources(data.user.unitId) : new Map();
+    const shortList = table(['器材', '缺額', ...(isUnit() ? ['現有／標準', '他隊備品'] : ['缺額單位', '未填報'])], shortages.map(entry => matchedRow([stockItemName(entry)], [text(stockItemName(entry)),
       '<b class="short">' + amt(entry.short) + '</b> ' + text(stockMeasure(entry)),
-      ...(isUnit() ? [amt(entry.current) + '／' + amt(entry.standard)] : [amt(entry.shortUnits) + ' 個單位', entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—'])])),
+      ...(isUnit() ? [amt(entry.current) + '／' + amt(entry.standard), (sources.get(stockItemKey(entry)) || []).length ? '<span class="spare">' + text(spareText((sources.get(stockItemKey(entry)) || []).map(source => ({ unitId: source.unitId, spare: spareOf(source) })))) + '</span>' : '—'] :
+        [amt(entry.shortUnits) + ' 個單位', entry.unknown ? tag(amt(entry.unknown) + ' 個單位', 'warn') : '—'])])),
       isUnit() ? '目前沒有缺額，或尚未填報現有數量。' : '目前沒有缺額。');
+    if (isUnit()) metrics.push(['他隊有備品', amt(spareMatches(data.user.unitId).length) + ' 項']);
     return stack('<div class="metrics">' + metrics.map(([title, value]) => '<div class="metric"><span>' + text(title) + '</span><b>' + text(value) + '</b></div>').join('') + '</div>' +
-      grid(panel(isUnit() ? '本單位缺額' : '缺額最多的器材', shortList + '<div class="buttons">' + action(isUnit() ? '填報現有數量' : '查看各單位填報', 'goHoldings', '') + '</div>') +
+      grid(panel(isUnit() ? '本單位缺額' : '缺額最多的器材', shortList + '<div class="buttons">' + action(isUnit() ? '填報現有數量' : '查看各單位填報', 'goHoldings', '') + action('找其他單位備品', 'goSpares', '') + '</div>') +
       (isInstructor() ? panel('建議配發量', recommendationTable(data.recommendations.slice(-5), false)) : panel('近期配發', historyTable(data.history.slice(-5).reverse())))));
   }
 
@@ -3231,7 +3236,7 @@
     rest(entry => entry.current !== null, '其他已登錄的器材');
     return sections;
   }
-  function holdingRow(line, editable) {
+  function holdingRow(line, editable, sources = new Map()) {
     if (line.heading) return '<tr class="holding-choice"><th scope="rowgroup" colspan="5">' + text(line.heading) + ' <small class="muted">' + text(line.note) + '</small></th></tr>';
     const name = stockItemName(line);
     const price = groupPrice(line.groupId, '', line.scope);
@@ -3241,8 +3246,11 @@
         '" aria-label="' + text(name) + '現有數量" placeholder="未填">' :
       line.current === null ? '<span class="muted">未填</span>' : amt(line.current);
     const record = line.first && line.updatedAt ? text(recordText(line)) : line.first ? '尚無紀錄' : '';
+    // 這項有缺額、而其他單位有備品時直接提示，可先調度。
+    const others = line.first && shortOf(line) > 0 ? sources.get(line.key) || [] : [];
+    const spareHint = others.length ? '<small class="item-spec spare-note">他隊有備品：' + text(others.slice(0, 3).map(entry => unitName(entry.unitId) + ' ' + amt(spareOf(entry))).join('、') + (others.length > 3 ? ' 等 ' + others.length + ' 個單位' : '')) + '</small>' : '';
     return '<tr' + matchAttr([name, componentFields(line.groupId, line.scope), line.option, line.note]) + '><th scope="row">' + text(name) +
-      (line.option ? '<small class="item-spec">' + text(line.option) + '</small>' : line.note ? '<small class="item-spec">' + text(line.note) + '</small>' : '') + '</th>' +
+      (line.option ? '<small class="item-spec">' + text(line.option) + '</small>' : line.note ? '<small class="item-spec">' + text(line.note) + '</small>' : '') + spareHint + '</th>' +
       '<td class="num">' + ((line.need ?? line.standard) ? amt(line.need ?? line.standard) + ' ' + text(stockMeasure(line)) : '—') + '</td><td>' + field + '</td>' +
       '<td class="num" data-holding-gap="' + text(line.key) + '" data-standard="' + line.standard + '"' + (line.need !== null ? ' data-need="' + line.need + '"' : '') + ' data-current="' + text(line.current ?? '') +
         '" data-cost="' + (price ? price[0] * (line.length || 1) + ',' + price[1] * (line.length || 1) : '') + '"' + (line.first ? ' data-first' : '') + '></td>' +
@@ -3275,12 +3283,13 @@
     if (!unitId) body = help('選擇消防單位後，逐項填寫該單位目前實際有的數量，系統依建議配發量自動算出缺額。');
     else {
       const sections = holdingSections(unitId);
+      const sources = spareSources(unitId);
       body = '<div class="metrics" data-holding-metrics>' + [['應備項目', 'items'], ['已填', 'filled'], ['缺額項目', 'short'], ['補足估算', 'cost']].map(([name, key]) =>
         '<div class="metric"><span>' + name + '</span><b data-holding-metric="' + key + '">—</b></div>').join('') + '</div>' +
         help((editable ? '填寫目前實際有的數量（各顏色、尺寸合計），沒有請填 0。' : '') + '缺額＝建議配發標準－現有數量；未填的項目以 0 計入缺額。數量高於標準時，超出部分列為備品，可供其他單位調度。') +
         (sections.length ? '<div class="table-wrap"><table class="survey-table holding-table"><thead><tr><th scope="col">器材</th><th scope="col">標準</th><th scope="col">現有數量</th><th scope="col">缺額</th><th scope="col">最近紀錄</th></tr></thead>' +
           sections.map(section => '<tbody data-search-section><tr class="section-row"><th scope="rowgroup" colspan="5">' + text(section.title) + '</th></tr>' +
-            section.lines.map(line => holdingRow(line, editable)).join('') + '</tbody>').join('') + '</table></div>' :
+            section.lines.map(line => holdingRow(line, editable, sources)).join('') + '</tbody>').join('') + '</table></div>' :
           '<p class="empty">' + (isUnit() ? '教官團尚未設定本單位的建議配發量，' : '教官團尚未設定這個單位的建議配發量，') + '目前沒有需要填報的器材。</p>') +
         (editable && sections.length ? '<div class="edit-bar" role="group" aria-label="現有數量的修改"><span class="edit-count" data-holding-count aria-live="polite">尚未修改</span><div class="buttons">' +
           '<button type="button" class="btn primary" data-action="saveHoldings">儲存現有數量</button>' + action('復原', 'resetHoldings', '', 'secondary') + '</div></div>' : '');
@@ -3289,7 +3298,9 @@
     // 回報調查時只顯示調查表，避免同一器材出現兩個填寫欄位。
     if (state.surveyAnswer) return stack(tagFilterBar() + surveys());
     const nameHint = editable && !state.data.user.fullName ? '<p class="name-missing">' + tag('尚未設定姓名', 'warn') + (canOpenProfile() ? ' 設定後，填報紀錄會顯示為「單位-姓名」。 ' + action('設定姓名', 'goProfile', '', 'small') : ' 請洽系統管理員在帳號管理設定姓名，填報紀錄會顯示為「單位-姓名」。') + '</p>' : '';
-    return stack(tagFilterBar() + '<section class="panel holding-panel"><div class="panel-head"><h2>' + text(title) + '</h2></div>' + nameHint + picker + body + '</section>' +
+    const matches = spareMatches(unitId).length;
+    const spareLink = unitId ? '<p class="spare-link">' + (matches ? tag(amt(matches) + ' 項缺額，其他單位有備品', 'ok') + ' ' : '') + action('找其他單位備品', 'goSpares', '', matches ? 'small primary' : 'small') + '</p>' : '';
+    return stack(tagFilterBar() + '<section class="panel holding-panel"><div class="panel-head"><h2>' + text(title) + '</h2></div>' + nameHint + picker + spareLink + body + '</section>' +
       (isUnit() ? '' : holdingProgress()) + surveys());
   }
   // 依目前輸入重算各列缺額與上方統計；同一項出現在多個系統時，各列一起更新。
@@ -3336,6 +3347,7 @@
   }
   const holdingChanges = () => [...document.querySelectorAll('.holding-input')].filter(field => field.value !== field.dataset.original);
   function bindHoldings() {
+    $('[name="spareUnit"]')?.addEventListener('change', event => { state.spareUnit = event.target.value; render(); });
     $('[name="holdingUnit"]')?.addEventListener('change', event => {
       if (holdingChanges().length && !confirm('這個單位有尚未儲存的現有數量，確定切換並放棄這些修改？')) { event.target.value = state.holdingUnit; return; }
       state.holdingUnit = event.target.value;
@@ -3550,6 +3562,56 @@
   // 備品：最新數量超出標準的部分（例如標準 2、填 3，備品 1），公開給所有人查詢，缺額時可先找有備品的單位調度。
   const spareOf = entry => entry.current === null || entry.current === undefined ? 0 : Math.max(0, entry.current - entry.standard);
   const spareText = list => list.map(({ unitId, spare }) => unitName(unitId) + ' ' + amt(spare)).join('、');
+  // 其他啟用中單位的備品，依器材分組、備品多的排前面；查詢某單位的缺額能向誰調度。
+  function spareSources(unitId) {
+    const active = new Set(directoryUnits().filter(unit => unit.active).map(unit => unit.id));
+    const sources = new Map();
+    for (const entry of state.data.inventory || []) {
+      if (entry.unitId === unitId || !active.has(entry.unitId) || spareOf(entry) <= 0 || !groupOf(entry.groupId)) continue;
+      const key = stockItemKey(entry);
+      if (!sources.has(key)) sources.set(key, []);
+      sources.get(key).push(entry);
+    }
+    for (const list of sources.values()) list.sort((a, b) => spareOf(b) - spareOf(a) || unitName(a.unitId).localeCompare(unitName(b.unitId), 'zh-Hant'));
+    return sources;
+  }
+  // 某單位缺額中，其他單位有備品可調度的器材。
+  function spareMatches(unitId) {
+    if (!unitId) return [];
+    const sources = spareSources(unitId);
+    return (state.data.inventory || []).filter(entry => entry.unitId === unitId && shortOf(entry) > 0 && sources.has(stockItemKey(entry)) && tagMatch(groupOf(entry.groupId)?.tag))
+      .map(entry => ({ entry, short: shortOf(entry), sources: sources.get(stockItemKey(entry)) }))
+      .sort((a, b) => b.short - a.short || stockItemName(a.entry).localeCompare(stockItemName(b.entry), 'zh-Hant'));
+  }
+  // 有備品的單位：單位、數量與最近填報人（調度時的聯絡對象）。
+  const spareSourceList = entries => '<ul class="spare-sources">' + entries.map(entry => '<li><b>' + text(unitName(entry.unitId)) + '</b> 備品 ' + amt(spareOf(entry)) + ' ' + text(stockMeasure(entry)) +
+    (entry.updatedAt ? '<small>聯絡最近填報：' + text(recordText(entry)) + '</small>' : '') + '</li>').join('') + '</ul>';
+  function spareBoard(unitId, title) {
+    const matches = spareMatches(unitId);
+    const rows = matches.map(({ entry, short, sources }) => matchedRow([stockItemName(entry), componentFields(entry.groupId, entry.scope), sources.map(source => unitName(source.unitId))], [
+      text(stockItemName(entry)), '<b class="short">缺 ' + amt(short) + '</b> ' + text(stockMeasure(entry)), spareSourceList(sources)]));
+    return '<section class="panel spare-board"><div class="panel-head"><h2>' + text(title) + '</h2>' + (matches.length ? tag(amt(matches.length) + ' 項可調度', 'ok') : '') + '</div>' +
+      table(['缺額器材', '缺額', '有備品的單位'], rows, unitId ? '目前缺額的器材，其他單位都沒有備品；尚未填報的器材以 0 計入缺額。' : '請先選擇單位。') + '</section>';
+  }
+  // 備品調度分頁：上方是所選單位（單位填報人為本單位）可向誰調度，下方是全部單位的備品清單。
+  function spares() {
+    const unitId = isUnit() ? state.data.user.unitId : state.spareUnit;
+    const picker = isUnit() ? '' : '<div class="filter-row" data-spare-unit>' + select('spareUnit', '查詢單位', unitOptions(unitId), unitId, '選擇要補足缺額的單位') + '</div>';
+    const top = isUnit() ? spareBoard(unitId, '本單位缺的器材，這些單位有備品') :
+      (picker ? '<section class="panel"><div class="panel-head"><h2>查詢單位缺額可向誰調度</h2></div>' + picker + '</section>' : '') + (unitId ? spareBoard(unitId, unitName(unitId) + '缺的器材，這些單位有備品') : '');
+    const filters = { brigadeId: state.stockBrigade, unitId: state.stockUnit, kitId: state.stockKit, category: state.stockCategory };
+    const own = new Map((state.data.inventory || []).filter(entry => entry.unitId === unitId).map(entry => [stockItemKey(entry), shortOf(entry)]));
+    const list = shortageRanking(stockRows(filters), filters.category).filter(entry => entry.spare > 0)
+      .sort((a, b) => (own.get(stockItemKey(b)) ? 1 : 0) - (own.get(stockItemKey(a)) ? 1 : 0) || b.spare - a.spare || stockItemName(a).localeCompare(stockItemName(b), 'zh-Hant'));
+    const ownName = isUnit() ? '本單位缺額' : unitId ? unitName(unitId) + '缺額' : '';
+    const rows = list.map(entry => matchedRow([stockItemName(entry), componentFields(entry.groupId, entry.scope, filters.category), entry.spares.map(source => unitName(source.unitId))], [
+      text(stockItemName(entry)), '<b class="spare">' + amt(entry.spare) + '</b> ' + text(stockMeasure(entry)), spareSourceList(entry.spares.map(source => source.entry)),
+      entry.short ? amt(entry.short) + '（' + amt(entry.shortUnits) + ' 個單位）' : '0',
+      ...(ownName ? [own.get(stockItemKey(entry)) ? '<b class="short">缺 ' + amt(own.get(stockItemKey(entry))) + '</b>' : '—'] : [])]));
+    return stack(tagFilterBar() + top + '<section class="panel"><div class="panel-head"><h2>全部單位的備品</h2>' + tag(amt(list.length) + ' 項', list.length ? 'ok' : '') + '</div>' +
+      stockFilters('stock', filters, true) + table(['器材', '備品合計', '有備品的單位', '各單位缺額合計', ...(ownName ? [ownName] : [])], rows, '目前沒有單位登錄備品。現有數量超出建議配發標準的部分會自動列為備品。') +
+      help('備品＝現有數量超出建議配發標準的部分，依各單位「現有數量填報」自動計算。調度前請先聯絡對方單位確認，調度後雙方各自更新現有數量。') + '</section>');
+  }
   // 缺額排行：同一器材（含每條長度）跨單位加總，依缺額由多到少排序；估算金額以參考單價區間計（長度列以總長度計）。
   function shortageRanking(rows, category = '') {
     const totals = new Map();
@@ -3557,7 +3619,7 @@
       const key = stockItemKey(entry);
       if (!totals.has(key)) totals.set(key, { groupId: entry.groupId, length: entry.length, size: entry.size || '', scope: entry.scope || '', standard: 0, current: 0, reported: false, short: 0, shortUnits: 0, unknown: 0, spare: 0, spares: [] });
       const total = totals.get(key);
-      if (spareOf(entry) > 0) { total.spare += spareOf(entry); total.spares.push({ unitId: entry.unitId, spare: spareOf(entry) }); }
+      if (spareOf(entry) > 0) { total.spare += spareOf(entry); total.spares.push({ unitId: entry.unitId, spare: spareOf(entry), entry }); }
       total.standard += entry.standard;
       total.current += entry.current ?? 0;
       if (entry.current != null) total.reported = true;
@@ -4642,11 +4704,11 @@
   function mapUnits(sections = mapSections()) {
     return sections.flatMap(section => section.members.filter(({ unit }) => unit.active).map(({ unit, depth }) => ({ unit, depth, section, place: unitPlace(unit), level: mapLevel(unit) })));
   }
-  // 圓點與名稱以螢幕像素計：不論手機或電腦、放大或縮小，圓點直徑約 20px（觸控裝置 24px）、名稱約 13px。
+  // 圓點與名稱以螢幕像素計：不論手機或電腦、放大或縮小，圓點直徑約 44px（觸控裝置 52px）、名稱約 15px；圓點中央標示等級數字。
   function mapMarkers(view) {
     const perPixel = view.w / (state.mapPixels || 720);
     const coarse = window.matchMedia?.('(pointer: coarse)').matches;
-    const radius = (coarse ? 12 : 10) * perPixel, font = (coarse ? 14 : 13) * perPixel;
+    const radius = (coarse ? 26 : 22) * perPixel, font = (coarse ? 16 : 15) * perPixel;
     const placed = mapUnits().filter(entry => entry.place);
     // 同一地點（例如大隊部與分隊同址）的單位錯開排列，避免圓點重疊。
     const spots = new Map();
@@ -4666,9 +4728,10 @@
     }
     return placed.sort((a, b) => (a.level || 0) - (b.level || 0)).map(entry => '<g class="marker' + (entry.unit.id === state.mapFocus ? ' focused' : '') + '" data-marker="' + text(entry.unit.id) + '" data-level="' + (entry.level ?? 'none') + '" tabindex="0" role="button" aria-label="' +
       text(entry.unit.name + (entry.level === null ? '' : '，' + (entry.level ? levelNames[entry.level] : '未配發'))) + '">' +
-      '<circle class="marker-hit" cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + (radius * 1.8).toFixed(2) + '"></circle>' +
+      '<circle class="marker-hit" cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + (radius * 1.25).toFixed(2) + '"></circle>' +
       '<circle class="marker-dot" cx="' + entry.x.toFixed(1) + '" cy="' + entry.y.toFixed(1) + '" r="' + radius.toFixed(2) + '" style="--brigade:' + entry.section.color + '"></circle>' +
-      (state.mapLabels ? '<text x="' + (entry.x + radius * 1.35).toFixed(1) + '" y="' + (entry.y + font * .35).toFixed(1) + '" font-size="' + font.toFixed(2) + '">' + text(entry.unit.name) + '</text>' : '') + '</g>').join('');
+      (entry.level ? '<text class="marker-level" x="' + entry.x.toFixed(1) + '" y="' + (entry.y + radius * .38).toFixed(1) + '" font-size="' + (radius * 1.05).toFixed(2) + '">' + entry.level + '</text>' : '') +
+      (state.mapLabels ? '<text class="marker-name" x="' + (entry.x + radius * 1.2).toFixed(1) + '" y="' + (entry.y + font * .35).toFixed(1) + '" font-size="' + font.toFixed(2) + '">' + text(entry.unit.name) + '</text>' : '') + '</g>').join('');
   }
   const mapLayerNames = { river: '河流', rail: '鐵路' };
   const mapLayer = type => '<g class="map-overlay" data-map-overlay="' + type + '"' +
@@ -4952,7 +5015,7 @@
     }
   }
 
-  const screens = { overview, catalog, kits, personal, recommendations, map, holdings, stock, procurement, quotes, history, settings, profile };
+  const screens = { overview, catalog, kits, personal, recommendations, map, holdings, spares, stock, procurement, quotes, history, settings, profile };
   const descriptions = {
     overview: '檢視缺額、採購與近期配發。',
     catalog: '器材管理可互相替代的品項（品牌型號）。',
@@ -4961,6 +5024,7 @@
     recommendations: '以系統為主的建議配發大清冊，系統以外的器材逐項設定。',
     map: '在花蓮縣地圖上檢視各單位的系統等級，一眼看出各行政區的戰力配置。',
     holdings: '各單位逐項填寫目前實際有的器材數量，系統依建議配發量自動算出缺額；也可發起或回報調查。',
+    spares: '其他單位現有數量超出建議配發標準的部分就是備品。先看本單位缺的器材哪些單位有備品，再聯絡最近填報的人協調調度。',
     stock: '各單位最新數量與缺額，依大隊、單位、系統或標籤篩選，看出什麼缺最多。',
     procurement: '控管預算、確認品項並登錄配發。',
     quotes: '一份 PDF 可關聯多項品項，每項品項也可掛載多份估價單。可填各品項的估價單價，作為最新價格。',
@@ -5960,6 +6024,7 @@
     editRecommendation: id => { state.recommendation = state.data.recommendations.find(entry => entry.id === id); render(); $('#recommendation-form input')?.focus(); },
     resetRecommendation: () => { state.recommendation = null; render(); },
     goHoldings: () => setTab('holdings'),
+    goSpares: () => setTab('spares'),
     goProfile: () => setTab('profile'),
     openHolding: id => {
       state.holdingUnit = id;

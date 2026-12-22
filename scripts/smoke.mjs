@@ -734,12 +734,14 @@ try {
   await nav('戰力地圖');
   await page.locator('[name="mapKit"]').selectOption({ label: '模擬繩索救援系統' });
   await page.locator('#fire-map [data-marker="unit-west"][data-level="1"]').waitFor();
+  // 圓點中央標示等級數字，不必只靠顏色分辨。
+  assert.equal(await page.locator('#fire-map [data-marker="unit-west"] .marker-level').textContent(), '1');
   const levelBoard = page.locator('.unit-levels');
   await levelBoard.getByRole('heading', { name: '模擬東區分隊　各系統等級一覽' }).waitFor();
   assert.match(await levelBoard.getByRole('row').filter({ hasText: '模擬繩索救援系統' }).innerText(), /第三級[\s\S]*1 套/);
-  // 圓點以螢幕大小繪製，直徑約 20px，方便在手機與電腦上點選。
+  // 圓點以螢幕大小繪製，直徑約 44px，方便在手機與電腦上看清楚與點選。
   const westDot = await page.locator('#fire-map [data-marker="unit-west"] .marker-dot').boundingBox();
-  assert.ok(westDot.width >= 18 && westDot.width <= 26, '圓點直徑：' + westDot.width);
+  assert.ok(westDot.width >= 40 && westDot.width <= 56, '圓點直徑：' + westDot.width);
   await page.locator('.map-side').getByRole('button', { name: /模擬西區分隊/ }).click();
   await levelBoard.getByRole('heading', { name: '模擬西區分隊　各系統等級一覽' }).waitFor();
   assert.match(await levelBoard.getByRole('row').filter({ hasText: '模擬繩索救援系統' }).innerText(), /第一級[\s\S]*2 套/);
@@ -1131,6 +1133,20 @@ try {
   await page.locator('.stock-board').getByRole('row').filter({ hasText: '模擬東區分隊' }).getByText('備品 2').first().waitFor();
   await page.getByRole('button', { name: '缺額排行', exact: true }).click();
   await page.getByRole('row').filter({ hasText: '個人照明' }).getByText('模擬東區分隊 2').waitFor();
+  // 備品調度：選擇要補足缺額的單位，列出有備品的單位、數量與最近填報人；全部單位的備品清單也看得到。
+  await nav('備品調度');
+  await page.locator('[name="spareUnit"]').selectOption('unit-west');
+  const spareBoard = page.locator('.spare-board');
+  await spareBoard.getByRole('heading', { name: '模擬西區分隊缺的器材，這些單位有備品' }).waitFor();
+  assert.match(await spareBoard.getByRole('row').filter({ hasText: '個人照明' }).innerText(), /缺 \d+[\s\S]*模擬東區分隊 備品 2 支[\s\S]*聯絡最近填報：.*管理員填報/);
+  const allSpares = page.locator('section.panel', { has: page.getByRole('heading', { name: '全部單位的備品' }) });
+  assert.match(await allSpares.getByRole('row').filter({ hasText: '個人照明' }).innerText(), /2 支[\s\S]*模擬東區分隊 備品 2 支/);
+  // 填報頁：有缺額的列直接提示他隊備品，並可一鍵前往備品調度。
+  await nav('現有數量填報');
+  await page.locator('[name="holdingUnit"]').selectOption('unit-west');
+  await page.locator('.holding-table th[scope="row"]', { hasText: '個人照明' }).getByText('他隊有備品：模擬東區分隊 2').waitFor();
+  await page.locator('.holding-panel .spare-link').getByRole('button', { name: '找其他單位備品' }).click();
+  await page.locator('#screen[data-tab="spares"]').waitFor();
   await nav('帳號與備份');
   const accounts = page.locator('table').filter({ has: page.getByRole('columnheader', { name: '所屬單位' }) });
   assert.equal(await accounts.getByRole('row').filter({ hasText: 'admin@example.invalid' }).getByRole('button', { name: '刪除' }).count(), 0);
