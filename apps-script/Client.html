@@ -384,12 +384,13 @@
     keep('fem-view', view ? JSON.stringify(view) : '');
   }
   const viewErrors = ['只有系統管理員可以切換角色視角。', '視角角色有誤。', '查無視角單位。', '視角單位已停用。'];
-  const accountActions = new Set(['loginSend', 'loginVerify', 'signupUnits', 'signupSend', 'signupVerify', 'signupRegister', 'emailChangeSend', 'emailChangeVerify', 'logout']);
+  const accountActions = new Set(['loginSend', 'loginVerify', 'qrStart', 'qrRedeem', 'qrCancel', 'qrInspect', 'qrDecide', 'signupUnits', 'signupSend', 'signupVerify', 'signupRegister', 'emailChangeSend', 'emailChangeVerify', 'logout']);
 
   const codeInput = (name = 'code', caption = '6 位數驗證碼') =>
     input(name, caption, '', 'text', 'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"');
 
   function showLogin(entered = false) {
+    stopQr();
     Object.assign(state, initialState(), { busy: state.busy });
     signedIn = false;
     setView(null);
@@ -405,6 +406,8 @@
     const controls = entered ? action('重新寄送', 'loginResend', '') + action('更換登入信箱', 'loginChange', '') : '';
     $('#screen').innerHTML = panel('登入消防器材需求管理系統', stack(
       form('account-login', fields + '<div class="buttons">' + btn(entered ? '登入' : '寄送驗證碼', 'primary') + controls + '</div>') +
+      (scannedQr ? help('請用原本登入的手機瀏覽器開啟掃描連結，或先在此登入再核准電腦。') : '') +
+      '<div class="buttons">' + action('用手機掃碼登入', 'qrStart', '', 'secondary') + '</div>' +
       (!entered ? '<p class="signup-link">還沒有帳號？' + action('申請帳號', 'openSignup', '') + '</p>' : '')));
     bind('account-login', async f => {
       if (!entered) {
@@ -420,6 +423,175 @@
       await load();
     });
     $('#account-login [name="' + (entered ? 'code' : 'email') + '"]')?.focus();
+  }
+
+  let desktopQr = null;
+  let scannedQr = window.FEM_QR_CODE || '';
+  const formatQrCode = code => code.toUpperCase().match(/.{1,4}/g).join(' ');
+
+  function qrLink(pair) {
+    if (window.FEM_API) {
+      const url = new URL(location.pathname, location.origin);
+      url.hash = new URLSearchParams({ api: window.FEM_API.split('/')[5], qr: pair.code }).toString();
+      return url.href;
+    }
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/.test(pair.entryUrl)) return '';
+    return pair.entryUrl + '?qr=' + pair.code;
+  }
+
+  function stopQr() {
+    const pair = desktopQr;
+    desktopQr = null;
+    if (pair) {
+      clearTimeout(pair.poll);
+      clearTimeout(pair.expiry);
+    }
+    return pair;
+  }
+
+  function finishQr(message) {
+    stopQr();
+    $('#qr-figure').hidden = true;
+    $('#qr-retry').hidden = false;
+    $('#qr-status').textContent = message;
+  }
+
+  async function startQr() {
+    const pair = await call('qrStart', { direct: !window.FEM_API });
+    if (!pair?.code || !pair.secret) throw new Error('目前無法產生配對碼，請重新整理網頁或使用信箱登入。');
+    desktopQr = pair;
+    const address = qrLink(pair);
+    let image = '';
+    if (address) {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(address);
+      qr.make();
+      image = '<img src="' + text(qr.createDataURL(5, 20)) + '" width="224" height="224" alt="核准這台電腦登入的 QR Code">';
+    }
+    $('#screen').innerHTML = panel('用手機核准這台電腦登入', stack(
+      '<div id="qr-figure" class="qr-figure">' + image +
+      '<p>配對碼 <strong class="qr-code">' + text(formatQrCode(pair.code)) + '</strong></p>' +
+      (image ? help('用已登入的手機掃描 QR Code，核對配對碼後核准。') : '') +
+      help('也可在已登入的手機開啟「我的帳號 → 核准電腦登入」輸入配對碼。3 分鐘內有效。') + '</div>' +
+      '<p id="qr-status" role="status" aria-live="polite" tabindex="-1">等待手機核准…</p>' +
+      '<div class="buttons"><span id="qr-retry" hidden>' + action('重新產生 QR Code', 'qrStart', '', 'secondary') +
+      '</span>' + action('返回信箱登入', 'qrBack', '', 'secondary') + '</div>'));
+    $('#qr-status').focus();
+    pair.expiry = setTimeout(() => finishQr('配對已失效，請重新產生 QR Code。'), pair.seconds * 1000);
+    const poll = async () => {
+      if (desktopQr !== pair) return;
+      try {
+        const result = await request('qrRedeem', { code: pair.code, secret: pair.secret });
+        if (desktopQr !== pair) return;
+        if (result.status === 'complete') {
+          stopQr();
+          setSession(result.token);
+          await load();
+          loginShown = false;
+          notify('已透過手機核准並登入。');
+          return;
+        }
+        if (result.status === 'declined') { finishQr('手機已拒絕這次登入。'); return; }
+        if (result.status !== 'pending') { finishQr('配對已失效，請重新產生 QR Code。'); return; }
+        if ($('#qr-status').textContent !== '等待手機核准…') $('#qr-status').textContent = '等待手機核准…';
+      } catch (error) {
+        if (desktopQr !== pair) {
+          if (sessionToken) notify(error.message, true);
+          return;
+        }
+        $('#qr-status').textContent = '暫時無法確認，系統會自動重試。';
+      }
+      if (desktopQr === pair) pair.poll = setTimeout(poll, 3000);
+    };
+    pair.poll = setTimeout(poll, 1500);
+  }
+
+  async function backFromQr() {
+    const pair = stopQr();
+    showLogin();
+    if (pair) await request('qrCancel', { code: pair.code, secret: pair.secret });
+  }
+
+  async function openQrApproval(code = '') {
+    const trigger = document.activeElement;
+    const dialog = quickDialog();
+    dialog.innerHTML = '<h2 id="qr-approval-heading">核准電腦登入</h2>' +
+      '<p class="help">只核准你面前、由你正在操作的電腦。</p>' +
+      form('qr-lookup', input('pairing', '電腦畫面上的配對碼', '', 'text',
+        'required maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false"') +
+        '<div class="buttons">' + btn('查詢配對', 'primary') + '<button type="button" class="btn" data-close-qr>取消</button></div>') +
+      '<div id="qr-decision" class="stack" hidden></div><p id="qr-approval-message" class="help" role="alert" hidden></p>';
+    dialog.setAttribute('aria-labelledby', 'qr-approval-heading');
+    const lookup = dialog.querySelector('#qr-lookup');
+    const decision = dialog.querySelector('#qr-decision');
+    const message = dialog.querySelector('#qr-approval-message');
+    const field = lookup.elements.pairing;
+    let inspectedCode = '';
+    const setMessage = value => {
+      message.textContent = value;
+      message.hidden = !value;
+    };
+    const act = async (button, task) => {
+      if (button.disabled) return;
+      button.disabled = true;
+      setMessage('');
+      try {
+        await task();
+      } catch (error) {
+        setMessage(error.message || '暫時無法核准，請再試一次。');
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+    };
+    const inspect = async value => {
+      const code = value.trim().replace(/[\s-]/g, '').toLowerCase();
+      if (!/^[a-f0-9]{12}$/.test(code)) {
+        setMessage('請輸入電腦畫面上的 12 碼配對碼。');
+        field.focus();
+        return;
+      }
+      const pair = await call('qrInspect', { code });
+      if (!dialog.open || !decision.isConnected) return;
+      inspectedCode = pair.code;
+      lookup.hidden = true;
+      decision.hidden = false;
+      decision.innerHTML = '<div><p>配對碼 <strong class="qr-code">' + text(formatQrCode(pair.code)) + '</strong></p>' +
+        '<p>登入帳號 ' + text(pair.name ? pair.name + '（' + pair.email + '）' : pair.email) + '</p>' +
+        '<p>角色 ' + text(roleLabels[pair.role] || '') + ' · ' + (pair.environment === 'PROD' ? '正式環境' : '開發環境') + '</p></div>' +
+        '<div class="buttons"><button type="button" class="btn primary" data-qr-decision="approve">核准登入</button>' +
+        '<button type="button" class="btn" data-qr-decision="decline">拒絕登入</button>' +
+        '<button type="button" class="btn" data-close-qr>取消</button></div>';
+      decision.querySelector('.qr-code').tabIndex = -1;
+      decision.querySelector('.qr-code').focus();
+    };
+    lookup.onsubmit = event => {
+      event.preventDefault();
+      return act(event.submitter || lookup.querySelector('button'), () => inspect(field.value));
+    };
+    dialog.onclick = event => {
+      if (event.target.closest('[data-close-qr]')) { dialog.close(); return; }
+      const button = event.target.closest('[data-qr-decision]');
+      if (!button || [...decision.querySelectorAll('[data-qr-decision]')].some(control => control.disabled)) return;
+      return act(button, async () => {
+        const approve = button.dataset.qrDecision === 'approve';
+        await call('qrDecide', { code: inspectedCode, approve });
+        dialog.close();
+        notify(approve ? '已核准，請回到電腦查看。' : '已拒絕電腦登入。');
+      });
+    };
+    dialog.onclose = () => {
+      dialog.removeAttribute('aria-labelledby');
+      dialog.onclick = null;
+      dialog.onclose = null;
+      dialog.replaceChildren();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    };
+    dialog.showModal();
+    field.focus();
+    if (code) {
+      field.value = formatQrCode(code);
+      await act(lookup.querySelector('button'), () => inspect(code));
+    }
   }
 
   // 分享一般系統網址可從登入頁申請。含 ?signup 的網址直接開啟申請。
@@ -596,6 +768,13 @@
     fresh = null;
     state.data = await call('dashboard');
     show();
+    if (signedIn && scannedQr) {
+      const code = scannedQr;
+      scannedQr = '';
+      // Apps Script 的 iframe 需透過宿主頁面的歷史 API 清掉掃描參數。
+      window.google?.script?.history?.replace(null, {}, '');
+      await openQrApproval(code);
+    }
   }
 
   // 拖曳中不重畫畫面，避免手上的項目被換掉；放開後再補上最新資料。
@@ -4903,7 +5082,8 @@
       form('profile-name', group(input('fullName', '姓名', user.fullName, 'text', 'required maxlength="80" autocomplete="name"') +
         jobTitleSelect(user.jobTitle, false, '職稱（選填）')) +
         '<div class="buttons">' + btn('儲存姓名與職稱', 'primary') + '</div>') +
-      (user.fullName ? '' : help('尚未設定姓名。設定後，頁首與管理員的帳號名單會顯示您的姓名。'))));
+      (user.fullName ? '' : help('尚未設定姓名。設定後，頁首與管理員的帳號名單會顯示您的姓名。')) +
+      actions(action('核准電腦登入', 'qrPhone', '', 'secondary'))));
     const history = state.data.myUnitTransfers || [];
     const destinations = [...directory.values()].filter(unit => unit.active && unit.id !== user.membershipUnitId);
     // 系統管理員的所屬單位直接生效；切換視角時要回到管理員才能變更。
@@ -6102,6 +6282,9 @@
     approveEmailChange: id => reviewEmail(id, true),
     rejectEmailChange: id => reviewEmail(id, false),
     loginChange: () => { showLogin(); },
+    qrStart: startQr,
+    qrBack: backFromQr,
+    qrPhone: () => openQrApproval(),
     openSignup: () => showSignup(),
     signupResend: async () => {
       await call('signupSend', { email: signup.email, unitId: signup.unitId });
@@ -6361,6 +6544,11 @@
   }
 
   if (window.FEM_STATIC && !window.FEM_API) {
+    if (scannedQr) {
+      $('#screen').innerHTML = panel('請從已登入的手機頁面核准',
+        help('回到原本已登入的「我的帳號 → 核准電腦登入」，輸入電腦畫面上的配對碼。'));
+      return;
+    }
     $('#screen').innerHTML = '<header class="header"><span class="module-mark" aria-hidden="true"></span><div><h1>請使用完整連結開啟</h1>' +
       '<p>這個網址需要搭配管理員提供的完整連結（含 #api= 的部分）。開啟一次後，這台裝置會記住設定。</p></div></header>';
     return;

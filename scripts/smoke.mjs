@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 import { demoPdf } from './model.mjs';
 import { previewServer } from './preview.mjs';
 import { webPage } from './build-web.mjs';
+import { checkQrLogin } from './qr-login-smoke.mjs';
 import { auditLayout } from './layout-audit.mjs';
 
 // 組合內容的「＋ 加入器材（可複選）」：勾選一或多個器材（ID 或名稱）後按「加入勾選」。
@@ -1563,6 +1564,8 @@ try {
     assert.ok(cookies.length >= 4 && cookies.every(cookie => cookie === ''), deviceName + ' 不應送出 Google Cookie');
     await webContext.close();
   }
+
+  await checkQrLogin(browser);
 
   // 獨立模擬工作階段，以兩個單位驗證手機上的個裝配發。
   const issuePage = await browser.newPage({ viewport: { width: 390, height: 844 } });

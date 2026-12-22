@@ -78,6 +78,103 @@ function mailLoginVerify_(config, input) {
   });
 }
 
+// 掃碼配對只存在目前 Apps Script 專案快取。配對碼可放進網址，換取登入的憑證只傳給發起的分頁。
+const qrLogin_ = { seconds: 180, startsPerMinute: 60, expired: '配對已失效，請在電腦重新產生 QR Code。' };
+const qrCacheKey_ = code => 'qr-login:' + code;
+const qrPairingCode_ = value => String(value || '').replace(/[\s-]/g, '').toLowerCase();
+const qrRandomId_ = () => Utilities.getUuid().replace(/-/g, '');
+
+function qrRead_(cache, code) {
+  const raw = /^[a-f0-9]{12}$/.test(code) ? cache.get(qrCacheKey_(code)) : null;
+  if (!raw) return null;
+  const pair = JSON.parse(raw);
+  return pair.expires > Date.now() ? pair : null;
+}
+
+function qrStart_(input) {
+  const entryUrl = input?.direct === true ? ScriptApp.getService().getUrl() || '' : '';
+  return lock_(() => {
+    const cache = CacheService.getScriptCache();
+    const bucket = 'qr-start:' + Math.floor(Date.now() / 60000);
+    const starts = Number(cache.get(bucket)) || 0;
+    FEM.ensure(starts < qrLogin_.startsPerMinute, '目前同時有較多登入請求，請稍候再產生 QR Code。');
+    let code;
+    do { code = qrRandomId_().slice(0, 12); } while (cache.get(qrCacheKey_(code)));
+    const secret = qrRandomId_() + qrRandomId_();
+    cache.put(bucket, String(starts + 1), 60);
+    cache.put(qrCacheKey_(code), JSON.stringify({ verifier: loginDigest_(secret), expires: Date.now() + qrLogin_.seconds * 1000,
+      status: 'pending' }), qrLogin_.seconds);
+    return { code, secret, seconds: qrLogin_.seconds, entryUrl };
+  });
+}
+
+function qrInspect_(config, input, identity) {
+  const code = qrPairingCode_(input?.code);
+  const pair = qrRead_(CacheService.getScriptCache(), code);
+  FEM.ensure(pair?.status === 'pending', qrLogin_.expired);
+  const user = FEM.authorize(read_(config, { accountsOnly: true }), identity, FEM.roles);
+  return { code, email: user.email, name: user.fullName || '', role: user.role, environment: config.environment };
+}
+
+function qrDecide_(config, input, phoneToken) {
+  const code = qrPairingCode_(input?.code);
+  FEM.ensure(typeof input?.approve === 'boolean', '請選擇是否核准登入。');
+  return lock_(() => {
+    const phoneSessionKey = mailSessionKey_(phoneToken);
+    const identity = mailSessionAt_(phoneSessionKey);
+    FEM.ensure(identity, '手機登入已失效，請重新登入後再核准。');
+    FEM.authorize(read_(config, { accountsOnly: true }), identity, FEM.roles);
+    const cache = CacheService.getScriptCache();
+    const pair = qrRead_(cache, code);
+    FEM.ensure(pair?.status === 'pending', qrLogin_.expired);
+    const status = input.approve ? 'approved' : 'declined';
+    const remaining = Math.ceil((pair.expires - Date.now()) / 1000);
+    FEM.ensure(remaining > 0, qrLogin_.expired);
+    cache.put(qrCacheKey_(code), JSON.stringify({ ...pair, status, phoneSessionKey: input.approve ? phoneSessionKey : '' }), remaining);
+    return { status };
+  });
+}
+
+function qrRedeem_(config, input, cancel = false) {
+  const code = qrPairingCode_(input?.code);
+  const secret = input?.secret;
+  const cache = CacheService.getScriptCache();
+  const verifier = typeof secret === 'string' && /^[a-f0-9]{64}$/.test(secret) ? loginDigest_(secret) : '';
+  const ownedPair = () => {
+    const pair = qrRead_(cache, code);
+    return pair && pair.verifier === verifier ? pair : null;
+  };
+  const pair = ownedPair();
+  if (!pair) return { status: 'expired' };
+  if (!cancel && pair.status !== 'approved') return { status: pair.status };
+  return lock_(() => {
+    const current = ownedPair();
+    if (!current) return { status: 'expired' };
+    if (cancel) {
+      cache.remove(qrCacheKey_(code));
+      return { status: 'cancelled' };
+    }
+    if (current.status !== 'approved') return { status: current.status };
+    const identity = mailSessionAt_(current.phoneSessionKey);
+    if (!identity) {
+      cache.remove(qrCacheKey_(code));
+      return { status: 'expired' };
+    }
+    let user;
+    try {
+      user = FEM.authorize(read_(config, { accountsOnly: true }), identity, FEM.roles);
+    } catch (error) {
+      if (error.name !== 'BusinessError') throw error;
+      cache.remove(qrCacheKey_(code));
+      return { status: 'expired' };
+    }
+    // 先取走配對再建立登入。重送或兩個分頁同時交換都只會取得一次。
+    cache.remove(qrCacheKey_(code));
+    if (current.expires <= Date.now() || !mailSessionAt_(current.phoneSessionKey)) return { status: 'expired' };
+    return { status: 'complete', token: mailNewSession_(user.email, identity.epoch) };
+  });
+}
+
 function mailEmailChange_(config, identity, input, verify) {
   return lock_(() => {
     const runtime = runtime_(config);
@@ -176,17 +273,20 @@ function mailSignupRegister_(config, input) {
   return { pending: true, unitName: result.unitName };
 }
 
-function mailSession_(token) {
-  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return '';
-  const store = PropertiesService.getScriptProperties();
-  const raw = store.getProperty('session:' + loginDigest_(token));
+const mailSessionKey_ = token => typeof token === 'string' && /^[a-f0-9]{64}$/.test(token) ? 'session:' + loginDigest_(token) : '';
+
+function mailSessionAt_(key) {
+  const raw = key && PropertiesService.getScriptProperties().getProperty(key);
   if (!raw) return '';
   const { email, epoch = '', expires } = JSON.parse(raw);
   return expires > Date.now() ? { email, epoch } : '';
 }
 
+function mailSession_(token) {
+  return mailSessionAt_(mailSessionKey_(token));
+}
+
 function mailLogout_(token) {
-  if (typeof token === 'string' && /^[0-9a-f]{64}$/.test(token)) {
-    PropertiesService.getScriptProperties().deleteProperty('session:' + loginDigest_(token));
-  }
+  const key = mailSessionKey_(token);
+  if (key) PropertiesService.getScriptProperties().deleteProperty(key);
 }

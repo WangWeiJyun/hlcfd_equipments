@@ -23,6 +23,10 @@
   },
   "devDependencies": {
     "@google/clasp": "3.4.1",
+    "jsqr": "1.4.0",
     "playwright-core": "1.59.1"
+  },
+  "dependencies": {
+    "qrcode-generator": "2.0.4"
   }
 }
